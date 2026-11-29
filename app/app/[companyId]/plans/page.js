@@ -43,6 +43,13 @@ export default function PlansPage() {
     getTierPrices().then(setPrices);
   }, []);
 
+  const isOwner = member && member.role === "owner";
+  const tier = billing?.tier || company?.tier || "starter";
+  // A live billing relationship exists when Stripe reports one; the raw
+  // Stripe subscription ID is never sent to the browser.
+  const hasSubscription = !!billing?.subscription_status && billing.subscription_status !== "none";
+  const status = billing?.subscription_status || "none";
+
   // A tier picked on the home page / signup is remembered on this
   // device; when this company's owner has no subscription yet, arm
   // that plan's subscribe button so buying takes one more tap, and
@@ -74,12 +81,6 @@ export default function PlansPage() {
       .then(({ data }) => setBilling(data));
   }, [company?.id]);
 
-  const isOwner = member && member.role === "owner";
-  const tier = billing?.tier || company?.tier || "starter";
-  // A live billing relationship exists when Stripe reports one; the raw
-  // Stripe subscription ID is never sent to the browser.
-  const hasSubscription = !!billing?.subscription_status && billing.subscription_status !== "none";
-  const status = billing?.subscription_status || "none";
 
   // Check whether cancellation is already scheduled (owner + active sub only).
   useEffect(() => {
