@@ -7,11 +7,14 @@ import { useCompany } from "../../../../lib/company-context";
 
 // Connections honesty rules (kept from the original page):
 // * A provider is only shown as connected when it really is connected.
-// * QuickBooks Online below is REAL: an owner/manager connects the
-//   company's own QuickBooks through Intuit's sign-in, and the sync
-//   center (mapping, queue, QuickBooks data) lives on the QuickBooks
-//   page. Tokens never reach the browser -- this page reads connection
-//   STATUS only (integration_connections carries no token values).
+// * QuickBooks Online below is BUILT BUT NOT OPEN: the connect flow
+//   and the sync center (mapping, queue, QuickBooks data, on the
+//   QuickBooks page) exist, but connecting stays unavailable until
+//   the Intuit production app is approved -- the card's
+//   not-available copy is the accurate one, and no copy on this page
+//   may claim connecting is live before then. Tokens never reach the
+//   browser -- this page reads connection STATUS only
+//   (integration_connections carries no token values).
 // * Gusto is "coming soon": Gusto production access needs their partner
 //   approval first, so there is deliberately NO connect button.
 // * Every other card stays exactly as honest as before: not connected,
@@ -156,8 +159,10 @@ export default function ConnectionsPage() {
         WorkTeams doesn't run payroll. The payroll providers below are not connected to
         WorkTeams -- their cards are external links, and their buttons open each
         provider's own site so you can set up your own account there and hand off hour
-        reports by hand. QuickBooks Online accounting now connects for
-        real: an owner or manager can link this company's own QuickBooks below.
+        reports by hand. QuickBooks Online accounting isn't connected
+        yet: connecting isn't available yet, and nothing is synced. When
+        connecting opens, an owner or manager will link this company's
+        own QuickBooks below.
       </p>
 
       {banner && (
@@ -218,8 +223,8 @@ export default function ConnectionsPage() {
 
       <h3 style={{ marginTop: 30 }}>Accounting</h3>
       <p style={{ color: "var(--muted)" }}>
-        Your books live in an accounting program. QuickBooks Online can connect to
-        WorkTeams below; Ridgefront Accounting — made by the same team as WorkTeams —
+        Your books live in an accounting program. QuickBooks Online will connect to
+        WorkTeams below when connecting opens; Ridgefront Accounting — made by the same team as WorkTeams —
         is a real choice too; and the other well-known programs are listed under it,
         honestly marked as not connected.
       </p>
