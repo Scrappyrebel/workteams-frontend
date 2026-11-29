@@ -118,7 +118,10 @@ export default function PlansPage() {
     // A company with no paid subscription may subscribe to any tier,
     // including its current one (e.g. a new company on the default
     // Starter tier buying Starter). With an active subscription, plan
-    // changes go through the billing portal instead.
+    // changes happen in-app below (changePlan) — the owner is never
+    // sent off-site. The first purchase is in-app too (W25): the API
+    // creates the subscription and the trial starts on this page;
+    // the card is then added with the billing section's own form.
     if (!isOwner || (key === tier && hasSubscription)) return;
     if (confirmKey !== key) {
       setConfirmKey(key);
@@ -126,13 +129,19 @@ export default function PlansPage() {
     }
     setConfirmKey(null);
     setBusy(true);
+    setBillingNotice("");
     try {
-      const { url } = await api("/api/stripe/checkout", { companyId: company.id, tier: key });
-      window.location.href = url;
+      const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
+      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
+      const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
+      setBillingNotice(
+        `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+      );
+      setCardFormOpen(true);
     } catch (e) {
-      alert("Could not start checkout: " + e.message);
-      setBusy(false);
+      alert("Could not start your subscription: " + e.message);
     }
+    setBusy(false);
   }
 
   // Switch plans in-app: two-tap confirm (same pattern as subscribe
@@ -199,7 +208,7 @@ export default function PlansPage() {
       <p style={{ color: "var(--muted)" }}>
         {hasSubscription
           ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
-          : "Pick a tier to subscribe. You'll check out securely with Stripe."}
+          : "Pick a tier to subscribe — your trial starts right here on this page, and your card is added here too."}
       </p>
       {!hasSubscription && (
         <p style={{
@@ -211,7 +220,7 @@ export default function PlansPage() {
           fontSize: "0.92rem",
         }}>
           🎁 <strong>7-day free trial</strong> for new customers on every tier. No card required
-          to start — pick your tier before the trial ends to keep your features.
+          to start — add one before the trial ends to keep your features.
           See our <Link href="/terms">Terms</Link> for details.
         </p>
       )}
@@ -281,7 +290,7 @@ export default function PlansPage() {
 
       {homePick && !hasSubscription && TIERS[homePick] && (
         <p role="status" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", marginTop: 16, fontSize: "0.92rem" }}>
-          🎁 You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start checkout.
+          🎁 You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start your trial.
         </p>
       )}
 
