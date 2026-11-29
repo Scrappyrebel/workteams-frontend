@@ -189,10 +189,20 @@ test("repeat-series helpers derive pattern, cadence and scheduled time honestly"
 // only `data`, so a failed or capped load silently rendered as
 // "On repeat (0)" while 1,800+ future shifts existed. Her ruling:
 // load a rolling couple of months, extend as needed, and a failed
-// load must say so on the page. Series that occur in the window are
-// completed with one bounded per-series query each, so the derived
-// totals above stay true; the pins in the first test still hold
-// (the load is still future-only and grouped by series_id).
+// load must say so on the page.
+// PIN REVISION (W7, 2026-11-29, cleared by Sebastian): the first
+// window build still "completed" each series with ALL its future
+// rows (no upper bound, ~1,779 rows), defeating the window so the
+// derived totals stayed true. The completion is now bounded to
+// the window too. Series truth is kept without the rows: the TRUE
+// last date comes from one descending limit-1 read per series
+// (the end-series controls rely on it; a failed read fails the
+// load loudly), and shifts beyond the window are an exact
+// head-only count — a failed count omits the figure (unverified,
+// never zero). In-window scheduled time is labelled as the dates
+// shown; the upcoming-shift total stays exact (shown + beyond)
+// whenever every count verified. The pins in the first test still
+// hold (the load is still future-only and grouped by series_id).
 test("rolling two-month window, chunked loads, honest failure", () => {
   const page = read(PAGE);
   for (const needle of [
@@ -205,6 +215,13 @@ test("rolling two-month window, chunked loads, honest failure", () => {
     "Show the next two months",
     "occur through {friendlyDate(addDaysISO(windowEnd, -1))}",
     "load(windowEnd, [])",
+    // W7 pins: bounded completion, true last date, beyond counts.
+    '.gte("shift_date", end)',
+    '.order("shift_date", { ascending: false })',
+    "setBeyondCountBySeries",
+    "setLastDateBySeries",
+    "totalUpcoming",
+    "more after",
   ]) {
     assert.ok(page.includes(needle), `rolling window keeps: ${needle}`);
   }
