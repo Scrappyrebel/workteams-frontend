@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -262,6 +262,17 @@ export default function SchedulePage() {
   });
   const [monthShifts, setMonthShifts] = useState([]);
   const [selectedDay, setSelectedDay] = useState(() => chicagoToday());
+  // Week/month read state (W6): "loading" until the visible view's
+  // read lands, "error" when it failed (shown on the page with a
+  // retry — a failed read never renders as an empty schedule), and
+  // "ready" once the rows on screen are the rows that were read.
+  const [viewLoadStatus, setViewLoadStatus] = useState("loading");
+  // Stale-response guard: every week/month read takes a sequence
+  // number and remembers its company; a late response for an old
+  // range or another company never overwrites the current view.
+  const viewLoadSeq = useRef(0);
+  const viewCompanyRef = useRef(null);
+  useEffect(() => { viewCompanyRef.current = company?.id || null; }, [company]);
   // Time-off / swap requests (migration 069). Probed: if the table is not
   // there yet, requestsReady flips false and every request UI stays hidden.
   const [requestsReady, setRequestsReady] = useState(true);
@@ -292,8 +303,11 @@ export default function SchedulePage() {
 
   async function loadWeek(startISO) {
     const sb = supabase();
+    const forCompany = company.id;
+    const seq = ++viewLoadSeq.current;
+    setViewLoadStatus("loading");
     const endISO = addDaysISO(startISO, 6);
-    const { data } = await sb
+    const { data, error } = await sb
       .from("shifts")
       .select("*, locations(name)")
       .eq("company_id", company.id)
@@ -301,6 +315,8 @@ export default function SchedulePage() {
       .lte("shift_date", endISO)
       .order("shift_date", { ascending: true })
       .order("start_time", { ascending: true });
+    if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
+    if (error) { setViewLoadStatus("error"); return; }
     const rows = data || [];
     const memberIds = [...new Set(rows.map((s) => s.member_id).filter(Boolean))];
     let nameById = {};
@@ -308,7 +324,9 @@ export default function SchedulePage() {
       const { data: dir } = await sb.from("team_directory").select("id, display_name").in("id", memberIds);
       for (const d of dir || []) nameById[d.id] = d.display_name;
     }
+    if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
     setWeekShifts(rows.map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
+    setViewLoadStatus("ready");
   }
 
   // First/last ISO dates of the month containing `cursor`.
@@ -320,8 +338,11 @@ export default function SchedulePage() {
 
   async function loadMonth(cursor) {
     const sb = supabase();
+    const forCompany = company.id;
+    const seq = ++viewLoadSeq.current;
+    setViewLoadStatus("loading");
     const { startISO, endISO } = monthRange(cursor);
-    const { data } = await sb
+    const { data, error } = await sb
       .from("shifts")
       .select("*, locations(name)")
       .eq("company_id", company.id)
@@ -329,6 +350,8 @@ export default function SchedulePage() {
       .lte("shift_date", endISO)
       .order("shift_date", { ascending: true })
       .order("start_time", { ascending: true });
+    if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
+    if (error) { setViewLoadStatus("error"); return; }
     const rows = data || [];
     const memberIds = [...new Set(rows.map((s) => s.member_id).filter(Boolean))];
     let nameById = {};
@@ -336,7 +359,33 @@ export default function SchedulePage() {
       const { data: dir } = await sb.from("team_directory").select("id, display_name").in("id", memberIds);
       for (const d of dir || []) nameById[d.id] = d.display_name;
     }
+    if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
     setMonthShifts(rows.map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
+    setViewLoadStatus("ready");
+  }
+
+  // Retry after a failed week/month read (W6).
+  function retryViewLoad() {
+    if (view === "week") loadWeek(weekStart);
+    if (view === "month") loadMonth(monthCursor);
+  }
+
+  // The visible view's read state, shown above week and month:
+  // loading says so, a failed read says so with a retry — neither
+  // ever renders as an empty schedule.
+  function viewLoadBanner() {
+    if (viewLoadStatus === "error") {
+      return (
+        <p role="alert" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", fontSize: "0.92rem" }}>
+          ⚠️ The schedule could not be loaded. Check your connection and try again.{" "}
+          <button type="button" onClick={retryViewLoad} style={ghostBtn}>Try again</button>
+        </p>
+      );
+    }
+    if (viewLoadStatus === "loading") {
+      return <p style={{ color: "var(--muted)", fontSize: "0.92rem" }}>Loading shifts…</p>;
+    }
+    return null;
   }
 
   function changeMonth(delta) {    const c = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + delta, 1, 12);
@@ -603,22 +652,33 @@ export default function SchedulePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company]);
 
-  // Load the visible week's shifts when entering week view.
+  // Load the visible week's shifts when entering week view. The
+  // company dependency is the W6 fix: on first mount the company
+  // context has usually not resolved yet, so a [view]-only effect
+  // skipped the load and never retried — the week opened on a false
+  // "No shifts scheduled." Firing again when company arrives makes
+  // the first real load happen; the previous company's rows are
+  // cleared first so they never show under the new company.
   useEffect(() => {
-    if (view === "week" && company) loadWeek(weekStart);
+    if (view === "week" && company) {
+      setWeekShifts([]);
+      loadWeek(weekStart);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+  }, [view, company]);
 
-  // Load the visible month's shifts when entering month view.
+  // Load the visible month's shifts when entering month view (same
+  // W6 company-dependency fix as the week effect above).
   useEffect(() => {
     if (view === "month" && company) {
+      setMonthShifts([]);
       loadMonth(monthCursor);
       const today = chicagoToday(company?.timezone);
       const { startISO, endISO } = monthRange(monthCursor);
       setSelectedDay(today >= startISO && today <= endISO ? today : startISO);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+  }, [view, company]);
 
   // Validates the add form and builds the exact rows a create would
   // insert — the same checks, in the same order, with the same alerts
@@ -1106,7 +1166,9 @@ export default function SchedulePage() {
           </div>
           <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
             {dayShifts.length === 0
-              ? <p style={{ color: "var(--muted)", fontSize: "0.9rem", margin: 0 }}>No shifts scheduled</p>
+              ? (viewLoadStatus === "ready"
+                  ? <p style={{ color: "var(--muted)", fontSize: "0.9rem", margin: 0 }}>No shifts scheduled</p>
+                  : null)
               : dayShifts.map(shiftCard)}
           </div>
         </div>
@@ -1120,6 +1182,7 @@ export default function SchedulePage() {
           <button type="button" onClick={() => changeWeek(1)} style={ghostBtn}>Next →</button>
           <button type="button" onClick={goThisWeek} style={ghostBtn}>This week</button>
         </div>
+        {viewLoadBanner()}
         {(() => {
           const coverage = summarizeWeekCoverage(weekShifts);
           if (coverage.total === 0) return null;
@@ -1195,6 +1258,7 @@ export default function SchedulePage() {
         <p style={{ fontSize: "0.88rem", color: "var(--muted)", margin: "0 0 10px" }}>
           Tap a date to see everyone assigned, their shifts and locations. Workweek: Monday–Sunday.
         </p>
+        {viewLoadBanner()}
         <div style={monthGrid}>
           {[1, 2, 3, 4, 5, 6, 0].map((i) => (
             <div key={WEEKDAY_SHORT[i]} style={monthHeader}>{WEEKDAY_SHORT[i]}</div>
@@ -1204,11 +1268,13 @@ export default function SchedulePage() {
         <div style={{ marginTop: 18 }}>
           <h3 style={{ margin: "0 0 2px" }}>{selLabel}</h3>
           <p style={{ color: "var(--muted)", margin: "0 0 10px" }}>
-            {selShifts.length} scheduled shift{selShifts.length === 1 ? "" : "s"}
+            {viewLoadStatus === "ready" ? <>{selShifts.length} scheduled shift{selShifts.length === 1 ? "" : "s"}</> : ""}
           </p>
           <div style={{ display: "grid", gap: 10 }}>
             {selShifts.length === 0
-              ? <p style={{ color: "var(--muted)" }}>No shifts scheduled that day.</p>
+              ? (viewLoadStatus === "ready"
+                  ? <p style={{ color: "var(--muted)" }}>No shifts scheduled that day.</p>
+                  : null)
               : selShifts.map(shiftCard)}
           </div>
         </div>
