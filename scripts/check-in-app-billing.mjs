@@ -14,8 +14,13 @@
 //   * POST /api/stripe/set-payment-method — owner-only default card.
 //   * The Plans page carries the billing section + switch buttons +
 //     the embedded Elements card form, and NO LONGER routes anyone
-//     to the Stripe portal. (First purchase still uses hosted
-//     checkout from this page — that is buying, not managing.)
+//     to the Stripe portal.
+//   * PIN REVISION (2026-11-29, W25): the first purchase is in-app
+//     too — POST /api/stripe/subscribe creates the subscription
+//     through the API on the same trial terms the hosted checkout
+//     used, and the trial starts on this page. The hosted
+//     /api/stripe/checkout route remains in place, unused by this
+//     page. "subscribe" joins the owner-gated routes pinned below.
 //   * Card numbers never touch our server: the form is Stripe
 //     Elements (components/BillingCardForm.js), confirmed in the
 //     browser with the SetupIntent secret.
@@ -29,7 +34,7 @@ const exists = (p) => existsSync(new URL(`../${p}`, import.meta.url));
 const OWNER_GATE = 'member.role !== "owner"';
 
 test("billing routes exist and are owner-gated", () => {
-  for (const route of ["billing", "change-plan", "setup-intent", "set-payment-method"]) {
+  for (const route of ["billing", "change-plan", "setup-intent", "set-payment-method", "subscribe"]) {
     const p = `app/api/stripe/${route}/route.js`;
     assert.ok(exists(p), `${p} exists`);
     const src = read(p);
@@ -108,4 +113,9 @@ test("plans page manages billing in-app and never routes to the portal", () => {
   }
   assert.ok(!page.includes("/api/stripe/portal"), "plans page never calls the portal route");
   assert.ok(!page.includes("Manage billing"), "no off-site Manage billing button remains");
+  // W25 (2026-11-29): the first purchase is in-app — the page calls
+  // the subscribe route and never leaves for hosted checkout.
+  assert.ok(page.includes("/api/stripe/subscribe"), "plans page subscribes in-app (W25)");
+  assert.ok(!page.includes("/api/stripe/checkout"), "plans page never calls hosted checkout (W25)");
+  assert.ok(!page.includes("window.location.href"), "plans page never redirects away (W25)");
 });
