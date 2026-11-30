@@ -20,6 +20,9 @@ export default function MessagesPage() {
   const [roster, setRoster] = useState([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // Load honesty (W20): a failed read must say so on the page — it
+  // must never render as the true-empty "No messages yet" state.
+  const [loadError, setLoadError] = useState(false);
   const bottomRef = useRef(null);
   const listRef = useRef(null);
   const lastMarkedRef = useRef(null);
@@ -44,12 +47,18 @@ export default function MessagesPage() {
     // query used to order ascending with the same limit, which returned
     // the OLDEST 200 messages — past 200 messages the current conversation
     // never loaded at all, not even the sender's own just-sent message.)
-    const { data } = await sb
+    const { data, error } = await sb
       .from("messages")
       .select("id, content, created_at, sender_id")
       .eq("company_id", company.id)
       .order("created_at", { ascending: false })
       .limit(PAGE_SIZE);
+    if (error) {
+      // Failed read: keep whatever is already on screen and say so.
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
     const rows = [...(data || [])].reverse();
     if (!pagedToStartRef.current) setHasOlder(rows.length >= PAGE_SIZE);
     const named = await withSenderNames(rows);
@@ -79,13 +88,20 @@ export default function MessagesPage() {
     const prevHeight = el ? el.scrollHeight : 0;
     const prevTop = el ? el.scrollTop : 0;
     setLoadingOlder(true);
-    const { data } = await supabase()
+    const { data, error } = await supabase()
       .from("messages")
       .select("id, content, created_at, sender_id")
       .eq("company_id", company.id)
       .lt("created_at", messages[0].created_at)
       .order("created_at", { ascending: false })
       .limit(PAGE_SIZE);
+    if (error) {
+      // A failed older-page read changes nothing: the "Load older"
+      // button stays, and the failure is named on the page.
+      setLoadError(true);
+      setLoadingOlder(false);
+      return;
+    }
     const older = [...(data || [])].reverse();
     if (older.length < PAGE_SIZE) {
       setHasOlder(false);
@@ -273,7 +289,18 @@ export default function MessagesPage() {
             {loadingOlder ? "Loading…" : "Load older messages"}
           </button>
         )}
-        {messages.length === 0 && (
+        {loadError && messages.length === 0 && (
+          <div>
+            <p style={{ color: "var(--muted)" }}>Couldn’t load messages — check your connection and try again.</p>
+            <button onClick={() => load(true)} style={{ ...ghostButton, alignSelf: "flex-start" }}>
+              Try again
+            </button>
+          </div>
+        )}
+        {loadError && messages.length > 0 && (
+          <p style={{ color: "var(--muted)" }}>Couldn’t refresh — showing the messages loaded earlier.</p>
+        )}
+        {messages.length === 0 && !loadError && (
           <p style={{ color: "var(--muted)" }}>No messages yet — say hello to the crew. 👋</p>
         )}
         {messages.map((m) => {

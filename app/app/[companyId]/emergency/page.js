@@ -51,17 +51,27 @@ export default function EmergencyPage() {
   const [assignPick, setAssignPick] = useState({});
   const [resolutionNote, setResolutionNote] = useState({});
   const [recordBusy, setRecordBusy] = useState(null);
+  // Load honesty (W20): a failed alerts read must say so on the page —
+  // it must never render as the true-empty "No alerts" state.
+  const [loadError, setLoadError] = useState(false);
 
   const canAck = isSupervisorRole(member?.role);
 
   async function load() {
     const sb = supabase();
-    const { data } = await sb
+    const { data, error } = await sb
       .from("emergency_alerts")
       .select("id, audience, category, message, location_name, dedupe_key, created_at, acknowledged_at, acknowledged_by, company_members!emergency_alerts_sender_member_id_fkey(display_name)")
       .eq("company_id", company.id)
       .order("created_at", { ascending: false })
       .limit(limit);
+    if (error) {
+      // Failed read: keep whatever is already on screen and say so —
+      // never let a failure pose as an empty alert log.
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
     const rows = data || [];
     setAlerts(rows);
     // Record layer: events for the loaded alerts, plus the names they
@@ -255,7 +265,22 @@ export default function EmergencyPage() {
       )}
 
       <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
-        {alerts.length === 0 && (
+        {loadError && alerts.length === 0 && (
+          <div>
+            <p style={{ color: "var(--muted)" }}>
+              Couldn’t load alerts — check your connection and try again.
+            </p>
+            <button type="button" onClick={() => load()} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
+              Try again
+            </button>
+          </div>
+        )}
+        {loadError && alerts.length > 0 && (
+          <p style={{ color: "var(--muted)" }}>
+            Couldn’t refresh — showing the last alerts loaded.
+          </p>
+        )}
+        {alerts.length === 0 && !loadError && (
           <p style={{ color: "var(--muted)" }}>No alerts. Hopefully it stays that way.</p>
         )}
         {filtersActive && alerts.length > 0 && visibleAlerts.length === 0 && (

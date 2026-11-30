@@ -12,12 +12,15 @@ export default function ApprovalsPage() {
   const { member, loading } = useCompany();
   const [pending, setPending] = useState([]);
   const [busy, setBusy] = useState(null);
+  // Load honesty (W23): a failed read must say so on the page — it
+  // must never render as "Nothing waiting for review."
+  const [loadError, setLoadError] = useState(false);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
 
   async function load() {
     const sb = supabase();
-    const { data } = await sb
+    const { data, error } = await sb
       .from("training_enrollments")
       .select(`
         id, status, started_at,
@@ -28,6 +31,11 @@ export default function ApprovalsPage() {
       .eq("company_id", companyId)
       .eq("status", "pending_approval")
       .order("started_at");
+    if (error) {
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
     setPending(data || []);
   }
 
@@ -40,72 +48,114 @@ export default function ApprovalsPage() {
     if (!approved && notes === null) return;
     setBusy(enrollment.id);
     const sb = supabase();
-    await sb.from("training_approvals").insert({
-      enrollment_id: enrollment.id,
-      reviewer_member_id: member.id,
-      decision: approved ? "approved" : "rejected",
-      notes,
-      decided_at: new Date().toISOString(),
-    });
-    if (approved) {
-      const months = enrollment.training_courses.recert_months || 12;
-      const expires = new Date();
-      expires.setMonth(expires.getMonth() + months);
-      const { data: course } = await sb
-        .from("training_courses")
-        .select("id")
-        .eq("slug", enrollment.training_courses.slug)
-        .single();
-      // member id for certification
-      const { data: enr } = await sb
-        .from("training_enrollments")
-        .select("member_id, course_id")
-        .eq("id", enrollment.id)
-        .single();
-      await sb.from("training_certifications").insert({
-        company_id: companyId,
-        member_id: enr.member_id,
-        course_id: enr.course_id,
-        expires_at: expires.toISOString(),
-      });
-      await sb
-        .from("training_enrollments")
-        .update({ status: "certified", completed_at: new Date().toISOString() })
-        .eq("id", enrollment.id);
-      // Mark steps 10-11 complete.
-      const { data: steps } = await sb
-        .from("training_step_progress")
-        .select("id, training_steps!inner(step_number)")
-        .eq("enrollment_id", enrollment.id);
-      for (const s of steps || []) {
-        if ([10, 11].includes(s.training_steps.step_number)) {
+    // W23: every write below is checked. A failed write stops the
+    // decision and tells the manager what failed — a decision must
+    // never look saved when it was not.
+    const must = (res, what) => {
+      if (res.error) throw new Error(what + " failed: " + res.error.message);
+      return res.data;
+    };
+    try {
+      must(
+        await sb.from("training_approvals").insert({
+          enrollment_id: enrollment.id,
+          reviewer_member_id: member.id,
+          decision: approved ? "approved" : "rejected",
+          notes,
+          decided_at: new Date().toISOString(),
+        }),
+        "Saving the decision record"
+      );
+      if (approved) {
+        const months = enrollment.training_courses.recert_months || 12;
+        const expires = new Date();
+        expires.setMonth(expires.getMonth() + months);
+        await sb
+          .from("training_courses")
+          .select("id")
+          .eq("slug", enrollment.training_courses.slug)
+          .single();
+        // member id for certification
+        const enr = must(
+          await sb
+            .from("training_enrollments")
+            .select("member_id, course_id")
+            .eq("id", enrollment.id)
+            .single(),
+          "Reading the enrollment"
+        );
+        must(
+          await sb.from("training_certifications").insert({
+            company_id: companyId,
+            member_id: enr.member_id,
+            course_id: enr.course_id,
+            expires_at: expires.toISOString(),
+          }),
+          "Saving the certification"
+        );
+        must(
+          await sb
+            .from("training_enrollments")
+            .update({ status: "certified", completed_at: new Date().toISOString() })
+            .eq("id", enrollment.id),
+          "Marking the enrollment certified"
+        );
+        // Mark steps 10-11 complete.
+        const steps = must(
           await sb
             .from("training_step_progress")
-            .update({ status: "completed", completed_at: new Date().toISOString() })
-            .eq("id", s.id);
+            .select("id, training_steps!inner(step_number)")
+            .eq("enrollment_id", enrollment.id),
+          "Reading the step progress"
+        );
+        for (const s of steps || []) {
+          if ([10, 11].includes(s.training_steps.step_number)) {
+            must(
+              await sb
+                .from("training_step_progress")
+                .update({ status: "completed", completed_at: new Date().toISOString() })
+                .eq("id", s.id),
+              "Marking the final steps complete"
+            );
+          }
         }
-      }
-    } else {
-      await sb
-        .from("training_enrollments")
-        .update({ status: "in_progress" })
-        .eq("id", enrollment.id);
-      // Re-open the evidence step so they can resubmit.
-      const { data: steps } = await sb
-        .from("training_step_progress")
-        .select("id, training_steps!inner(step_number)")
-        .eq("enrollment_id", enrollment.id);
-      for (const s of steps || []) {
-        if (s.training_steps.step_number === 9) {
+      } else {
+        must(
+          await sb
+            .from("training_enrollments")
+            .update({ status: "in_progress" })
+            .eq("id", enrollment.id),
+          "Returning the enrollment to in progress"
+        );
+        // Re-open the evidence step so they can resubmit.
+        const steps = must(
           await sb
             .from("training_step_progress")
-            .update({ status: "available", completed_at: null })
-            .eq("id", s.id);
+            .select("id, training_steps!inner(step_number)")
+            .eq("enrollment_id", enrollment.id),
+          "Reading the step progress"
+        );
+        for (const s of steps || []) {
+          if (s.training_steps.step_number === 9) {
+            must(
+              await sb
+                .from("training_step_progress")
+                .update({ status: "available", completed_at: null })
+                .eq("id", s.id),
+              "Re-opening the evidence step"
+            );
+          }
         }
       }
+    } catch (e) {
+      alert(
+        "Could not finish this decision. " + e.message +
+        " The list will reload — check the item before deciding again."
+      );
+    } finally {
+      setBusy(null);
+      load();
     }
-    setBusy(null);
-    load();
   }
 
   if (loading) return <p>Loading…</p>;
@@ -115,7 +165,15 @@ export default function ApprovalsPage() {
     <div>
       <Link href={`/app/${companyId}/training`} className="card-link">← Training Center</Link>
       <h2 style={{ fontSize: "1.8rem", marginTop: 12 }}>Approvals</h2>
-      {pending.length === 0 && (
+      {loadError && (
+        <div>
+          <p style={{ color: "var(--muted)" }}>Couldn’t load approvals — check your connection and try again.</p>
+          <button onClick={load} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
+            Try again
+          </button>
+        </div>
+      )}
+      {pending.length === 0 && !loadError && (
         <p style={{ color: "var(--muted)" }}>Nothing waiting for review.</p>
       )}
       {pending.map((e) => (

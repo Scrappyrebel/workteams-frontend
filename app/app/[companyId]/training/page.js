@@ -15,26 +15,37 @@ export default function TrainingCenterPage() {
   const { member } = useCompany();
   const [courses, setCourses] = useState([]);
   const [certs, setCerts] = useState([]);
+  // Load honesty (W23): a failed courses read must say so on the
+  // page — it must never render as "No courses yet".
+  const [loadError, setLoadError] = useState(false);
+
+  async function load() {
+    const sb = supabase();
+    const { data, error } = await sb
+      .from("training_courses")
+      .select("*")
+      .eq("is_active", true)
+      .order("category")
+      .order("sort_order");
+    if (error) {
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
+    setCourses(data || []);
+    if (member) {
+      const { data: c } = await sb
+        .from("training_certifications")
+        .select("course_id, expires_at")
+        .eq("company_id", companyId)
+        .eq("member_id", member.id);
+      setCerts(c || []);
+    }
+  }
 
   useEffect(() => {
-    (async () => {
-      const sb = supabase();
-      const { data } = await sb
-        .from("training_courses")
-        .select("*")
-        .eq("is_active", true)
-        .order("category")
-        .order("sort_order");
-      setCourses(data || []);
-      if (member) {
-        const { data: c } = await sb
-          .from("training_certifications")
-          .select("course_id, expires_at")
-          .eq("company_id", companyId)
-          .eq("member_id", member.id);
-        setCerts(c || []);
-      }
-    })();
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, member]);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
@@ -45,6 +56,17 @@ export default function TrainingCenterPage() {
   for (const c of courses) {
     (groups[c.category] = groups[c.category] || []).push(c);
   }
+
+  // W22: render every category the courses actually use — the two
+  // labelled ones first, then any other category under a readable
+  // heading — so a course is never loaded but invisible.
+  const orderedCats = [
+    ...Object.keys(CATEGORY_LABELS),
+    ...Object.keys(groups).filter((c) => !(c in CATEGORY_LABELS)),
+  ];
+  const catLabel = (cat) =>
+    CATEGORY_LABELS[cat] ||
+    cat.charAt(0).toUpperCase() + cat.slice(1).replace(/_/g, " ");
 
   return (
     <div>
@@ -73,10 +95,10 @@ export default function TrainingCenterPage() {
         </div>
       )}
 
-      {Object.keys(CATEGORY_LABELS).map((cat) =>
+      {orderedCats.map((cat) =>
         groups[cat] && groups[cat].length > 0 ? (
           <section key={cat} style={{ marginTop: 22 }}>
-            <h3>{CATEGORY_LABELS[cat]}</h3>
+            <h3>{catLabel(cat)}</h3>
             <div className="portal-grid">
               {groups[cat].map((c) => {
                 const cert = certByCourse[c.id];
@@ -104,7 +126,17 @@ export default function TrainingCenterPage() {
         ) : null
       )}
 
-      {courses.length === 0 && (
+      {loadError && (
+        <div style={{ marginTop: 20 }}>
+          <p style={{ color: "var(--muted)" }}>
+            Couldn’t load courses — check your connection and try again.
+          </p>
+          <button onClick={load} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
+            Try again
+          </button>
+        </div>
+      )}
+      {courses.length === 0 && !loadError && (
         <p style={{ color: "var(--muted)", marginTop: 20 }}>
           No courses yet — check back soon.
         </p>
