@@ -51,6 +51,17 @@ const STATUS_LABELS = {
   cancelled: "Cancelled",
 };
 
+// The temp agency is switched OFF (Wendy's ruling, 2026-11-30):
+// it stays under construction and nobody can get into the module
+// until she releases it after her own go-through. While this is
+// false the page loads no module data and shows the
+// under-construction notice and nothing else — managers and
+// temps alike. Temp Pay is a separate page and is NOT switched
+// off by this flag: what temps are owed on finished jobs stays
+// reachable. To reopen the agency, set this to true (and update
+// scripts/check-temp-agency-off.mjs in the same pass).
+const TEMP_AGENCY_OPEN = false;
+
 export default function TempDashboard() {
   const { company, member } = useContext(CompanyContext) || {};
   const [tab, setTab] = useState("requests");
@@ -80,7 +91,7 @@ export default function TempDashboard() {
       });
       const j = await r.json();
       setIsAgency(!!j.isAgency);
-      if (j.isAgency) { loadAll(); loadConversions(); }
+      if (j.isAgency && TEMP_AGENCY_OPEN) { loadAll(); loadConversions(); }
     })();
   }, [company?.id]);
 
@@ -384,6 +395,19 @@ export default function TempDashboard() {
   if (isAgency === null) {
     return (
       <main className="site-shell"><section className="panel" style={{ padding: 30 }}>Loading…</section></main>
+    );
+  }
+  if (isAgency && !TEMP_AGENCY_OPEN) {
+    // Switched off (Wendy, 2026-11-30): the under-construction
+    // notice is the whole page. No module data was loaded, and
+    // neither the manager dashboard nor the temp offers view
+    // below can be reached while the agency is off.
+    return (
+      <main className="site-shell">
+        <section className="panel" style={{ padding: 30 }}>
+          <TempAgencyConstructionNotice />
+        </section>
+      </main>
     );
   }
   if (!isManager) {
