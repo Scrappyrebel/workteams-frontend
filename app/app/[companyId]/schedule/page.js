@@ -49,6 +49,27 @@ function presetDepartmentFor(memberRow) {
   return "";
 }
 
+// W27: which shifts this member may see in the week/month views —
+// the same rule migration 103 enforces in the database, applied
+// here as well so the two never disagree. Owners, admins and
+// managers see everything. Everyone sees shifts with no department
+// recorded and the plain "Cleaning / Field Work" pool (Wendy's
+// ruling, 2026-11-29), their own assigned shifts whatever the
+// department, and — with no department list recorded (null/empty =
+// all, the 045 convention) — everything. Otherwise only shifts
+// whose department label matches one of their department keys
+// under WORK_DEPARTMENTS above.
+function shiftVisibleTo(shift, memberRow) {
+  if (!memberRow) return true;
+  if (memberRow.role === "owner" || memberRow.role === "admin" || memberRow.role === "manager") return true;
+  const dept = String(shift.department || "").trim();
+  if (!dept || dept === DEFAULT_WORK_LABEL) return true;
+  if (shift.member_id && shift.member_id === memberRow.id) return true;
+  const keys = memberRow.departments;
+  if (!Array.isArray(keys) || keys.length === 0) return true;
+  return WORK_DEPARTMENTS.some((d) => keys.includes(d.key) && d.label === dept);
+}
+
 // Parse "YYYY-MM-DD" as local noon so timezone shifts can't move the day.
 function parseDay(iso) {
   const [y, m, d] = String(iso).split("-").map(Number);
@@ -325,7 +346,7 @@ export default function SchedulePage() {
       for (const d of dir || []) nameById[d.id] = d.display_name;
     }
     if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
-    setWeekShifts(rows.map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
+    setWeekShifts(rows.filter((s) => shiftVisibleTo(s, member)).map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
     setViewLoadStatus("ready");
   }
 
@@ -360,7 +381,7 @@ export default function SchedulePage() {
       for (const d of dir || []) nameById[d.id] = d.display_name;
     }
     if (seq !== viewLoadSeq.current || viewCompanyRef.current !== forCompany) return;
-    setMonthShifts(rows.map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
+    setMonthShifts(rows.filter((s) => shiftVisibleTo(s, member)).map((s) => ({ ...s, assignee_name: s.member_id ? nameById[s.member_id] || null : null })));
     setViewLoadStatus("ready");
   }
 
