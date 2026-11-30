@@ -39,6 +39,11 @@ export default function CompaniesPage() {
   // load is not an empty list: on error the picker says so and
   // hides both the empty-state copy and the create form.
   const [loadError, setLoadError] = useState("");
+  // Company creation is owner-side only (Wendy's ruling, 2026-11-30):
+  // the create form below renders only for platform owners, and
+  // migration 104 makes the database refuse the insert for everyone
+  // else. Subscribers are added to companies the owner sets up.
+  const [platformOwner, setPlatformOwner] = useState(false);
   // Company ids (subset of memberships) where this person has a shift
   // today — see the badge lookup in the load effect below.
   const [shiftToday, setShiftToday] = useState(() => new Set());
@@ -68,6 +73,13 @@ export default function CompaniesPage() {
         return;
       }
       const sb = supabase();
+      // Platform-owner check (migration 104's is_platform_owner):
+      // fully tolerant — any problem and the create form simply
+      // stays hidden, exactly as for every subscriber.
+      try {
+        const { data: isOwner } = await sb.rpc("is_platform_owner");
+        if (isOwner) setPlatformOwner(true);
+      } catch {}
       const claimed = await linkMemberOnSignIn(sb, u);
       if (claimed > 0) setJustJoined(claimed);
       const { data, error: membersErr } = await sb
@@ -183,8 +195,9 @@ export default function CompaniesPage() {
         )}
         {!loadError && memberships.length === 0 && (
           <p style={{ color: "var(--muted)" }}>
-            You're not on any team yet. Create your first company below — or ask your
-            manager to add you by email.
+            {platformOwner
+              ? "You're not on any team yet. Create your first company below — or ask your manager to add you by email."
+              : "You're not on any team yet. When your company is set up for you, it will appear here. If you were expecting an invitation, ask the person who invited you to add you by email."}
           </p>
         )}
         <div style={{ display: "grid", gap: 10, margin: "18px 0" }}>
@@ -227,7 +240,7 @@ export default function CompaniesPage() {
             </Link>
           ))}
         </div>
-        {!loadError && (
+        {!loadError && platformOwner && (
         <form onSubmit={createCompany}>
           <label style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>
             Start a new company
