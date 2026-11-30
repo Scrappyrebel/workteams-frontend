@@ -28,6 +28,14 @@ export default function RepeatsPage() {
   // Depth (D-WT-13): how many shifts each series already has in the
   // past (kept as history), and the "end this series sooner" picker.
   const [pastCountBySeries, setPastCountBySeries] = useState({});
+  // W7 (2026-11-29): per-series count of shifts at/after the window
+  // end (an exact head-only count — the rows themselves are never
+  // loaded), and each series' TRUE last date (one descending
+  // limit-1 read), which the end-series controls rely on. A series
+  // missing from the count map is UNVERIFIED: the page omits its
+  // beyond-window figure rather than printing zero.
+  const [beyondCountBySeries, setBeyondCountBySeries] = useState({});
+  const [lastDateBySeries, setLastDateBySeries] = useState({});
   // Worked-shift guard (owner ruling 2026-11-02): how many shifts in
   // each series already have recorded work. A series above zero cannot
   // be deleted — see deleteSeries.
@@ -108,14 +116,19 @@ export default function RepeatsPage() {
     return { rows, error: null };
   }
 
-  // Rolling-window load (Wendy, 2026-11-21). Loads the shifts that
-  // occur in [today, upto) — the next two months unless the window
-  // has been extended — then completes every series that occurs in
-  // the window by loading that series' own future rows (a series is
-  // capped at 520 rows at creation, so each completion is one small
-  // bounded query). Series cards therefore always show the series'
-  // true totals, while the page never pulls years of shifts at once.
-  // Any failure sets loadError and keeps what was already on screen.
+  // Rolling-window load (Wendy, 2026-11-21; W7 correction
+  // 2026-11-29). Loads the shifts that occur in [today, upto) —
+  // the next two months unless the window has been extended. An
+  // earlier version then "completed" every series in the window
+  // with ALL of its future rows (no upper bound), which pulled
+  // years of shifts (~1,779 rows) and defeated the window. Now a
+  // series contributes only its in-window rows; its true last
+  // date comes from one descending limit-1 read per series, and
+  // how many shifts sit beyond the window from an exact head-only
+  // count — so the cards stay truthful (true last date, exact
+  // upcoming total, in-window time labelled as shown) while the
+  // page never pulls years of shifts at once. Any failure sets
+  // loadError and keeps what was already on screen.
   async function load(upto, base) {
     const sb = supabase();
     const today = chicagoToday(company?.timezone);
@@ -136,29 +149,30 @@ export default function RepeatsPage() {
     }
     const byId = new Map((base || []).map((s) => [s.id, s]));
     for (const r of win.rows) byId.set(r.id, r);
-    const knownSeries = new Set(
-      (base || []).map((s) => s.series_id).filter(Boolean)
-    );
     const windowSeriesIds = [
       ...new Set(win.rows.map((s) => s.series_id).filter(Boolean)),
     ];
+    // Every series in the window contributes its in-window rows.
+    // The bound is the point of W7: no series is ever read past
+    // the window end. Rows dedupe by id, so extending the window
+    // and re-reading the overlap can never double a shift.
     for (const sid of windowSeriesIds) {
-      if (knownSeries.has(sid)) continue;
-      const full = await fetchRows(() =>
+      const part = await fetchRows(() =>
         sb
           .from("shifts")
           .select("*, locations(name)")
           .eq("company_id", company.id)
           .eq("series_id", sid)
           .gte("shift_date", today)
+          .lt("shift_date", end)
           .order("shift_date", { ascending: true })
           .order("start_time", { ascending: true })
       );
-      if (full.error) {
-        setLoadError(full.error.message || "The load failed.");
+      if (part.error) {
+        setLoadError(part.error.message || "The load failed.");
         return;
       }
-      for (const r of full.rows) byId.set(r.id, r);
+      for (const r of part.rows) byId.set(r.id, r);
     }
     const shiftRows = [...byId.values()].sort((a, b) =>
       a.shift_date === b.shift_date
@@ -173,9 +187,46 @@ export default function RepeatsPage() {
       const { data: dir } = await sb.from("team_directory").select("id, display_name").in("id", memberIds);
       for (const r of dir || []) names[r.id] = r.display_name;
     }
+    // W7: each series' TRUE last date (the end-series controls set
+    // their max and their no-op check from it, so a failed read
+    // fails the whole load loudly — nothing renders on a guessed
+    // last date) and the exact count of its shifts at/after the
+    // window end. A failed COUNT only omits that series' figure:
+    // unverified, never zero.
+    const allSeriesIds = [...new Set(shiftRows.map((s) => s.series_id).filter(Boolean))];
+    const lastDates = {};
+    for (const sid of allSeriesIds) {
+      const { data: lastRows, error: lastErr } = await sb
+        .from("shifts")
+        .select("shift_date")
+        .eq("company_id", company.id)
+        .eq("series_id", sid)
+        .gte("shift_date", today)
+        .order("shift_date", { ascending: false })
+        .limit(1);
+      if (lastErr || !lastRows || lastRows.length === 0) {
+        setLoadError(lastErr?.message || "The load failed.");
+        return;
+      }
+      lastDates[sid] = lastRows[0].shift_date;
+    }
+    const beyond = {};
+    await Promise.all(
+      allSeriesIds.map(async (sid) => {
+        const { count, error } = await sb
+          .from("shifts")
+          .select("id", { count: "exact", head: true })
+          .eq("company_id", company.id)
+          .eq("series_id", sid)
+          .gte("shift_date", end);
+        if (!error && typeof count === "number") beyond[sid] = count;
+      })
+    );
     setShifts(shiftRows);
     setNameById(names);
     setWindowEnd(end);
+    setLastDateBySeries(lastDates);
+    setBeyondCountBySeries(beyond);
     setLoadError(null);
     // Additive (D-WT-13): exact past counts per series, so the page can
     // say how much of a series is already history. Head-only counts —
@@ -313,7 +364,19 @@ export default function RepeatsPage() {
       department: first.department || null,
       notes: first.notes,
       firstDate: rows[0].shift_date,
-      lastDate: rows[rows.length - 1].shift_date,
+      // The TRUE last date of the series (W7): the end-series
+      // controls rely on it, so it comes from the dedicated read
+      // in load(), never from the last row that happens to be
+      // inside the window. The fallback is defensive only.
+      lastDate: lastDateBySeries[seriesId] || rows[rows.length - 1].shift_date,
+      // Shifts of this series at/after the window end: an exact
+      // count, or null when the count could not be verified.
+      beyondCount: Object.prototype.hasOwnProperty.call(beyondCountBySeries, seriesId)
+        ? beyondCountBySeries[seriesId]
+        : null,
+      totalUpcoming: Object.prototype.hasOwnProperty.call(beyondCountBySeries, seriesId)
+        ? rows.length + beyondCountBySeries[seriesId]
+        : null,
       // Derived from the stored rows (D-WT-13): WorkTeams keeps no
       // series record, so the pattern, cadence, changed single dates
       // and scheduled time are read off the shifts themselves.
@@ -335,6 +398,12 @@ export default function RepeatsPage() {
     }),
     { shifts: 0, minutes: 0, unknownDuration: 0, unassigned: 0, endingSoon: 0 }
   );
+  // W7: the exact total of upcoming repeated shifts (shown rows +
+  // verified beyond-window counts). Null when any series' beyond
+  // count is unverified — the glance then reports only what is
+  // shown, and says so.
+  const totalsExact = seriesList.every((g) => g.totalUpcoming !== null);
+  const totalUpcomingAll = seriesList.reduce((a, g) => a + (g.totalUpcoming ?? g.rows.length), 0);
 
   return (
     <div style={{ padding: 16, maxWidth: 720, margin: "0 auto" }}>
@@ -362,7 +431,9 @@ export default function RepeatsPage() {
         <div style={card}>
           <div style={{ fontWeight: 800 }}>Repeats at a glance</div>
           <div style={{ fontSize: "0.9rem", marginTop: 4 }}>
-            {seriesList.length} repeating series · {repeatsTotals.shifts} upcoming repeated shift{repeatsTotals.shifts === 1 ? "" : "s"} · {formatMinutes(repeatsTotals.minutes)} of scheduled time
+            {totalsExact
+              ? <>{seriesList.length} repeating series · {totalUpcomingAll} upcoming repeated shift{totalUpcomingAll === 1 ? "" : "s"} · {formatMinutes(repeatsTotals.minutes)} of scheduled time in the dates shown (through {windowEnd ? friendlyDate(addDaysISO(windowEnd, -1)) : ""})</>
+              : <>{seriesList.length} repeating series · {repeatsTotals.shifts} upcoming repeated shift{repeatsTotals.shifts === 1 ? "" : "s"} shown (through {windowEnd ? friendlyDate(addDaysISO(windowEnd, -1)) : ""}) · {formatMinutes(repeatsTotals.minutes)} of scheduled time in the dates shown</>}
             {repeatsTotals.unknownDuration > 0 ? ` (${repeatsTotals.unknownDuration} shift${repeatsTotals.unknownDuration === 1 ? " has" : "s have"} no end time and ${repeatsTotals.unknownDuration === 1 ? "isn't" : "aren't"} in that total)` : ""}
           </div>
           <div style={{ fontSize: "0.85rem", color: "var(--muted)", marginTop: 2 }}>
@@ -394,7 +465,11 @@ export default function RepeatsPage() {
                     {" · "}{g.location}{" · "}{g.assignee}{g.department ? ` · ${g.department}` : ""}
                   </div>
                   <div style={{ fontSize: "0.85rem", marginTop: 4 }}>
-                    {g.rows.length} upcoming shift{g.rows.length === 1 ? "" : "s"} · {friendlyDate(g.firstDate)} → {friendlyDate(g.lastDate)}
+                    {g.beyondCount === 0
+                      ? <>{g.rows.length} upcoming shift{g.rows.length === 1 ? "" : "s"} · {friendlyDate(g.firstDate)} → {friendlyDate(g.lastDate)}</>
+                      : g.beyondCount !== null
+                        ? <>{g.totalUpcoming} upcoming shift{g.totalUpcoming === 1 ? "" : "s"} · {friendlyDate(g.firstDate)} → {friendlyDate(g.lastDate)} · showing {g.rows.length} through {windowEnd ? friendlyDate(addDaysISO(windowEnd, -1)) : ""}</>
+                        : <>{g.rows.length} upcoming shift{g.rows.length === 1 ? "" : "s"} shown through {windowEnd ? friendlyDate(addDaysISO(windowEnd, -1)) : ""} · {friendlyDate(g.firstDate)} → {friendlyDate(g.lastDate)}</>}
                   </div>
                 </div>
               </div>
@@ -414,7 +489,7 @@ export default function RepeatsPage() {
                 )}
                 {g.summary.usualMinutes !== null && (
                   <span>
-                    About {formatMinutes(g.summary.usualMinutes)} per shift · {formatMinutes(g.summary.totalMinutes)} scheduled across the series
+                    About {formatMinutes(g.summary.usualMinutes)} per shift · {formatMinutes(g.summary.totalMinutes)} scheduled across {g.beyondCount === 0 ? "the series" : "the dates shown"}
                     {g.summary.unknownDuration > 0 ? ` (${g.summary.unknownDuration} shift${g.summary.unknownDuration === 1 ? " has" : "s have"} no end time and ${g.summary.unknownDuration === 1 ? "isn't" : "aren't"} counted)` : ""}
                   </span>
                 )}
@@ -516,6 +591,11 @@ export default function RepeatsPage() {
                   ))}
                 </ul>
               )}
+              {expanded === g.seriesId && g.beyondCount > 0 && (
+                <div style={{ fontSize: "0.85rem", color: "var(--muted)", marginTop: 6 }}>
+                  …and {g.beyondCount} more after {windowEnd ? friendlyDate(addDaysISO(windowEnd, -1)) : ""} — use “Show the next two months” below to see further ahead.
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -544,7 +624,7 @@ export default function RepeatsPage() {
       {!loadError && windowEnd && (
         <div style={{ marginTop: 24, display: "grid", gap: 8, justifyItems: "start" }}>
           <div style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
-            Showing repeats and one-time shifts that occur through {friendlyDate(addDaysISO(windowEnd, -1))}. Every series that occurs in this window is shown in full, out to its last repeat.
+            Showing repeats and one-time shifts that occur through {friendlyDate(addDaysISO(windowEnd, -1))}. A series that runs past that date still shows its true last date and how many more are scheduled — its dates are listed through the date above.
           </div>
           <button type="button" onClick={loadMore} disabled={loadingMore} style={ghostBtn}>
             {loadingMore ? "Loading…" : "Show the next two months"}
