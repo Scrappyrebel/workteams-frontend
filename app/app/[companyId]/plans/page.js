@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import CommercialConstructionNotice from "../../../../components/CommercialConstructionNotice";
 import BillingCardForm from "../../../../components/BillingCardForm";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -202,7 +201,6 @@ export default function PlansPage() {
 
   return (
     <div>
-      <CommercialConstructionNotice />
       <p className="eyebrow">PLANS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Choose your tier</h2>
       <p style={{ color: "var(--muted)" }}>
