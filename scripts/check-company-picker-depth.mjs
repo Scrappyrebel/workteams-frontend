@@ -28,7 +28,12 @@ check(
   "picker: empty-state copy is suppressed on a failed load"
 );
 check(
-  page.includes("{!loadError && (") && page.includes("<form onSubmit={createCompany}>"),
+  // PIN REVISION (2026-11-30, owner's company-creation ruling):
+  // the form's guard gained the platformOwner term — creation is
+  // owner-side only now (migration 104 enforces it in the
+  // database too). The loadError term still hides it on a failed
+  // load, which is what this pin exists to protect.
+  page.includes("{!loadError && platformOwner && (") && page.includes("<form onSubmit={createCompany}>"),
   "picker: create form is hidden on a failed load (no duplicate-company trap)"
 );
 
