@@ -212,7 +212,7 @@ export default function CompanyDashboard() {
           <Link className="portal-card" href={`/app/${company.id}/schedule`}
                 style={{ minHeight: 86, padding: 16 }}>
             <strong>📅 Schedule</strong>
-            <p style={{ margin: "6px 0 0" }}>Sunday–Saturday calendar →</p>
+            <p style={{ margin: "6px 0 0" }}>Monday–Sunday calendar →</p>
           </Link>
           <Link className="portal-card" href={`/app/${company.id}/time#end-shift-proof`}
                 style={{ minHeight: 86, padding: 16 }}>

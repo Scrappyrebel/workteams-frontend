@@ -28,6 +28,14 @@ const CONDITION_LABEL = {
   replaced: "Replaced",
 };
 
+// Display only (W19): the stored default unit label is the plural
+// "units", which reads wrong at a quantity of exactly 1 ("1 units
+// on hand"). Singularize only that exact default at exactly 1 —
+// every other stored unit label renders as recorded.
+function unitFor(unit, qty) {
+  return Number(qty) === 1 && unit === "units" ? "unit" : unit;
+}
+
 function conditionOf(item) {
   return item?.condition && CONDITION_LABEL[item.condition] ? item.condition : "good";
 }
@@ -666,7 +674,7 @@ export default function SuppliesPage() {
               <div style={{ border: "1px solid var(--line)", borderRadius: 14, padding: 14 }}>
                 <strong>{scanItem.name}</strong>
                 <p style={{ margin: "6px 0 0", fontSize: "0.92rem" }}>
-                  {Number(scanItem.quantity_on_hand)} {scanItem.unit} on hand
+                  {Number(scanItem.quantity_on_hand)} {unitFor(scanItem.unit, scanItem.quantity_on_hand)} on hand
                   {scanItem.vendor ? ` • ${scanItem.vendor}` : ""}
                   {scanItem.category ? ` • ${scanItem.category}` : ""}
                   {locationNameOf(scanItem) ? ` • kept at ${locationNameOf(scanItem)}` : ""}
@@ -747,7 +755,7 @@ export default function SuppliesPage() {
             <option value="">Pick the item you need…</option>
             {items.map((i) => (
               <option key={i.id} value={i.id}>
-                {i.name} ({Number(i.quantity_on_hand)} {i.unit} on hand)
+                {i.name} ({Number(i.quantity_on_hand)} {unitFor(i.unit, i.quantity_on_hand)} on hand)
               </option>
             ))}
           </select>
@@ -910,7 +918,7 @@ export default function SuppliesPage() {
                 {conditionBadge(i)}
                 <div style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
                   {i.category ? `${i.category} • ` : ""}
-                  {Number(i.quantity_on_hand)} {i.unit} on hand
+                  {Number(i.quantity_on_hand)} {unitFor(i.unit, i.quantity_on_hand)} on hand
                 </div>
                 {identityLineParts(i, locationNameOf(i)).length > 0 && (
                   <div style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
@@ -1119,7 +1127,7 @@ export default function SuppliesPage() {
                   {invReady && conditionBadge(i)}
                   <div style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
                     {i.category ? `${i.category} • ` : ""}
-                    {Number(i.quantity_on_hand)} {i.unit} on hand
+                    {Number(i.quantity_on_hand)} {unitFor(i.unit, i.quantity_on_hand)} on hand
                     {i.cost_per_unit != null ? ` • $${Number(i.cost_per_unit).toFixed(2)} each` : ""}
                   </div>
                   {identityLineParts(i, locationNameOf(i)).length > 0 && (
