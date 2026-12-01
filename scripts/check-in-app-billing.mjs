@@ -63,7 +63,11 @@ test("change-plan switches the price with prorations and writes the tier back", 
     'from("product_tiers")',
     "stripe.subscriptions.update",
     'proration_behavior: "create_prorations"',
-    '.update({ tier })',
+    '.update({ tier, subscription_status: updated.status })',
+    'customer !== v.company.stripe_customer_id',
+    '.eq("stripe_price_id", item.price.id)',
+    'workteams_purchase_attempts',
+    'query.select("id").maybeSingle()',
     "alreadyOnPlan",
   ]) {
     assert.ok(src.includes(needle), `change-plan keeps: ${needle}`);
@@ -118,4 +122,13 @@ test("plans page manages billing in-app and never routes to the portal", () => {
   assert.ok(page.includes("/api/stripe/subscribe"), "plans page subscribes in-app (W25)");
   assert.ok(!page.includes("/api/stripe/checkout"), "plans page never calls hosted checkout (W25)");
   assert.ok(!page.includes("window.location.href"), "plans page never redirects away (W25)");
+});
+
+test("cancellation verifies the subscription belongs to WorkTeams without a paid-status gate", () => {
+  const src = read("app/api/stripe/cancel/route.js");
+  for (const needle of ["verifiedSubscription", "customer !== company.stripe_customer_id",
+    '.eq("stripe_price_id", sub.items.data[0].price.id)', "cancel_at_period_end: true"]) {
+    assert.ok(src.includes(needle), `cancel keeps: ${needle}`);
+  }
+  assert.ok(!src.includes('["active", "trialing"].includes(sub.status)'), "overdue customers must retain cancellation");
 });
