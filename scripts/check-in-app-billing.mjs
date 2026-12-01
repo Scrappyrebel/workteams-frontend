@@ -80,12 +80,17 @@ test("card update is a SetupIntent confirmed in the browser, then set as default
   assert.ok(setup.includes('usage: "off_session"'), "setup-intent is for subscription charges");
   const set = read("app/api/stripe/set-payment-method/route.js");
   for (const needle of [
-    "stripe.paymentMethods.attach",
+    "stripe.setupIntents.retrieve(setupIntentId)",
+    'intent.status !== "succeeded"',
+    "idOf(pm.customer) !== customerId",
+    "stripe.paymentMethods.retrieve(paymentMethodId)",
     "invoice_settings: { default_payment_method: paymentMethodId }",
     "default_payment_method: paymentMethodId",
   ]) {
     assert.ok(set.includes(needle), `set-payment-method keeps: ${needle}`);
   }
+  assert.ok(!set.includes("stripe.paymentMethods.attach"), "arbitrary card attachment is forbidden");
+  assert.ok(setup.includes('ridgefront_app: "workteams"'), "app-scoped setup intent required");
   const form = read("components/BillingCardForm.js");
   for (const needle of [
     "loadStripe",
@@ -94,6 +99,7 @@ test("card update is a SetupIntent confirmed in the browser, then set as default
     "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
     "/api/stripe/setup-intent",
     "/api/stripe/set-payment-method",
+    "setupIntentId: setupIntent.id",
   ]) {
     assert.ok(form.includes(needle), `card form keeps: ${needle}`);
   }
