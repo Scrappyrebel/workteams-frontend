@@ -162,6 +162,9 @@ export async function POST(req) {
         name: company.name,
         metadata: { company_id: companyId, ridgefront_app: "workteams" },
       }, { idempotencyKey: `wt-customer-${companyId}` });
+      if (!customer.id || customer.metadata?.company_id !== companyId || customer.metadata?.ridgefront_app !== "workteams") {
+        return NextResponse.json({ error: "New billing account ownership could not be verified" }, { status: 409 });
+      }
       customerId = customer.id;
       const { data: bound, error: custErr } = await db
         .from("companies")
@@ -173,6 +176,15 @@ export async function POST(req) {
       }
     }
 
+    // A local customer ID alone is not authorization to create a charge
+    // on the shared Stripe account. Unmarked legacy customers require
+    // verified reconciliation before a new purchase.
+    const verifiedCustomer = await stripe.customers.retrieve(customerId);
+    if (verifiedCustomer.deleted || verifiedCustomer.id !== customerId ||
+        verifiedCustomer.metadata?.company_id !== companyId ||
+        verifiedCustomer.metadata?.ridgefront_app !== "workteams") {
+      return NextResponse.json({ error: "Billing account ownership requires reconciliation. No purchase was submitted." }, { status: 409 });
+    }
     const known = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 100 });
     const open = await stripe.checkout.sessions.list({ customer: customerId, status: "open", limit: 100 });
     if (known.has_more || open.has_more || open.data.some(session => session.mode === "subscription") ||
