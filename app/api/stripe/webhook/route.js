@@ -216,7 +216,7 @@ export async function POST(req) {
           break;
         }
         if (!session.subscription) break;
-        const subscription = await stripe.subscriptions.retrieve(session.subscription, {
+        const subscription = await stripe.subscriptions.retrieve(typeof session.subscription === "string" ? session.subscription : session.subscription.id, {
           expand: ["items.data.price"],
         });
         const companyId = subscription.metadata?.company_id || session.metadata?.company_id;
@@ -226,7 +226,7 @@ export async function POST(req) {
             tier,
             stripe_customer_id: typeof session.customer === "string" ? session.customer : session.customer?.id,
             stripe_subscription_id: subscription.id,
-            subscription_status: "active",
+            subscription_status: statusFor(subscription.status),
           });
         } else if (companyId) {
           console.error(`stripe webhook: checkout.session.completed for company ${companyId} with unresolvable tier`);
@@ -258,28 +258,26 @@ export async function POST(req) {
       }
       case "invoice.payment_failed": {
         const invoice = event.data.object;
-        const subscriptionId = typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : invoice.subscription?.id;
+        const ref = invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
+        const subscriptionId = typeof ref === "string" ? ref : ref?.id;
         if (subscriptionId) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
           const companyId = await companyIdFor(subscription, sb);
           if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "past_due" });
+            await updateCompany(sb, companyId, { subscription_status: statusFor(subscription.status) });
           }
         }
         break;
       }
       case "invoice.payment_succeeded": {
         const invoice = event.data.object;
-        const subscriptionId = typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : invoice.subscription?.id;
+        const ref = invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
+        const subscriptionId = typeof ref === "string" ? ref : ref?.id;
         if (subscriptionId) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
           const companyId = await companyIdFor(subscription, sb);
           if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "active" });
+            await updateCompany(sb, companyId, { subscription_status: statusFor(subscription.status) });
           }
         }
         break;
@@ -299,9 +297,8 @@ export async function POST(req) {
     .update({ processed_at: new Date().toISOString() })
     .eq("event_id", event.id);
   if (markErr) {
-    // The company update already succeeded; log loudly so a retry (which
-    // will now look like a duplicate) can be reconciled by hand if needed.
     console.error("stripe webhook processed_at update failed for", event.id, markErr);
+    return NextResponse.json({ error: "Event completion update failed" }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });
