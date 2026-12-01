@@ -10,9 +10,16 @@ import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
 import { InvoiceFromRequest } from "./InvoiceFromRequest";
+import { RateConfirmations } from "./RateConfirmations";
+import { RateConfirmations } from "./RateConfirmations";
+import { InvoiceFromRequest } from "./InvoiceFromRequest";
+import { WorkerOnboarding } from "./WorkerOnboarding";
+import { AdverseActions } from "./AdverseActions";
+import { SafetyRecords } from "./SafetyRecords";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
+import { CredentialAlerts } from "./CredentialAlerts";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -530,6 +537,10 @@ export default function TempDashboard() {
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
               <InvoiceFromRequest companyId={company.id} request={r} />
+              <RateConfirmations companyId={company.id} request={r} />
+              <RateConfirmations companyId={company.id} request={r} />
+              <InvoiceFromRequest companyId={company.id} request={r} />
+              <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
               {(r.status === "paid" || r.status === "assigned") && approvedTemps.length > 0 && (
                 <div style={{ marginTop: 10, padding: 10, background: "var(--panel-2, #f6f7fb)", borderRadius: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Assign a temp</div>
@@ -657,6 +668,7 @@ export default function TempDashboard() {
             <Link className={styles.control} href={`${teamHref}#team-roster`}>Open employee roster</Link>
           </div>
           <p className={styles.help}>Share the worker application link with a candidate to bring them into this agency’s Temp Pool.</p>
+          <CredentialAlerts apps={apps} recordsFor={testRecordsFor} />
           <label className={styles.search}>
             Search applicants and approved temps
             <input type="search" value={appQuery} onChange={(e) => setAppQuery(e.target.value)}
@@ -780,6 +792,8 @@ export default function TempDashboard() {
                         onMsg={setMsg}
                       />
                     )}
+                    <WorkerOnboarding companyId={company.id} application={a} />
+                    <AdverseActions companyId={company.id} application={a} />
                     <div style={{ fontSize: 13, fontWeight: 600, marginTop: 10, marginBottom: 4 }}>
                       Past assignments ({hist.length})
                     </div>

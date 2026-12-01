@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { TempAR } from "./TempAR";
 import { supabase } from "../../../../lib/supabase";
+import { AgreementsPanel } from "./Agreements";
 
 const ENGAGEMENT_LABELS = { temp: "Temp", temp_to_hire: "Temp-to-hire", direct_hire: "Direct hire" };
 const OFFER_STATUS = { offered: "Offered", accepted: "Accepted", declined: "Declined", expired: "Expired", cancelled: "Cancelled" };
@@ -60,6 +61,7 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
   const [msg, setMsg] = useState("");
   const [taskInput, setTaskInput] = useState("");
   const [dnrInput, setDnrInput] = useState("");
+  const [agreeFor, setAgreeFor] = useState(null);
 
   async function load() {
     const token = await getToken();
@@ -317,8 +319,10 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <button className="btn-ghost" style={{ padding: "6px 14px" }} onClick={() => startEdit(p)}>Edit</button>
               <button className="btn-ghost" style={{ padding: "6px 14px" }} onClick={() => remove(p.id)}>Delete</button>
+              <button className="btn-ghost" style={{ padding: "6px 14px" }} onClick={() => setAgreeFor(agreeFor === p.id ? null : p.id)}>Agreement</button>
             </div>
           </div>
+          {agreeFor === p.id && <AgreementsPanel companyId={companyId} profile={p} />}
         </div>
       ))}
       {profiles.length === 0 && (
