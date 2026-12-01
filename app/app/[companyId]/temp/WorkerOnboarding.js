@@ -59,6 +59,8 @@ export function WorkerOnboarding({ companyId, application }) {
       drug_test_status: a.drug_test_status || "not_required",
       drug_test_date: a.drug_test_date || "",
       drug_test_provider: a.drug_test_provider || "",
+      separated_at: a.separated_at || "",
+      separation_type: a.separation_type || "",
     });
   }
 
@@ -167,6 +169,23 @@ export function WorkerOnboarding({ companyId, application }) {
                   ))}
                 </div>
               )}
+              {data.finalPay && data.finalPay.status !== "not_separated" && (
+                <p style={{ fontSize: 13, margin: "4px 0 10px", color: data.finalPay.status === "overdue" || data.finalPay.status === "due_today" ? "#b91c1c" : "var(--muted)" }}>
+                  <strong>Final pay:</strong>{" "}
+                  {data.finalPay.status === "overdue" && `OVERDUE — was due ${data.finalPay.dueDate}. `}
+                  {data.finalPay.status === "due_today" && `DUE TODAY (${data.finalPay.dueDate}). `}
+                  {data.finalPay.note}
+                </p>
+              )}
+              {(data.retention || []).length > 0 && (
+                <div style={{ fontSize: 13, marginBottom: 10 }}>
+                  {data.retention.map((r) => (
+                    <div key={r.label} style={{ padding: "2px 0" }}>
+                      Keep {r.label} until {r.keepUntil || "—"} — {r.basis}
+                    </div>
+                  ))}
+                </div>
+              )}
               <form onSubmit={save} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, maxWidth: 520 }}>
                 {dateField("hire_date", "Hire date (first day of work)")}
                 {dateField("i9_section1_date", "I-9 Section 1 signed")}
@@ -194,6 +213,16 @@ export function WorkerOnboarding({ companyId, application }) {
                 <label style={{ ...label, gridColumn: "1 / -1" }}>Drug test provider / lab
                   <input style={input} value={form.drug_test_provider}
                     onChange={(e) => setForm((f) => ({ ...f, drug_test_provider: e.target.value }))} />
+                </label>
+                {dateField("separated_at", "Separation date (last day / discharge)")}
+                <label style={label}>How it ended
+                  <select style={input} value={form.separation_type}
+                    onChange={(e) => setForm((f) => ({ ...f, separation_type: e.target.value }))}>
+                    <option value="">— still working / not separated —</option>
+                    <option value="discharged">Discharged (fired)</option>
+                    <option value="resigned">Resigned (quit)</option>
+                    <option value="assignment_ended">Assignment ended</option>
+                  </select>
                 </label>
                 <div style={{ gridColumn: "1 / -1" }}>
                   <button className="btn-primary" style={{ padding: "8px 16px" }} type="submit">Save paperwork</button>

@@ -13,6 +13,7 @@ import { WorkerOnboarding } from "./WorkerOnboarding";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
+import { TempReports } from "./TempReports";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -848,6 +849,8 @@ export default function TempDashboard() {
       )}
 
       {tab === "playbook" && <Playbook />}
+
+      <TempReports companyId={company.id} />
 
       {tab === "walkthroughs" && (
         <Walkthroughs lanes={cfg?.staffing_types?.length ? cfg.staffing_types : ["cleaning"]} />
