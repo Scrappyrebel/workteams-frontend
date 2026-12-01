@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import TempAgencyConstructionNotice from "../../../components/TempAgencyConstructionNotice";
+import { buildFcraDisclosureText } from "../../../lib/temp-fcra";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function TempApply() {
   const [available, setAvailable] = useState(null);
   const [agencyId, setAgencyId] = useState(null);
+  const [agencyName, setAgencyName] = useState("");
   const [agencyError, setAgencyError] = useState("");
   const [catalog, setCatalog] = useState([]);
   const [agencyLanes, setAgencyLanes] = useState(["cleaning"]);
@@ -56,6 +58,7 @@ export default function TempApply() {
         const j = await r.json();
         setAvailable(!!j.available);
         setAgencyId(j.available ? j.agencyId || linked : null);
+        if (j.agencyName) setAgencyName(j.agencyName);
         setAgencyError(j.available ? "" : j.agencyError || "");
         if (j.available) {
           if (j.staffingCatalog?.length) setCatalog(j.staffingCatalog);
@@ -406,12 +409,17 @@ export default function TempApply() {
 
           <div className="card" style={{ padding: 16 }}>
             <h3 style={{ marginTop: 0 }}>Background check disclosure</h3>
+            <p style={{ fontSize: 13, color: "var(--muted)" }}>
+              Federal law requires this disclosure to stand alone as its own
+              document. Please read it in full before authorizing.
+            </p>
+            <pre style={{ whiteSpace: "pre-wrap", fontSize: 13, background: "var(--surface-muted, #f6f6f6)", padding: 12, maxHeight: 320, overflow: "auto" }}>
+              {buildFcraDisclosureText(agencyName)}
+            </pre>
             <p style={{ fontSize: 14, color: "var(--muted)" }}>
-              We run background checks on all temp applicants through a
-              third-party screening provider. The check may include criminal
-              history, identity verification, and other public records. A
-              record does not automatically disqualify you — each result is
-              reviewed individually.
+              Our practice: a record does not automatically disqualify you — each
+              result is reviewed individually, and you will be notified before any
+              adverse action is taken based on a report.
             </p>
             <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14 }}>
               <input type="checkbox" checked={form.bgConsent} onChange={set("bgConsent")} style={{ marginTop: 4 }} />
