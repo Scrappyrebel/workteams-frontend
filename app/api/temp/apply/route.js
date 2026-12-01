@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { resolveTempAgencyCompanyId } from "../../../../lib/temp-agency";
+import { buildFcraDisclosureText } from "../../../../lib/temp-fcra";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -127,6 +128,31 @@ export async function POST(req) {
     if (insErr) {
       return NextResponse.json({ error: "Could not submit your application." }, { status: 500 });
     }
+    // FCRA file (109): snapshot the exact standalone disclosure text
+    // onto the application, so the worker's file proves what was shown.
+    // Best-effort: on a database without migration 109 the column does
+    // not exist yet and the application still stands.
+    try {
+      const { data: co } = await db
+        .from("companies")
+        .select("name")
+        .eq("id", full.company_id)
+        .maybeSingle();
+      const { data: just } = await db
+        .from("temp_applications")
+        .select("id")
+        .eq("company_id", full.company_id)
+        .eq("email", email)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (just?.id) {
+        await db
+          .from("temp_applications")
+          .update({ bg_check_disclosure_text: buildFcraDisclosureText(co?.name || "") })
+          .eq("id", just.id);
+      }
+    } catch { /* snapshot is best-effort */ }
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: "Application failed. Try again." }, { status: 500 });

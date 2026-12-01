@@ -9,6 +9,7 @@ import { clearLastPath } from "../../../../lib/last-path";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
+import { AdverseActions } from "./AdverseActions";
 import { WorkerOnboarding } from "./WorkerOnboarding";
 import { InvoiceFromRequest } from "./InvoiceFromRequest";
 import { RateConfirmations } from "./RateConfirmations";
@@ -729,6 +730,7 @@ export default function TempDashboard() {
                     {sk.length > 0 && (
                       <span style={{ color: "var(--muted)" }}> · {sk.map((s) => s.skill).join(", ")}</span>
                     )}
+                    <AdverseActions companyId={company.id} application={a} />
                     <WorkerOnboarding companyId={company.id} application={a} />
                   </span>
                   <span aria-hidden="true" style={{ color: "var(--muted)" }}>{open ? "▾" : "▸"}</span>
