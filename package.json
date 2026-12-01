@@ -16,13 +16,13 @@
     "predev": "node scripts/build-cold-clock.mjs"
   },
   "dependencies": {
-    "@stripe/stripe-js": "^10.3.0",
-    "@supabase/supabase-js": "^2.118.0",
-    "isomorphic-dompurify": "^4.6.0",
+    "@stripe/stripe-js": "^10.4.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "isomorphic-dompurify": "^4.9.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "stripe": "^23.0.0",
+    "stripe": "^23.2.0",
     "tus-js-client": "^4.3.1",
     "web-push": "^3.6.7"
   },
@@ -30,7 +30,7 @@
     "source-map-js": "1.2.2"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite": "0.6.1",
     "fake-indexeddb": "^6.2.8"
   }
 }
