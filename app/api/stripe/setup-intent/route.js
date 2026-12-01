@@ -82,7 +82,6 @@ export async function POST(req) {
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     const intent = await stripe.setupIntents.create({
       customer: v.company.stripe_customer_id,
-      payment_method_types: ["card"],
       usage: "off_session",
       metadata: { company_id: companyId },
     });
