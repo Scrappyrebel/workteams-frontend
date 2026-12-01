@@ -1,7 +1,5 @@
 "use client";
 
-      <TempReports companyId={company.id} />
-
 import { useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import styles from "./agency.module.css";
@@ -11,20 +9,16 @@ import { clearLastPath } from "../../../../lib/last-path";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
-import { AdverseActions } from "./AdverseActions";
-import { WorkerOnboarding } from "./WorkerOnboarding";
-import { InvoiceFromRequest } from "./InvoiceFromRequest";
-import { RateConfirmations } from "./RateConfirmations";
 import { RateConfirmations } from "./RateConfirmations";
 import { InvoiceFromRequest } from "./InvoiceFromRequest";
 import { WorkerOnboarding } from "./WorkerOnboarding";
 import { AdverseActions } from "./AdverseActions";
 import { SafetyRecords } from "./SafetyRecords";
+import { CredentialAlerts } from "./CredentialAlerts";
+import { TempReports } from "./TempReports";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
-import { TempReports } from "./TempReports";
-import { CredentialAlerts } from "./CredentialAlerts";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -541,8 +535,6 @@ export default function TempDashboard() {
                 {r.hours_confirmed != null ? <><br />✅ Client confirmed {r.hours_confirmed} hr</> : null}
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
-              <InvoiceFromRequest companyId={company.id} request={r} />
-              <RateConfirmations companyId={company.id} request={r} />
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
@@ -733,8 +725,6 @@ export default function TempDashboard() {
                     {sk.length > 0 && (
                       <span style={{ color: "var(--muted)" }}> · {sk.map((s) => s.skill).join(", ")}</span>
                     )}
-                    <AdverseActions companyId={company.id} application={a} />
-                    <WorkerOnboarding companyId={company.id} application={a} />
                   </span>
                   <span aria-hidden="true" style={{ color: "var(--muted)" }}>{open ? "▾" : "▸"}</span>
                 </button>
@@ -869,6 +859,8 @@ export default function TempDashboard() {
       )}
 
       {tab === "playbook" && <Playbook />}
+
+      <TempReports companyId={company.id} />
 
       {tab === "walkthroughs" && (
         <Walkthroughs lanes={cfg?.staffing_types?.length ? cfg.staffing_types : ["cleaning"]} />
