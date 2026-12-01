@@ -96,7 +96,7 @@ async function ownsSubscriptionEvent(event, sb, stripe) {
   if (bindingError) throw new Error("Stripe customer binding lookup failed");
   if (!binding || (sub.metadata?.company_id && sub.metadata.company_id !== binding.id)) return false;
   if (object.metadata?.company_id && object.metadata.company_id !== binding.id) return false;
-  if (checkout) return !binding.stripe_subscription_id || binding.stripe_subscription_id === sub.id;
+  if (checkout) return !["canceled", "incomplete_expired"].includes(sub.status) && (!binding.stripe_subscription_id || binding.stripe_subscription_id === sub.id);
   return binding.stripe_subscription_id === sub.id;
 }
 
@@ -126,9 +126,8 @@ export async function POST(req) {
   // NULL *before* handling. Only after the handler succeeds do we stamp
   // processed_at. If the handler throws (500 below), Stripe retries and the
   // retry finds processed_at still NULL, so it processes for real instead of
-  // being wrongly skipped as a "duplicate". All company patches are
-  // idempotent (set-field-to-X), so a rare concurrent double-delivery is
-  // harmless.
+  // being wrongly skipped as a "duplicate". This does not serialize
+  // concurrent deliveries; atomic database reconciliation remains a release gate.
   const { data: existing, error: logErr } = await sb
     .from("stripe_webhook_events")
     .upsert(
@@ -219,6 +218,7 @@ export async function POST(req) {
         const subscription = await stripe.subscriptions.retrieve(typeof session.subscription === "string" ? session.subscription : session.subscription.id, {
           expand: ["items.data.price"],
         });
+        if (["canceled", "incomplete_expired"].includes(subscription.status)) break;
         const companyId = subscription.metadata?.company_id || session.metadata?.company_id;
         const tier = await tierForSubscription(subscription, sb, stripe);
         if (companyId && tier) {
@@ -234,7 +234,7 @@ export async function POST(req) {
         break;
       }
       case "customer.subscription.updated": {
-        const subscription = event.data.object;
+        const subscription = await stripe.subscriptions.retrieve(event.data.object.id);
         const companyId = await companyIdFor(subscription, sb);
         if (companyId) {
           const tier = await tierForSubscription(subscription, sb, stripe);
