@@ -10,6 +10,7 @@ import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
 import { RateConfirmations } from "./RateConfirmations";
+import { RateConfirmations } from "./RateConfirmations";
 import { InvoiceFromRequest } from "./InvoiceFromRequest";
 import { WorkerOnboarding } from "./WorkerOnboarding";
 import { AdverseActions } from "./AdverseActions";
@@ -534,6 +535,7 @@ export default function TempDashboard() {
                 {r.hours_confirmed != null ? <><br />✅ Client confirmed {r.hours_confirmed} hr</> : null}
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
+              <RateConfirmations companyId={company.id} request={r} />
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
