@@ -11,7 +11,7 @@ function admin() {
 
 function statusFor(stripeStatus) {
   if (stripeStatus === "trialing") return "trialing";
-  if (stripeStatus === "past_due" || stripeStatus === "unpaid") return "past_due";
+  if (stripeStatus === "past_due") return "past_due";
   if (stripeStatus === "active") return "active";
   return stripeStatus;
 }
@@ -20,7 +20,7 @@ async function updateCompany(sb, binding, patch) {
   // Compare the verified snapshot in the same UPDATE statement. A conflicting
   // billing write must retry from Stripe rather than overwrite a newer state.
   let query = sb.from("companies").update(patch).eq("id", binding.id);
-  for (const key of ["stripe_customer_id", "stripe_subscription_id", "subscription_status", "tier"]) {
+  for (const key of ["stripe_customer_id", "stripe_subscription_id", "subscription_status", "tier", "is_complimentary"]) {
     const value = binding[key];
     query = value == null ? query.is(key, null) : query.eq(key, value);
   }
@@ -46,9 +46,9 @@ async function ownsSubscriptionEvent(event, sb, stripe) {
   const eventCustomer = typeof object.customer === "string" ? object.customer : object.customer?.id;
   if (eventCustomer && eventCustomer !== customer) return null;
   const { data: binding, error: bindingError } = await sb.from("companies")
-    .select("id,stripe_customer_id,stripe_subscription_id,subscription_status,tier").eq("stripe_customer_id", customer).maybeSingle();
+    .select("id,stripe_customer_id,stripe_subscription_id,subscription_status,tier,is_complimentary").eq("stripe_customer_id", customer).maybeSingle();
   if (bindingError) throw new Error("Stripe customer binding lookup failed");
-  if (!binding || (object.metadata?.company_id && object.metadata.company_id !== binding.id)) return null;
+  if (!binding || binding.is_complimentary || (object.metadata?.company_id && object.metadata.company_id !== binding.id)) return null;
   if (checkout ? !!binding.stripe_subscription_id && binding.stripe_subscription_id !== subscriptionId : binding.stripe_subscription_id !== subscriptionId) return null;
   // Refresh AFTER taking the DB snapshot; no later reads of unverified event metadata.
   const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["items.data.price"] });
@@ -186,10 +186,13 @@ export async function POST(req) {
     } else if (verified) {
       const { binding, sub, tier } = verified;
       const terminal = ["canceled", "incomplete_expired"].includes(sub.status);
+      // The existing WorkTeams access rule grants paid features only for
+      // active/trialing subscriptions. Keep that rule and the real Stripe status.
+      const entitled = ["active", "trialing"].includes(sub.status) ? tier : "starter";
       const patch = terminal ? {
         tier: "starter", stripe_subscription_id: null, subscription_status: statusFor(sub.status),
       } : {
-        tier, stripe_subscription_id: sub.id, subscription_status: statusFor(sub.status),
+        tier: entitled, stripe_subscription_id: sub.id, subscription_status: statusFor(sub.status),
       };
       await updateCompany(sb, binding, patch);
     }
