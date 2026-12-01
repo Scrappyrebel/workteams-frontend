@@ -131,12 +131,19 @@ export default function PlansPage() {
     setBillingNotice("");
     try {
       const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
-      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
+      // Recovery may return the tier of an earlier interrupted purchase,
+      // not the button selected today. Display only the verified response.
+      if (!Object.hasOwn(TIERS, res.tier) || !["active", "trialing"].includes(res.status)) {
+        throw new Error("Subscription confirmation could not be verified. Refresh billing before trying again.");
+      }
+      const confirmedTier = res.tier;
+      setBilling((b) => ({ ...(b || {}), tier: confirmedTier, subscription_status: res.status }));
       const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
-      setBillingNotice(
-        `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+      setBillingNotice(res.status === "trialing"
+        ? `Your ${TIERS[confirmedTier].name} trial is confirmed${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+        : `Your ${TIERS[confirmedTier].name} subscription is confirmed active.`
       );
-      setCardFormOpen(true);
+      if (res.status === "trialing") setCardFormOpen(true);
     } catch (e) {
       alert("Could not start your subscription: " + e.message);
     }
