@@ -75,7 +75,9 @@ export async function POST(req) {
     if (!rl.ok) {
       return NextResponse.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
     }
-    const { companyId, tier } = await req.json();
+    let body;
+    try { body = await req.json(); } catch { return NextResponse.json({ error: "Bad request" }, { status: 400 }); }
+    const { companyId, tier } = body || {};
     if (!companyId || !tier) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const v = await verifyOwner(req, companyId);
     if (v.error) return v.error;
