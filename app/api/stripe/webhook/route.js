@@ -67,6 +67,39 @@ async function updateCompany(sb, companyId, patch) {
   if (error) throw new Error("companies update failed: " + error.message);
 }
 
+
+/** Shared Stripe account: require an app-owned price and stored customer /
+ * subscription binding. Metadata alone is not an authorization boundary. */
+async function ownsSubscriptionEvent(event, sb, stripe) {
+  const type = event.type;
+  const object = event.data.object;
+  const checkout = type === "checkout.session.completed";
+  // Existing one-time staffing handler has its own booking/session checks.
+  if (checkout && object.metadata?.temp_job_request_id) return true;
+  const lifecycle = type === "customer.subscription.updated" || type === "customer.subscription.deleted";
+  const invoice = type === "invoice.payment_failed" || type === "invoice.payment_succeeded";
+  if (!checkout && !lifecycle && !invoice) return false;
+  const ref = lifecycle ? object.id : object.subscription ?? object.parent?.subscription_details?.subscription;
+  const subscriptionId = typeof ref === "string" ? ref : ref?.id;
+  if (!subscriptionId || (checkout && object.mode !== "subscription")) return false;
+  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["items.data.price"] });
+  if (sub.id !== subscriptionId || sub.items.data.length !== 1) return false;
+  const price = sub.items.data[0]?.price?.id;
+  if (!price) return false;
+  const { data: tier, error: tierError } = await sb.from("product_tiers").select("tier").eq("stripe_price_id", price).maybeSingle();
+  if (tierError) throw new Error("Stripe price lookup failed");
+  if (!tier) return false;
+  const customer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  if (!customer) return false;
+  const { data: binding, error: bindingError } = await sb.from("companies")
+    .select("id,stripe_subscription_id").eq("stripe_customer_id", customer).maybeSingle();
+  if (bindingError) throw new Error("Stripe customer binding lookup failed");
+  if (!binding || (sub.metadata?.company_id && sub.metadata.company_id !== binding.id)) return false;
+  if (object.metadata?.company_id && object.metadata.company_id !== binding.id) return false;
+  if (checkout) return !binding.stripe_subscription_id || binding.stripe_subscription_id === sub.id;
+  return binding.stripe_subscription_id === sub.id;
+}
+
 export async function POST(req) {
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
   const sig = req.headers.get("stripe-signature");
@@ -81,6 +114,13 @@ export async function POST(req) {
   }
 
   const sb = admin();
+  try {
+    if (!await ownsSubscriptionEvent(event, sb, stripe)) {
+      return NextResponse.json({ received: true, ignored: true });
+    }
+  } catch {
+    return NextResponse.json({ error: "Subscription verification failed" }, { status: 500 });
+  }
 
   // Idempotency, done safely: the event row is inserted with processed_at
   // NULL *before* handling. Only after the handler succeeds do we stamp
