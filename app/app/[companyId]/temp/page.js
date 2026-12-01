@@ -12,6 +12,7 @@ import { ClientsTab, OffersTab } from "./Intake";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
+import { CredentialAlerts } from "./CredentialAlerts";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -655,6 +656,7 @@ export default function TempDashboard() {
             <Link className={styles.control} href={`${teamHref}#team-roster`}>Open employee roster</Link>
           </div>
           <p className={styles.help}>Share the worker application link with a candidate to bring them into this agency’s Temp Pool.</p>
+          <CredentialAlerts apps={apps} recordsFor={testRecordsFor} />
           <label className={styles.search}>
             Search applicants and approved temps
             <input type="search" value={appQuery} onChange={(e) => setAppQuery(e.target.value)}
