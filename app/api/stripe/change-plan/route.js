@@ -15,7 +15,7 @@ function authedClient(token) {
 }
 
 function serviceClient() {
-  return createClient(SUPABASE_URL, SERVICE_KEY);
+  return createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 // Verify the caller is an owner of the company. Returns { user, company }
@@ -40,11 +40,13 @@ async function verifyOwner(req, companyId, { needSubscription = true } = {}) {
   // Stripe IDs are hidden from browser-role reads (column-level grants),
   // so this read uses the service role. The caller was already verified
   // as an owner of this company above via their own member row.
-  const { data: company } = await serviceClient()
+  const { data: company, error: companyError } = await serviceClient()
     .from("companies")
-    .select("stripe_customer_id, stripe_subscription_id")
+    .select("stripe_customer_id, stripe_subscription_id, tier, subscription_status, is_complimentary")
     .eq("id", companyId)
     .single();
+  if (companyError) return { error: NextResponse.json({ error: "Could not verify billing account" }, { status: 503 }) };
+  if (company?.is_complimentary) return { error: NextResponse.json({ error: "Complimentary access does not require a purchase" }, { status: 409 }) };
   if (!company?.stripe_customer_id) {
     return { error: NextResponse.json({ error: "No billing account yet" }, { status: 400 }) };
   }
@@ -76,51 +78,69 @@ export async function POST(req) {
       return NextResponse.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
     }
     const { companyId, tier } = await req.json();
-    if (!companyId || !tier) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!companyId || !["starter", "plus", "pro"].includes(tier)) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const v = await verifyOwner(req, companyId);
     if (v.error) return v.error;
 
     const db = serviceClient();
-    const { data: priceRow } = await db
+    const { data: pending, error: pendingError } = await db.from("workteams_purchase_attempts")
+      .select("id").eq("company_id", companyId).is("completed_at", null).maybeSingle();
+    if (pendingError) return NextResponse.json({ error: "Could not verify purchase state" }, { status: 503 });
+    if (pending) return NextResponse.json({ error: "Reconcile the pending purchase first" }, { status: 409 });
+    const { data: priceRow, error: priceError } = await db
       .from("product_tiers")
       .select("stripe_price_id")
       .eq("tier", tier)
       .single();
+    if (priceError) return NextResponse.json({ error: "Could not verify target price" }, { status: 503 });
     if (!priceRow?.stripe_price_id) {
       return NextResponse.json({ error: "Price not configured yet" }, { status: 400 });
     }
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-    const sub = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id);
+    const sub = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id, { expand: ["items.data.price"] });
+    const customer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
     const item = sub.items?.data?.[0];
-    if (!item) {
-      return NextResponse.json({ error: "Subscription has no plan item to change" }, { status: 400 });
+    if (sub.id !== v.company.stripe_subscription_id || customer !== v.company.stripe_customer_id ||
+        (sub.metadata?.company_id && sub.metadata.company_id !== companyId) ||
+        (sub.metadata?.ridgefront_app && sub.metadata.ridgefront_app !== "workteams") ||
+        sub.items?.has_more || sub.items?.data?.length !== 1 || !item?.id || !item.price?.id) {
+      return NextResponse.json({ error: "Subscription ownership could not be verified" }, { status: 409 });
     }
-    if (item.price?.id === priceRow.stripe_price_id) {
-      return NextResponse.json({ ok: true, alreadyOnPlan: true, tier, status: sub.status, currentPeriodEnd: sub.current_period_end || null });
+    const { data: currentPrice, error: currentError } = await db.from("product_tiers")
+      .select("tier").eq("stripe_price_id", item.price.id).maybeSingle();
+    if (currentError) return NextResponse.json({ error: "Could not verify current price" }, { status: 503 });
+    if (!currentPrice || !["starter", "plus", "pro"].includes(currentPrice.tier)) {
+      return NextResponse.json({ error: "Current subscription price requires reconciliation" }, { status: 409 });
     }
-
-    const updated = await stripe.subscriptions.update(sub.id, {
+    if (!["active", "trialing"].includes(sub.status)) {
+      return NextResponse.json({ error: "Resolve subscription payment status before changing plans" }, { status: 409 });
+    }
+    const alreadyOnPlan = item.price.id === priceRow.stripe_price_id;
+    // A same-price retry reconciles local state without a second Stripe update.
+    const updated = alreadyOnPlan ? sub : await stripe.subscriptions.update(sub.id, {
       items: [{ id: item.id, price: priceRow.stripe_price_id }],
       proration_behavior: "create_prorations",
     });
-
-    const { error: updErr } = await db
-      .from("companies")
-      .update({ tier })
-      .eq("id", companyId);
-    if (updErr) {
-      // The Stripe switch itself succeeded; the webhook will reconcile
-      // the tier from the price. Log and still report success.
-      console.error("change-plan: company tier update failed", updErr.message);
+    const updatedCustomer = typeof updated.customer === "string" ? updated.customer : updated.customer?.id;
+    if (updated.id !== sub.id || updatedCustomer !== customer || updated.items?.has_more ||
+        updated.items?.data?.length !== 1 || updated.items.data[0]?.price?.id !== priceRow.stripe_price_id ||
+        !["active", "trialing"].includes(updated.status)) {
+      return NextResponse.json({ error: "Plan change requires reconciliation; refresh billing" }, { status: 409 });
     }
 
+    let query = db.from("companies").update({ tier, subscription_status: updated.status }).eq("id", companyId);
+    for (const key of ["stripe_customer_id","stripe_subscription_id","tier","subscription_status","is_complimentary"]) {
+      const value = v.company[key];
+      query = value == null ? query.is(key, null) : query.eq(key, value);
+    }
+    const { data: saved, error: updErr } = await query.select("id").maybeSingle();
+    if (updErr || !saved) {
+      return NextResponse.json({ error: "Plan confirmation awaits reconciliation; refresh billing before retrying" }, { status: 503 });
+    }
     return NextResponse.json({
-      ok: true,
-      alreadyOnPlan: false,
-      tier,
-      status: updated.status,
-      currentPeriodEnd: updated.current_period_end || null,
+      ok: true, alreadyOnPlan, tier, status: updated.status,
+      currentPeriodEnd: updated.current_period_end || updated.items.data[0]?.current_period_end || null,
     });
   } catch (e) {
     console.error("stripe change-plan error", e);
