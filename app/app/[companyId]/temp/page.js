@@ -9,6 +9,7 @@ import { clearLastPath } from "../../../../lib/last-path";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
+import { WorkerOnboarding } from "./WorkerOnboarding";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
@@ -778,6 +779,7 @@ export default function TempDashboard() {
                         onMsg={setMsg}
                       />
                     )}
+                    <WorkerOnboarding companyId={company.id} application={a} />
                     <div style={{ fontSize: 13, fontWeight: 600, marginTop: 10, marginBottom: 4 }}>
                       Past assignments ({hist.length})
                     </div>
