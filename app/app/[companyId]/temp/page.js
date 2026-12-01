@@ -9,6 +9,7 @@ import { clearLastPath } from "../../../../lib/last-path";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
+import { InvoiceFromRequest } from "./InvoiceFromRequest";
 import { RateConfirmations } from "./RateConfirmations";
 import { RateConfirmations } from "./RateConfirmations";
 import { InvoiceFromRequest } from "./InvoiceFromRequest";
@@ -535,6 +536,7 @@ export default function TempDashboard() {
                 {r.hours_confirmed != null ? <><br />✅ Client confirmed {r.hours_confirmed} hr</> : null}
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
+              <InvoiceFromRequest companyId={company.id} request={r} />
               <RateConfirmations companyId={company.id} request={r} />
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} />

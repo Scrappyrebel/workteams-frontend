@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TempAR } from "./TempAR";
 import { supabase } from "../../../../lib/supabase";
 import { AgreementsPanel } from "./Agreements";
 
@@ -289,6 +290,7 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
   }
 
   return (
+    <>
     <section className="panel" style={{ padding: 24, marginTop: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h2 style={{ margin: 0 }}>Client profiles ({profiles.length})</h2>
@@ -327,6 +329,8 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
         <p style={{ color: "var(--muted)" }}>No client profiles yet. Add your first client to start reusing their intake.</p>
       )}
     </section>
+    <TempAR companyId={companyId} />
+    </>
   );
 }
 
