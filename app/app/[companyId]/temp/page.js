@@ -9,6 +9,11 @@ import { clearLastPath } from "../../../../lib/last-path";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
+import { RateConfirmations } from "./RateConfirmations";
+import { InvoiceFromRequest } from "./InvoiceFromRequest";
+import { WorkerOnboarding } from "./WorkerOnboarding";
+import { AdverseActions } from "./AdverseActions";
+import { SafetyRecords } from "./SafetyRecords";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
@@ -528,6 +533,9 @@ export default function TempDashboard() {
                 {r.hours_confirmed != null ? <><br />✅ Client confirmed {r.hours_confirmed} hr</> : null}
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
+              <RateConfirmations companyId={company.id} request={r} />
+              <InvoiceFromRequest companyId={company.id} request={r} />
+              <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
               {(r.status === "paid" || r.status === "assigned") && approvedTemps.length > 0 && (
                 <div style={{ marginTop: 10, padding: 10, background: "var(--panel-2, #f6f7fb)", borderRadius: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Assign a temp</div>
@@ -778,6 +786,8 @@ export default function TempDashboard() {
                         onMsg={setMsg}
                       />
                     )}
+                    <WorkerOnboarding companyId={company.id} application={a} />
+                    <AdverseActions companyId={company.id} application={a} />
                     <div style={{ fontSize: 13, fontWeight: 600, marginTop: 10, marginBottom: 4 }}>
                       Past assignments ({hist.length})
                     </div>
