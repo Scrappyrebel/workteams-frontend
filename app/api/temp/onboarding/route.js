@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { onboardingClocks } from "../../../../lib/temp-onboarding";
+import { finalPayClock, workerRetentionClocks } from "../../../../lib/temp-clocks";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -44,6 +45,7 @@ const ONBOARDING_FIELDS = [
   "mo_w4_sent_to_dor_at", "new_hire_reported_at",
   "i9_section1_date", "i9_section2_date", "i9_documents_notes",
   "drug_test_status", "drug_test_date", "drug_test_provider",
+  "separated_at", "separation_type",
 ];
 
 // GET ?companyId=&applicationId= -> fields + clocks + documents
@@ -60,12 +62,25 @@ export async function GET(req) {
     const { db, error } = await managerDb(req, companyId);
     if (error) return NextResponse.json({ error }, { status: 403 });
 
-    const { data: app } = await db
+    // Tolerant select: the separation columns arrive with migration
+    // 111, later than the rest of this panel (108). If they are not
+    // there yet, read without them instead of breaking the panel.
+    const BASE_COLS = "id, full_name, hire_date, w4_federal_received_at, w4_mo_received_at, mo_w4_sent_to_dor_at, new_hire_reported_at, i9_section1_date, i9_section2_date, i9_documents_notes, i9_completed, drug_test_status, drug_test_date, drug_test_provider, drug_policy_ack";
+    let appRes = await db
       .from("temp_applications")
-      .select("id, full_name, hire_date, w4_federal_received_at, w4_mo_received_at, mo_w4_sent_to_dor_at, new_hire_reported_at, i9_section1_date, i9_section2_date, i9_documents_notes, i9_completed, drug_test_status, drug_test_date, drug_test_provider, drug_policy_ack")
+      .select(BASE_COLS + ", separated_at, separation_type")
       .eq("id", applicationId)
       .eq("company_id", companyId)
       .maybeSingle();
+    if (appRes.error) {
+      appRes = await db
+        .from("temp_applications")
+        .select(BASE_COLS)
+        .eq("id", applicationId)
+        .eq("company_id", companyId)
+        .maybeSingle();
+    }
+    const app = appRes.data;
     if (!app) return NextResponse.json({ error: "Application not found." }, { status: 404 });
 
     const { data: company } = await db
@@ -76,6 +91,42 @@ export async function GET(req) {
     const today = new Date().toISOString().slice(0, 10);
     const { clocks, note } = onboardingClocks(app, company?.state || null, today);
 
+    // Final-pay + retention clocks (Group D) — only when the worker
+    // has a member record to hang payments on.
+    let finalPay = null;
+    let retention = [];
+    if (app.separated_at || app.hire_date) {
+      const { data: member } = await db
+        .from("temp_applications")
+        .select("member_id, created_at")
+        .eq("id", applicationId)
+        .maybeSingle();
+      let lastPaymentDate = null;
+      if (member?.member_id) {
+        const { data: pay } = await db
+          .from("temp_payments")
+          .select("payment_date")
+          .eq("company_id", companyId)
+          .eq("member_id", member.member_id)
+          .order("payment_date", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        lastPaymentDate = pay?.payment_date || null;
+      }
+      finalPay = finalPayClock({
+        state: company?.state || null,
+        separationType: app.separation_type || "",
+        separatedAt: app.separated_at || null,
+        lastPaymentDate,
+        today,
+      });
+      retention = workerRetentionClocks({
+        hireDate: app.hire_date || null,
+        separatedAt: app.separated_at || null,
+        applicationCreatedAt: member?.created_at ? String(member.created_at).slice(0, 10) : null,
+      });
+    }
+
     const { data: documents } = await db
       .from("temp_worker_documents")
       .select("id, doc_type, title, file_name, mime_type, size_bytes, created_at")
@@ -83,7 +134,7 @@ export async function GET(req) {
       .eq("application_id", applicationId)
       .order("created_at", { ascending: false });
 
-    return NextResponse.json({ application: app, clocks, note, documents: documents || [] });
+    return NextResponse.json({ application: app, clocks, note, documents: documents || [], finalPay, retention });
   } catch {
     return NextResponse.json({ error: "Onboarding unavailable." }, { status: 500 });
   }
@@ -172,16 +223,32 @@ export async function PUT(req) {
         !["not_required", "pending", "negative", "positive", "refused"].includes(patch.drug_test_status)) {
       return NextResponse.json({ error: "Invalid drug test status." }, { status: 400 });
     }
+    if (patch.separation_type !== undefined && patch.separation_type !== null &&
+        !["", "discharged", "resigned", "assignment_ended"].includes(patch.separation_type)) {
+      return NextResponse.json({ error: "Invalid separation type." }, { status: 400 });
+    }
     // Keep the legacy self-report flag in step with the real dates.
     if (patch.i9_section2_date) patch.i9_completed = true;
     patch.updated_at = new Date().toISOString();
-    const { data, error: upErr } = await db
+    let { data, error: upErr } = await db
       .from("temp_applications")
       .update(patch)
       .eq("id", applicationId)
       .eq("company_id", companyId)
       .select("id")
       .single();
+    if (upErr && (patch.separated_at !== undefined || patch.separation_type !== undefined)) {
+      // Migration 111 not run yet — save everything else rather than fail.
+      delete patch.separated_at;
+      delete patch.separation_type;
+      ({ data, error: upErr } = await db
+        .from("temp_applications")
+        .update(patch)
+        .eq("id", applicationId)
+        .eq("company_id", companyId)
+        .select("id")
+        .single());
+    }
     if (upErr) return NextResponse.json({ error: "Could not save the onboarding record." }, { status: 500 });
     return NextResponse.json({ ok: true, id: data.id });
   } catch {

@@ -1,5 +1,7 @@
 "use client";
 
+      <TempReports companyId={company.id} />
+
 import { useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import styles from "./agency.module.css";
@@ -21,6 +23,7 @@ import { SafetyRecords } from "./SafetyRecords";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
+import { TempReports } from "./TempReports";
 import { CredentialAlerts } from "./CredentialAlerts";
 import {
   isTestTag,
