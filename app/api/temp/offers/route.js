@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
+import { placementGate, profileForRequest } from "../../../../lib/temp-gate";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -48,6 +49,22 @@ export async function POST(req) {
     const required = ["tempMemberId", "clientName", "siteAddress", "shiftDate", "startTime", "endTime", "payRate"];
     for (const k of required) {
       if (!b[k]) return NextResponse.json({ error: `Missing ${k}.` }, { status: 400 });
+    }
+    // Placement gate (C2): no offer goes out to a temp who cannot be
+    // placed — approved application, lane tests passed and unexpired,
+    // and the client's screening requirements met.
+    const profile = await profileForRequest(db, companyId, b.requestId || null);
+    const gate = await placementGate(db, {
+      companyId,
+      memberId: b.tempMemberId,
+      lane: b.staffingType || "cleaning",
+      profile,
+    });
+    if (!gate.ok) {
+      return NextResponse.json(
+        { error: "This temp can't be placed yet.", reasons: gate.reasons },
+        { status: 409 }
+      );
     }
     const { data, error: insErr } = await db
       .from("temp_shift_offers")
@@ -140,6 +157,34 @@ export async function PATCH(req) {
         return NextResponse.json({ error: "This offer is no longer open." }, { status: 409 });
       }
     }
+    // Placement gate (C2): accepting an offer creates the assignment,
+    // so the same gate runs here — a temp whose tests lapsed, or who
+    // never passed, cannot accept their way past it. The offer stays
+    // open when the gate refuses.
+    let fullOffer = null;
+    if (action === "accepted") {
+      const { data: full } = await db
+        .from("temp_shift_offers")
+        .select("request_id, temp_member_id, pay_rate, staffing_type")
+        .eq("id", id)
+        .single();
+      fullOffer = full;
+      if (full) {
+        const profile = await profileForRequest(db, companyId, full.request_id);
+        const gate = await placementGate(db, {
+          companyId,
+          memberId: full.temp_member_id,
+          lane: full.staffing_type || "cleaning",
+          profile,
+        });
+        if (!gate.ok) {
+          return NextResponse.json(
+            { error: "This placement isn't ready yet.", reasons: gate.reasons },
+            { status: 409 }
+          );
+        }
+      }
+    }
     const { error: upErr } = await db
       .from("temp_shift_offers")
       .update({ status: action, responded_at: new Date().toISOString() })
@@ -149,11 +194,7 @@ export async function PATCH(req) {
     // On accept, create the assignment so dispatch/payroll pick it up.
     // Only when the offer is tied to a job request (job_request_id is required).
     if (action === "accepted") {
-      const { data: full } = await db
-        .from("temp_shift_offers")
-        .select("request_id, temp_member_id, pay_rate")
-        .eq("id", id)
-        .single();
+      const full = fullOffer;
       if (full && full.request_id) {
         await db.from("temp_assignments").insert({
           job_request_id: full.request_id,
