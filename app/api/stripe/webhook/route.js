@@ -48,12 +48,14 @@ async function ownsSubscriptionEvent(event, sb, stripe) {
   const { data: binding, error: bindingError } = await sb.from("companies")
     .select("id,stripe_customer_id,stripe_subscription_id,subscription_status,tier,is_complimentary").eq("stripe_customer_id", customer).maybeSingle();
   if (bindingError) throw new Error("Stripe customer binding lookup failed");
-  if (!binding || binding.is_complimentary || (object.metadata?.company_id && object.metadata.company_id !== binding.id)) return null;
+  if (!binding || binding.is_complimentary || (object.metadata?.company_id && object.metadata.company_id !== binding.id) ||
+      (object.metadata?.ridgefront_app && object.metadata.ridgefront_app !== "workteams")) return null;
   if (checkout ? !!binding.stripe_subscription_id && binding.stripe_subscription_id !== subscriptionId : binding.stripe_subscription_id !== subscriptionId) return null;
   // Refresh AFTER taking the DB snapshot; no later reads of unverified event metadata.
   const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["items.data.price"] });
   const verifiedCustomer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
-  if (sub.id !== subscriptionId || verifiedCustomer !== customer || (sub.metadata?.company_id && sub.metadata.company_id !== binding.id)) return null;
+  if (sub.id !== subscriptionId || verifiedCustomer !== customer || (sub.metadata?.company_id && sub.metadata.company_id !== binding.id) ||
+      (sub.metadata?.ridgefront_app && sub.metadata.ridgefront_app !== "workteams")) return null;
   if (sub.items.data.length !== 1 || sub.items.has_more) return null;
   const price = sub.items.data[0]?.price?.id;
   if (!price) return null;
