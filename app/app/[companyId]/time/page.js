@@ -155,6 +155,8 @@ export default function TimeClockPage() {
   // migration 052) — shown on each entry card so an override is never
   // mistaken for real proof.
   const [overridesByEntry, setOverridesByEntry] = useState({});
+  const [timestampReviews, setTimestampReviews] = useState([]);
+  const [timestampReviewReady, setTimestampReviewReady] = useState(false);
 
   const projectedOpen = localShift(serverOpen, punchState.records, company?.id, member?.id, punchState.receipts || [], serverReadStartedAt);
   const open = projectedOpen?.id === clockedOutEntryIdRef.current ? null : projectedOpen;
@@ -265,6 +267,16 @@ export default function TimeClockPage() {
     if (!canViewTeam || filter === "mine") q = q.eq("member_id", member.id);
     const { data } = await q;
     setEntries(data || []);
+    setTimestampReviews([]);
+    setTimestampReviewReady(false);
+    if (isManager) {
+      try {
+        const { data: reviews, error: reviewError } = await sb.from("time_punch_reviews")
+          .select("id,entry_id,actor_member_id,reviewed_at,reason,original_device_timestamp,approved_clock_out,punch_id")
+          .eq("company_id", company.id).order("reviewed_at", { ascending: false }).limit(100);
+        if (!reviewError) { setTimestampReviews(reviews || []); setTimestampReviewReady(true); }
+      } catch { /* Recovery becomes available only after its audit migration. */ }
+    }
 
     // A rejected original must remain visible until exact server read-back
     // confirms THAT punch. A different open entry must never erase its time.
@@ -562,6 +574,7 @@ export default function TimeClockPage() {
     if (!res.ok) {
       const err = new Error(json.error || "Request failed");
       err.status = res.status;
+      err.timestampReview = json.timestampReview ? { ...json.timestampReview, code: json.code } : null;
       throw err;
     }
     return json;
@@ -824,6 +837,25 @@ export default function TimeClockPage() {
     }
   }
 
+  async function reviewTimestamp(entry) {
+    const originalTimestamp = window.prompt("Original timestamp saved on the employee's phone (copy exactly):");
+    if (!originalTimestamp) return;
+    const punchId = window.prompt("Original punch ID saved on the employee's phone:");
+    if (!punchId) return;
+    const approvedTimestamp = window.prompt("Verified actual finishing time, including date and timezone offset (example: 2026-12-01T20:18:00-06:00):", originalTimestamp);
+    if (!approvedTimestamp) return;
+    const reason = window.prompt("Required review reason and evidence. Explain any difference from the original device time:");
+    if (!reason || reason.trim().length < 3) return;
+    if (!confirm(`Save finishing time ${approvedTimestamp} with a permanent review record?`)) return;
+    setBusy(true);
+    try {
+      await api("/api/time/timestamp-review", { companyId: company.id, entryId: entry.id,
+        expectedRevision: entry.punch_revision, originalTimestamp, punchId, approvedTimestamp, reason });
+      await load();
+    } catch (error) { alert(error.message); }
+    finally { setBusy(false); }
+  }
+
   async function managerClock(targetMemberId, action) {
     if (!confirm(action === "in"
       ? "MANAGER OVERRIDE: Clock this person in without their own scheduled shift?"
@@ -1007,6 +1039,8 @@ export default function TimeClockPage() {
         <p key={r.id} role="alert" style={{ fontWeight: 700, padding: 12, border: "1px solid #b3261e", background: "#fdecea", borderRadius: 8 }}>
           ⚠ Your {r.type === "out" ? "clock-out" : "clock-in"} could not be sent: {r.blockedReason}{" "}
           It is still saved on this phone — please show this to your manager.{" "}
+          Original timestamp: {r.tappedAt}. Punch ID: {r.id}. Entry ID: {r.entryId || r.id}.{" "}
+          {r.lastTimestampReview && <span>Review reason: {r.lastTimestampReview.code}. Server timestamp: {r.lastTimestampReview.serverTimestamp}. Difference: {r.lastTimestampReview.clockDifferenceMs} ms. </span>}
           <button type="button" onClick={() => void outboxRef.current?.retryBlocked(r.id)}
             style={{ fontWeight: 700, borderRadius: 999, padding: "4px 12px", cursor: "pointer" }}>
             Try again
@@ -1067,6 +1101,9 @@ export default function TimeClockPage() {
                       {new Date(e.clock_in).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })}
                     </span>
                   </div>
+                  {isManager && timestampReviewReady && (
+                    <button disabled={busy} onClick={() => reviewTimestamp(e)}>Review saved clock-out</button>
+                  )}
                   {isManager && e.member_id !== member.id && (
                     <button onClick={() => managerClock(e.member_id, "out")}
                       disabled={busy}
@@ -1145,6 +1182,13 @@ export default function TimeClockPage() {
                   : <strong>open</strong>}{" "}
                 {hrs && <span style={{ color: "var(--muted)" }}>({hrs} h)</span>}
               </p>
+              {isManager && timestampReviews.filter(review => review.entry_id === e.id).map(review => (
+                <details key={review.id}>
+                  <summary>Clock-out timestamp review — {new Date(review.reviewed_at).toLocaleString()}</summary>
+                  <p>Original device timestamp: {review.original_device_timestamp}. Approved finish: {review.approved_clock_out}.</p>
+                  <p>Reviewer: {review.actor_member_id}. Reason: {review.reason}. Punch ID: {review.punch_id}.</p>
+                </details>
+              ))}
               {(overridesByEntry[e.id]?.length > 0 || e.proof_override_used) && (
                 <div style={{ marginTop: 8, padding: "8px 10px", background: "#fff4e5", border: "1px solid #e0a458", borderRadius: 8 }}>
                   <strong style={{ fontSize: "0.9rem" }}>⚠ Proof override used — not real proof</strong>

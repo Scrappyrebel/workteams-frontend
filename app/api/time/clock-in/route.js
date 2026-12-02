@@ -76,7 +76,7 @@ export async function POST(req) {
     try {
       originalTime = punchId ? devicePunchTime(tappedAt) : new Date().toISOString();
       if (punchId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(punchId)) throw new Error("Invalid punch identity");
-    } catch (error) { return NextResponse.json({error:error.message},{status:400}); }
+    } catch (error) { return NextResponse.json({error:error.message, code:error.code, timestampReview:error.details},{status:error.retryable ? 503 : 400}); }
     const sb = admin();
 
     const { data: member } = await sb
