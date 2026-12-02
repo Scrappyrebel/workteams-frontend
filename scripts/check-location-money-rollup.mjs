@@ -99,7 +99,7 @@ test("the page reads only through the function and degrades honestly", () => {
 test("the page shows no Credits figure — WorkTeams tracks no credits (Phase 3, P3-03)", () => {
   const page = read(PAGE);
   // Classification (c): no credit-note capability exists anywhere in
-  // WorkTeams — no table, no invoice column, no UI, no QuickBooks
+  // WorkTeams — no table, no invoice column, no UI, no external
   // CreditMemo; migration 077's rollup returns a literal 0::numeric.
   // A permanently-$0.00 figure states a false fact ("credits were $0"),
   // so the report must not render one: no per-row Credits amount, no
