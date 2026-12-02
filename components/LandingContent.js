@@ -553,7 +553,7 @@ function Pricing({ tierKeys, prices }) {
 const FAQS = [
   [
     "Does WorkTeams do payroll?",
-    "No — and that's on purpose. You get payroll-ready hour reports and CSV exports, plus links out to Gusto, ADP, Paychex, and QuickBooks. You run payroll your way; we make sure the hours are right.",
+    "No — and that's on purpose. You get payroll-ready hour reports and CSV exports, plus links out to Gusto, ADP, and Paychex. You run payroll your way; we make sure the hours are right.",
   ],
   [
     "Do my cleaners need an expensive phone?",
