@@ -1,3 +1,4 @@
+import { POST as verifyClockOutProof } from "./complete/route";
 import { devicePunchTime } from "../../../../lib/local-shift.mjs";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -33,7 +34,7 @@ export async function POST(req) {
     const user = await authedUser(req);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-    const { companyId, entryId, lat, lng, punchId, tappedAt } = await req.json();
+    const { companyId, entryId, lat, lng, punchId, tappedAt, offlineAtTap } = await req.json();
     if (!companyId || !entryId) {
       return NextResponse.json({ error: "companyId and entryId are required" }, { status: 400 });
     }
@@ -64,6 +65,16 @@ export async function POST(req) {
       // the SAME entry — never a second timestamp, never a failure that
       // forces the employee to start over.
       return NextResponse.json({ entry, alreadyClosed: true });
+    }
+
+    // Only a durable punch captured by an offline client may defer proof.
+    // Every normal online request independently verifies stored evidence.
+    if (!(punchId && offlineAtTap === true)) {
+      const proof = await verifyClockOutProof(new Request(req.url, {
+        method: "POST", headers: req.headers,
+        body: JSON.stringify({ companyId, entryId, validateOnly: true }),
+      }));
+      if (!proof.ok) return proof;
     }
 
     let originalTime;
@@ -97,4 +108,3 @@ export async function POST(req) {
     return NextResponse.json({ error: "Clock-out failed. Try again." }, { status: 500 });
   }
 }
-

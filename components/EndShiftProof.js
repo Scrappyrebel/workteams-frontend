@@ -107,6 +107,30 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   const overrideSavingRef = useRef(0); // in-flight override saves
   const waitersRef = useRef([]); // resolve fns waiting for uploads
 
+  // Reuse previously verified required uploads after a reload. This read-only
+  // check never closes the entry and does not accept employee exceptions.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (navigator.onLine === false) return;
+      const { data: { session } } = await supabase().auth.getSession();
+      if (!session || cancelled) return;
+      const response = await fetch("/api/time/clock-out/complete", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ companyId, entryId, validateOnly: true, inspectOnly: true }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.verified || cancelled) return;
+      if (result.requireVideo && result.verified.walkthrough && !window.__endShiftVideoBlob && !videoUploadPromiseRef.current && !streamRef.current) {
+        videoSavedRef.current = true; setVideoSaved(true); setRecState("uploaded");
+      }
+      if (result.requirePhoto && result.verified.book && !photoUploadPromiseRef.current && !photoRef.current?.files?.length) {
+        photoSavedRef.current = true; setPhotoState("uploaded");
+      }
+    })().catch(() => { /* Server still verifies every online clock-out. */ });
+    return () => { cancelled = true; };
+  }, [companyId, memberId, entryId]);
+
   // Clock shows ACTIVE recording time only. The independent one-shot deadline
   // below stops MediaRecorder exactly at the ten-minute active-time limit,
   // without relying on React renders or a delayed display interval.
@@ -185,7 +209,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       !videoSavedRef.current && !videoOverrideSavedRef.current;
     const photoPending = enableBook && !!photoFile && !noBookSelectedRef.current && !photoSavedRef.current && !bookOverrideSavedRef.current;
     // A no-book report is a real, persisted alternative to a photo. It is
-    // never required to finish BEFORE the employee can save clock-out time.
+    // may be deferred for offline finishing; it cannot waive the online proof gate.
     const noBookPending = enableBook && noBookSelectedRef.current && !noBookSavedRef.current && !bookOverrideSavedRef.current;
     // An override save in flight must finish before completion is attempted.
     const overridePending = overrideSavingRef.current > 0;
@@ -195,13 +219,16 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   useImperativeHandle(ref, () => ({
     hasPendingUploads,
     hasVerifiedVideo() {
-      return videoSavedRef.current;
+      return videoSavedRef.current && !integrityWarningRef.current;
+    },
+    hasVerifiedPhoto() {
+      return photoSavedRef.current;
     },
     hasStartedVideo() {
       return recState !== "idle" || !!window.__endShiftVideoBlob;
     },
     hasUnsavedRecording() {
-      // A failed upload should not block clock-out, but leaving this screen
+      // Offline clock-out can defer uploads, but leaving this screen
       // can lose its unsaved camera Blob; keep it available for Retry.
       return !!window.__endShiftVideoBlob && !videoSavedRef.current;
     },
@@ -1014,7 +1041,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
               <div style={{ width: `${Math.round(uploadProgress * 100)}%`, height: "100%", background: "var(--primary)" }} />
             </div>
             <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-              Recording stopped automatically at 10 minutes, or when you pressed Finish. Keep this screen open until upload is verified. Your clock-out time can still be saved.
+              Recording stopped automatically at 10 minutes, or when you pressed Finish. Keep this screen open until upload is verified. Offline finishing time can still be saved; online clock-out requires completed proof.
             </p>
           </div>
         )}
@@ -1148,4 +1175,3 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 });
 
 export default EndShiftProof;
-

@@ -41,19 +41,19 @@ const input={companyId:COMPANY,locationId:"site-a",punchId:clockInId,tappedAt:"2
 }
 {
   const db=database();await route("in",db)(request(input));const post=route("out",db);
-  const out={companyId:COMPANY,entryId:clockInId,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z",lat:null,lng:null};
+  const out={offlineAtTap:true,companyId:COMPANY,entryId:clockInId,offlineAtTap:true,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z",lat:null,lng:null};
   const first=await post(request(out));assert.equal(first.status,200);assert.equal(first.body.entry.clock_out,out.tappedAt);assert.equal(first.body.entry.clock_out_lat,null);
   const retry=await post(request({...out,tappedAt:"2026-11-24T18:00:00.000Z"}));assert.equal(retry.body.entry.clock_out,out.tappedAt);
   console.log("ok - clock-out route preserves finishing time and missing GPS across retry");
 }
 {
   const db=database();await route("in",db)(request(input));db.race(()=>db.tables.time_entries[0].clock_out="2026-11-24T16:30:00.000Z");
-  const result=await route("out",db)(request({companyId:COMPANY,entryId:clockInId,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z"}));
+  const result=await route("out",db)(request({companyId:COMPANY,entryId:clockInId,offlineAtTap:true,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z"}));
   assert.equal(result.body.entry.clock_out,"2026-11-24T16:30:00.000Z");console.log("ok - concurrent closure is returned without overwriting management time");
 }
 {
   const db=database();await route("in",db)(request(input));db.tables.time_entries[0].member_id="another-worker";
-  const result=await route("out",db)(request({companyId:COMPANY,entryId:clockInId,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z"}));
+  const result=await route("out",db)(request({companyId:COMPANY,entryId:clockInId,offlineAtTap:true,punchId:"out-a",tappedAt:"2026-11-24T17:00:00.000Z"}));
   assert.equal(result.status,404);assert.equal(db.tables.time_entries[0].clock_out,null);console.log("ok - another employee's entry cannot be closed");
 }
 {

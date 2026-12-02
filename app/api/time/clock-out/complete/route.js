@@ -110,7 +110,9 @@ export async function POST(req) {
     const user = await authedUser(req);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-    const { companyId, entryId } = await req.json();
+    const { companyId, entryId, validateOnly: validateRequested = false, inspectOnly: inspectRequested = false } = await req.json();
+    const inspectOnly = inspectRequested === true;
+    const validateOnly = validateRequested === true || inspectOnly;
     if (!companyId || !entryId) {
       return NextResponse.json({ error: "companyId and entryId are required" }, { status: 400 });
     }
@@ -144,11 +146,13 @@ export async function POST(req) {
       .eq("id", companyId)
       .maybeSingle();
     if (companyError || !company) throw companyError || new Error("Company proof policy could not be verified.");
-    if (!entry.clock_out) return NextResponse.json({error:"Finishing time has not synchronized yet.",pending:"time"},{status:409});
+    if (!entry.clock_out && !validateOnly) return NextResponse.json({error:"Finishing time has not synchronized yet.",pending:"time"},{status:409});
     const {data: location,error: locationError} = await sb.from("locations").select("require_walkthrough_video,require_book_photo").eq("id",entry.location_id).eq("company_id",companyId).maybeSingle();
     if (locationError) throw locationError;
     const requireVideo = proofRequired(company, "walkthrough", location);
     const requirePhoto = proofRequired(company, "book", location);
+
+    const verified = { walkthrough: !requireVideo, book: !requirePhoto };
 
     // Persisted employee overrides for this entry (migration 052). One row
     // per proof kind; a row satisfies its kind exactly like a proof row.
@@ -162,7 +166,7 @@ export async function POST(req) {
         .eq("company_id", companyId)
         .eq("member_id", member.id)
         .eq("time_entry_id", entryId);
-      if (!overrideError) overrideKinds = new Set((rows || []).filter(r=>typeof r.reason==="string"&&r.reason.trim().length>0).map((r) => r.proof_kind));
+      if (!validateOnly && !overrideError) overrideKinds = new Set((rows || []).filter(r=>typeof r.reason==="string"&&r.reason.trim().length>0).map((r) => r.proof_kind));
     }
 
     if (requireVideo) {
@@ -178,7 +182,8 @@ export async function POST(req) {
       if(vid?.video_url&&Number(vid.file_size_bytes)>0&&!String(vid.notes||"").startsWith("VIDEO PROOF NEEDS REVIEW:")){
         try{videoStored=await savedProofExists(sb,"walkthrough",vid.video_url,companyId,member.id,entryId,Number(vid.file_size_bytes));}catch{videoStored=false;}
       }
-      if (!videoStored && !overrideKinds.has("walkthrough")) {
+      verified.walkthrough = videoStored;
+      if (!videoStored && !overrideKinds.has("walkthrough") && !inspectOnly) {
         return NextResponse.json(
           { error: "Required walkthrough video has not finished uploading.", pending: "walkthrough" },
           { status: 409 }
@@ -202,7 +207,11 @@ export async function POST(req) {
       if (bookError) throw bookError;
       let bookStored=false;
       if(book?.photo_url){try{bookStored=await savedProofExists(sb,"book",book.photo_url,companyId,member.id,entryId);}catch{bookStored=false;}}
-      if (!bookStored) {
+      verified.book = bookStored;
+      if (!bookStored && validateOnly && !inspectOnly) {
+        return NextResponse.json({ error: "Upload the required book photo before clocking out online.", pending: "book" }, { status: 409 });
+      }
+      if (!bookStored && !validateOnly) {
         const { data: noBook, error: noBookError } = await sb
           .from("comm_book")
           .select("id")
@@ -228,6 +237,10 @@ export async function POST(req) {
       }
     }
 
+    // Read-only validation is used by online clock-out and recovery. It
+    // cannot close a shift, clear pending proof or create an exception.
+    if (validateOnly) return NextResponse.json({ ok: true, proofReady: verified.walkthrough && verified.book, verified, requireVideo, requirePhoto });
+
     // Finalize: clear pending and stamp the override flag from the persisted
     // override rows, so the entry is visibly flagged wherever managers
     // review it. Tolerant: if the flag column is not served yet (migration
@@ -247,4 +260,3 @@ export async function POST(req) {
     return NextResponse.json({ error: "Failed to finalize proof." }, { status: 500 });
   }
 }
-

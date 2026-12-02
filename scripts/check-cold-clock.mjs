@@ -89,7 +89,7 @@ test("cold restart saves both original punches through the existing queue; recon
  await page.element("clock-out").onclick();page=await screen(f);assert.equal(page.element("clock-out").disabled,true);
  globalThis.indexedDB=f.idb;const storage=createIndexedDbStorage();// IndexedDB returns key order (random UUIDs), not tap order.
  const queued=(await storage.getAll()).sort((a,b)=>a.tappedAtMs-b.tappedAtMs||a.createdSeq-b.createdSeq);assert.equal(queued.length,2);
- assert.deepEqual(queued.map(p=>p.type),["in","out"]);assert.equal(queued[1].entryId,queued[0].id);
+ assert.deepEqual(queued.map(p=>p.type),["in","out"]);assert.equal(queued[1].entryId,queued[0].id);assert.equal(queued[1].offlineAtTap,true);
  page.context.navigator.onLine=true;await page.listeners.online();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(page.navigations,[`/app/${company}/time`]);
  const entries=new Map();const sender=createPunchOutbox({storage,send:async p=>{
   if(p.type==="in")entries.set(p.id,{id:p.id,company_id:p.companyId,member_id:p.memberId,location_id:p.locationId,clock_in:p.tappedAt,clock_out:null,punch_revision:0});
@@ -179,4 +179,3 @@ test("failed durable writes never claim saved; multiple working roles preserve t
  page.element("clock-role").value="cleaner";page.element("clock-role").onchange();await page.element("clock-in").onclick();
  globalThis.indexedDB=second.idb;assert.equal((await createIndexedDbStorage().getAll())[0].clockInRole,"cleaner");
 });
-

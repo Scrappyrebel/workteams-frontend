@@ -32,7 +32,7 @@ const post=new Function('devicePunchTime','NextResponse','createClient','checkRa
  devicePunchTime,{json:(body,options)=>({body,status:options?.status||200})},()=>sb,()=>({ok:true}),()=>'',class extends Date { static now(){return serverNow} });
 const storage=createMemoryStorage();
 const send=async p=>{
- const response=await post({headers:{get:()=> 'Bearer x'},json:async()=>({companyId:p.companyId,entryId:p.entryId,punchId:p.id,tappedAt:p.tappedAt})});
+ const response=await post({headers:{get:()=> 'Bearer x'},json:async()=>({companyId:p.companyId,entryId:p.entryId,punchId:p.id,tappedAt:p.tappedAt,offlineAtTap:true})});
  if(response.status!==200){const error=new Error(response.body.error);error.permanent=response.status===400;error.timestampReview={...response.body.timestampReview,code:response.body.code};throw error;}
  if(loseReply){loseReply=false;throw Error('response lost');}
  return response.body.entry;
