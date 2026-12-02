@@ -7,6 +7,7 @@ on:
       - 'scripts/check-stripe-webhook-runtime.mjs'
       - 'scripts/check-plan-change-runtime.mjs'
       - 'scripts/check-billing-native.mjs'
+      - 'scripts/check-webhook-atomic-native.mjs'
       - 'docs/billing/**'
       - 'package.json'
       - 'package-lock.json'
@@ -40,3 +41,37 @@ jobs:
           set -euo pipefail
           npm run check:billing-native | tee "$RUNNER_TEMP/workteams-native-billing.log"
           grep -q '^BILLING_NATIVE_ACCEPTANCE_PASS ' "$RUNNER_TEMP/workteams-native-billing.log"
+
+  atomic-reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: atomic-local-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install isolated native test client
+        run: npm install --prefix "$RUNNER_TEMP/atomic-pg-client" --ignore-scripts --no-audit --no-fund --save-exact pg@8.16.3
+      - name: Signed actual handler with real atomic SQL
+        env:
+          WORKTEAMS_ATOMIC_NATIVE_TEST: local_disposable_only
+          NODE_PATH: ${{ runner.temp }}/atomic-pg-client/node_modules
+        run: |
+          set -euo pipefail
+          node --experimental-vm-modules scripts/check-webhook-atomic-native.mjs | tee "$RUNNER_TEMP/atomic-webhook.log"
+          grep -q '^ATOMIC_WEBHOOK_NATIVE_PASS ' "$RUNNER_TEMP/atomic-webhook.log"

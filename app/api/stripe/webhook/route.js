@@ -9,25 +9,6 @@ function admin() {
   );
 }
 
-function statusFor(stripeStatus) {
-  if (stripeStatus === "trialing") return "trialing";
-  if (stripeStatus === "past_due") return "past_due";
-  if (stripeStatus === "active") return "active";
-  return stripeStatus;
-}
-
-async function updateCompany(sb, binding, patch) {
-  // Compare the verified snapshot in the same UPDATE statement. A conflicting
-  // billing write must retry from Stripe rather than overwrite a newer state.
-  let query = sb.from("companies").update(patch).eq("id", binding.id);
-  for (const key of ["stripe_customer_id", "stripe_subscription_id", "subscription_status", "tier", "is_complimentary"]) {
-    const value = binding[key];
-    query = value == null ? query.is(key, null) : query.eq(key, value);
-  }
-  const { data, error } = await query.select("id").maybeSingle();
-  if (error || !data) throw new Error("Company billing snapshot changed or update failed");
-}
-
 /** Shared Stripe account: require an app-owned price and stored customer /
  * subscription binding. Metadata alone is not an authorization boundary. */
 async function ownsSubscriptionEvent(event, sb, stripe) {
@@ -89,6 +70,27 @@ export async function POST(req) {
     return NextResponse.json({ error: "Subscription verification failed" }, { status: 500 });
   }
 
+  if (!staffing) {
+    const { binding, sub, price } = verified;
+    try {
+      const { data, error } = await sb.rpc("workteams_reconcile_subscription_event", {
+        p_event_id: event.id, p_event_type: event.type, p_company_id: binding.id,
+        p_expected_customer: binding.stripe_customer_id,
+        p_expected_subscription: binding.stripe_subscription_id,
+        p_expected_status: binding.subscription_status, p_expected_tier: binding.tier,
+        p_subscription_id: sub.id, p_subscription_status: sub.status, p_price_id: price,
+      });
+      if (error || !["recorded", "duplicate"].includes(data)) {
+        return NextResponse.json({ error: "Subscription reconciliation failed" }, { status: 500 });
+      }
+      return NextResponse.json({ received: true, ...(data === "duplicate" ? { duplicate: true } : {}) });
+    } catch {
+      return NextResponse.json({ error: "Subscription reconciliation failed" }, { status: 500 });
+    }
+  }
+
+  // Existing one-time staffing-payment path remains separate. Subscription
+  // events above use one service-only transaction with durable completion.
   // Idempotency, done safely: the event row is inserted with processed_at
   // NULL *before* handling. Only after the handler succeeds do we stamp
   // processed_at. If the handler throws (500 below), Stripe retries and the
@@ -185,18 +187,6 @@ export async function POST(req) {
         break;
       }
       }
-    } else if (verified) {
-      const { binding, sub, tier } = verified;
-      const terminal = ["canceled", "incomplete_expired"].includes(sub.status);
-      // The existing WorkTeams access rule grants paid features only for
-      // active/trialing subscriptions. Keep that rule and the real Stripe status.
-      const entitled = ["active", "trialing"].includes(sub.status) ? tier : "starter";
-      const patch = terminal ? {
-        tier: "starter", stripe_subscription_id: null, subscription_status: statusFor(sub.status),
-      } : {
-        tier: entitled, stripe_subscription_id: sub.id, subscription_status: statusFor(sub.status),
-      };
-      await updateCompany(sb, binding, patch);
     }
   } catch (e) {
     // Non-2xx so Stripe retries. processed_at stays NULL, so the retry
