@@ -68,7 +68,7 @@ export async function POST(req) {
 
     let originalTime;
     try { originalTime = punchId ? devicePunchTime(tappedAt,Date.now(),entry.clock_in) : new Date().toISOString(); }
-    catch(error) { return NextResponse.json({error:error.message},{status:400}); }
+    catch(error) { return NextResponse.json({error:error.message, code:error.code, timestampReview:error.details},{status:error.retryable ? 503 : 400}); }
 
     const { data: updated, error } = await sb
       .from("time_entries")
