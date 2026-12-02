@@ -1,0 +1,27 @@
+name: Stripe webhook runtime safety
+on:
+  pull_request:
+    paths:
+      - 'app/api/stripe/webhook/**'
+      - 'scripts/check-stripe-webhook-runtime.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/stripe-webhook-runtime.yml'
+permissions:
+  contents: read
+concurrency:
+  group: stripe-webhook-runtime-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  signed-handler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Actual handler and Stripe signature tests with synthetic I/O
+        run: node --experimental-vm-modules scripts/check-stripe-webhook-runtime.mjs workteams
