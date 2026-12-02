@@ -590,7 +590,7 @@ export default function TimeClockPage() {
       if (punch.type === "out") {
         // Phase 1: save the clock-out timestamp (idempotent — the route
         // answers an already-closed entry with its recorded state).
-        // Proof uploads finish after; the timestamp never waits on them.
+        // Offline proof may finish afterward; online proof is verified by the route.
         const res1 = await api("/api/time/clock-out", {
           companyId: punch.companyId,
           entryId: punch.entryId,
@@ -598,6 +598,7 @@ export default function TimeClockPage() {
           lng: punch.lng,
           punchId: punch.id,
           tappedAt: punch.tappedAt,
+          offlineAtTap: punch.offlineAtTap === true,
         });
         return res1?.entry || null;
       }
@@ -773,6 +774,18 @@ export default function TimeClockPage() {
 
   async function clockOut() {
     if (!open) return;
+    const offlineAtTap = navigator.onLine === false;
+    if (!offlineAtTap) {
+      const site = locations.find(location => location.id === open.location_id);
+      const missing = [];
+      if (proofRequired(company, "walkthrough", site) && !proofRef.current?.hasVerifiedVideo?.()) missing.push("walkthrough video");
+      if (proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()) missing.push("Communication Book photo");
+      if (missing.length) {
+        setProofNotice(`Upload the required ${missing.join(" and ")} before clocking out online.`);
+        document.getElementById("end-shift-proof")?.scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+    }
     setBusy(true);
     setLastShiftLength(null);
     try {
@@ -786,6 +799,7 @@ export default function TimeClockPage() {
       const outbox = await ensureOutbox();
       const punch = await outbox.enqueue({
         type: "out",
+        offlineAtTap,
         companyId: company.id,
         memberId: member.id,
         entryId: open.id,
@@ -1054,10 +1068,10 @@ export default function TimeClockPage() {
         <section id="end-shift-proof" className="panel" style={{ padding: 20, margin: "18px 0", scrollMarginTop: 90 }}>
           <h3 style={{ margin: "0 0 4px" }}>📋 End of shift</h3>
           <p style={{ color: "var(--muted)", fontSize: "0.88rem", margin: "0 0 14px" }}>
-            Clock out first — your time is saved right away, even with no signal. Then record your
-            walkthrough and book photo here, no need to hunt through tabs; they upload after.
+            Online: complete and upload required proof here before clocking out.
+            Offline: save your finishing time, then upload the required proof after reconnecting.
             {(proofRequired(company, "walkthrough") || proofRequired(company, "book")) &&
-              " Required proof remains pending separately until verified or an authorized exception is saved."}
+              " Your company and location settings determine which proof is required."}
           </p>
           <EndShiftProof
             ref={proofRef}
@@ -1244,4 +1258,3 @@ const filterBtn = (active) => ({
   cursor: "pointer",
   fontSize: "0.85rem",
 });
-

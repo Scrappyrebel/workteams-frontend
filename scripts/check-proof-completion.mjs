@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
+import {devicePunchTime} from '../lib/local-shift.mjs';
+import {createPunchOutbox,createMemoryStorage} from '../lib/punch-outbox.mjs';
 import {proofRequired} from '../lib/proof-policy.js';
 const source=readFileSync(new URL('../app/api/time/clock-out/complete/route.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function POST','async function POST');
 const normalPath='company/entry/walkthrough-1.webm',photoPath='company/entry/book-signature.jpg';
 const videoBytes=Uint8Array.from([0x1a,0x45,0xdf,0xa3,1,2,3,4]);
-function setup({closed=true,damaged=false,video=true,book=false,failWrite=false,failRead=false,outsider=false}={}){
- const tables={company_members:[{id:'worker',company_id:'company',user_id:'user'}],time_entries:[{id:'entry',member_id:outsider?'other':'worker',company_id:'company',location_id:'site',clock_out:closed?'2026-11-24T14:00Z':null,upload_pending:true}],companies:[{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:video,require_book_photo:book}],locations:[{id:'site',company_id:'company'}],shift_proof_overrides:[],shift_videos:[{id:'video',time_entry_id:'entry',company_id:'company',member_id:'worker',video_url:normalPath,file_size_bytes:videoBytes.length,notes:damaged?'VIDEO PROOF NEEDS REVIEW: frozen':''}],comm_book:[]};
+function setup({closed=true,damaged=false,video=true,book=false,failWrite=false,failRead=false,outsider=false,validateOnly=false,inspectOnly=false}={}){
+ const tables={company_members:[{id:'worker',company_id:'company',user_id:'user'}],time_entries:[{id:'entry',member_id:outsider?'other':'worker',company_id:'company',location_id:'site',clock_in:'2026-11-24T12:00:00Z',clock_out:closed?'2026-11-24T14:00Z':null,upload_pending:true}],companies:[{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:video,require_book_photo:book}],locations:[{id:'site',company_id:'company'}],shift_proof_overrides:[],shift_videos:[{id:'video',time_entry_id:'entry',company_id:'company',member_id:'worker',video_url:normalPath,file_size_bytes:videoBytes.length,notes:damaged?'VIDEO PROOF NEEDS REVIEW: frozen':''}],comm_book:[]};
  let writes=0;const objects=new Map([[normalPath,{bytes:videoBytes}]]),requested=[],parts=new Map();
  const sb={auth:{getUser:async()=>({data:{user:{id:'user'}}})},storage:{from(bucket){assert.ok(['shift-videos','inspection-photos'].includes(bucket));return {
   info:async path=>({data:objects.has(path)?{size:objects.get(path).size||objects.get(path).bytes.length}:null,error:objects.has(path)?null:Error('missing stored object')}),
@@ -24,8 +26,8 @@ function setup({closed=true,damaged=false,video=true,book=false,failWrite=false,
   return new Response(item.bytes,{status:206});
  };
  const config={appKey:'synthetic-private-key'};
- const handler=new Function('NextResponse','createClient','checkRateLimit','clientIp','NO_COMMUNICATION_BOOK_NOTE','proofRequired','fetch','createHmac','timingSafeEqual','readPrivateB2MediaConfig','presignPrivateB2Object',source+'\nreturn POST;')({json:(body,opts)=>({body,status:opts?.status||200})},()=>sb,()=>({ok:true}),()=>'', 'no book',proofRequired,fetcher,createHmac,timingSafeEqual,()=>config,({objectKey})=>({signedUrl:'https://b2.example/'+encodeURIComponent(objectKey)}));
- return {run:()=>handler({headers:{get:()=> 'Bearer token'},json:async()=>({companyId:'company',entryId:'entry'})}),tables,objects,requested,parts,config};
+ const handler=new Function('NextResponse','createClient','checkRateLimit','clientIp','NO_COMMUNICATION_BOOK_NOTE','proofRequired','fetch','createHmac','timingSafeEqual','readPrivateB2MediaConfig','presignPrivateB2Object',source+'\nreturn POST;')({json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>sb,()=>({ok:true}),()=>'', 'no book',proofRequired,fetcher,createHmac,timingSafeEqual,()=>config,({objectKey})=>({signedUrl:'https://b2.example/'+encodeURIComponent(objectKey)}));
+ return {run:()=>handler(new Request('https://workteams.test/api/time/clock-out/complete',{method:'POST',headers:{Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({companyId:'company',entryId:'entry',validateOnly,inspectOnly})})),handler,sb,writes:()=>writes,tables,objects,requested,parts,config};
 }
 let cases=0;
 async function check(t,status,label){const before=t.tables.time_entries[0].clock_out;const result=await t.run();assert.equal(result.status,status,label);assert.equal(t.tables.time_entries[0].clock_out,before);
@@ -90,3 +92,47 @@ for(const [options,status] of [[{},200],[{badSignature:true},409],[{foreign:true
  const t=setup();t.objects.clear();t.tables.shift_proof_overrides.push({company_id:'company',member_id:'worker',time_entry_id:'entry',proof_kind:'walkthrough',reason:'Camera failed; manager review requested'});await check(t,200,'recorded reason retains explicit management exception');assert.equal(t.tables.time_entries[0].proof_override_used,true);
 }
 console.log(`ok - ${cases} actual proof-finalization cases validate stored bytes, scope, container signatures, multipart completeness and signed private versions without changing finishing time; semantic notebook/frozen-frame quality is not certified`);
+
+// Read-only online validation never stamps a clock-out or clears proof state.
+for (const [options,status] of [[{closed:false,validateOnly:true},200],[{closed:false,validateOnly:true,book:true},409],[{closed:false,validateOnly:true,damaged:true},409]]) {
+ const t=setup(options);await check(t,status,'online validation '+JSON.stringify(options));assert.equal(t.writes(),0);assert.equal(t.tables.time_entries[0].clock_out,null);
+}
+{
+ const t=setup({closed:false,video:true,book:true,inspectOnly:true});
+ const result=await t.run();assert.equal(result.status,200);assert.equal(result.body.verified.walkthrough,true);assert.equal(result.body.verified.book,false);assert.equal(result.body.proofReady,false);assert.equal(t.writes(),0);
+ t.objects.clear();book(t);const other=await t.run();assert.equal(other.body.verified.walkthrough,false);assert.equal(other.body.verified.book,true);assert.equal(t.writes(),0);
+}
+for(const kind of ['walkthrough','book']){
+ const t=setup({closed:false,validateOnly:true,video:kind==='walkthrough',book:kind==='book'});t.objects.clear();t.tables.shift_proof_overrides.push({company_id:'company',member_id:'worker',time_entry_id:'entry',proof_kind:kind,reason:'cannot upload'});await check(t,409,'online override cannot waive '+kind);assert.equal(t.writes(),0);
+}
+const outSource=readFileSync(new URL('../app/api/time/clock-out/route.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function POST','async function POST');
+function clockOutRoute(t){return new Function('verifyClockOutProof','devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp',outSource+';return POST')(t.handler,devicePunchTime,{json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>t.sb,()=>({ok:true}),()=>'');}
+function requestOut(offlineAtTap=false){return new Request('https://workteams.test/api/time/clock-out',{method:'POST',headers:{Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({companyId:'company',entryId:'entry',punchId:'out-original',tappedAt:'2026-11-24T14:00:00.000Z',offlineAtTap})});}
+{
+ const t=setup({closed:false,video:true,book:true});const post=clockOutRoute(t);
+ assert.equal((await post(requestOut())).status,409);assert.equal(t.tables.time_entries[0].clock_out,null);assert.equal(t.writes(),0);
+ book(t);const result=await post(requestOut());assert.equal(result.status,200);assert.equal(result.body.entry.clock_out,'2026-11-24T14:00:00.000Z');assert.equal(t.writes(),1);
+ await post(requestOut());assert.equal(t.writes(),1);
+}
+{
+ const t=setup({closed:false,video:true,book:true});t.objects.clear();const result=await clockOutRoute(t)(requestOut(true));assert.equal(result.status,200);assert.equal(result.body.entry.clock_out,'2026-11-24T14:00:00.000Z');assert.equal(t.tables.time_entries[0].upload_pending,true);
+}
+{
+ const t=setup({closed:false,video:false,book:false});const result=await clockOutRoute(t)(requestOut());assert.equal(result.status,200);
+}
+{
+ const t=setup({closed:false,video:true,book:true,outsider:true});assert.equal((await clockOutRoute(t)(requestOut(true))).status,404);assert.equal(t.writes(),0);
+}
+const page=readFileSync(new URL('../app/app/[companyId]/time/page.js',import.meta.url),'utf8');
+const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function finalizeProofUpload'));
+for(const [offline,video,photo,expected] of [[false,false,false,0],[false,true,false,0],[false,true,true,1],[true,false,false,1]]){
+ const storage=createMemoryStorage();const box=createPunchOutbox({storage,canSend:()=>false,send:async()=>{},drainIntervalMs:0,now:()=>Date.parse('2026-11-24T14:00:00.000Z')});
+ const invoke=new Function('open','company','member','locations','proofRef','navigator','proofRequired','setProofNotice','document','setBusy','setLastShiftLength','ensureOutbox','clockedOutEntryIdRef','setProofEntry','getPosition','alert',clickSource+';return clockOut')(
+ {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasVerifiedVideo:()=>video,hasVerifiedPhoto:()=>photo}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},()=>{},async()=>null,error=>{throw Error(error)});
+ await invoke();assert.equal(box.snapshot().records.length,expected);if(expected)assert.equal(box.snapshot().records[0].offlineAtTap,offline);box.stop();
+}
+console.log('ok - actual online/offline click and server routes preserve durable punches, reject missing/override proof, inspect partial uploads read-only and replay once');
+
+{
+ const t=setup({video:true,inspectOnly:'false'});t.objects.clear();await check(t,409,'string inspection flags cannot bypass proof requirements');assert.equal(t.writes(),0);
+}
