@@ -3,7 +3,11 @@ on:
   pull_request:
     paths:
       - 'app/api/stripe/webhook/**'
+      - 'app/api/stripe/change-plan/**'
       - 'scripts/check-stripe-webhook-runtime.mjs'
+      - 'scripts/check-plan-change-runtime.mjs'
+      - 'scripts/check-billing-native.mjs'
+      - 'docs/billing/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/stripe-webhook-runtime.yml'
@@ -25,3 +29,14 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Actual handler and Stripe signature tests with synthetic I/O
         run: node --experimental-vm-modules scripts/check-stripe-webhook-runtime.mjs workteams
+      - name: Plan-change concurrency and uncertain-result runtime tests
+        run: node --experimental-vm-modules scripts/check-plan-change-runtime.mjs
+      - name: Install isolated native billing test runtime
+        run: npm install --prefix "$RUNNER_TEMP/workteams-billing-native-runtime" --ignore-scripts --no-audit --no-fund --save-exact embedded-postgres@17.12.0-beta.19
+      - name: Native PostgreSQL role, constraint and two-session reservation tests
+        env:
+          WORKTEAMS_BILLING_NATIVE_RUNTIME_MODULE: ${{ runner.temp }}/workteams-billing-native-runtime/node_modules/embedded-postgres/dist/index.js
+        run: |
+          set -euo pipefail
+          npm run check:billing-native | tee "$RUNNER_TEMP/workteams-native-billing.log"
+          grep -q '^BILLING_NATIVE_ACCEPTANCE_PASS ' "$RUNNER_TEMP/workteams-native-billing.log"

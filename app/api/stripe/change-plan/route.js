@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
+import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 
@@ -87,6 +88,10 @@ export async function POST(req) {
       .select("id").eq("company_id", companyId).is("completed_at", null).maybeSingle();
     if (pendingError) return NextResponse.json({ error: "Could not verify purchase state" }, { status: 503 });
     if (pending) return NextResponse.json({ error: "Reconcile the pending purchase first" }, { status: 409 });
+    const hold = () => NextResponse.json({ error: "Plan change awaits reconciliation. Refresh billing before retrying; no additional change was submitted." }, { status: 409 });
+    const { data: plan, error: planError } = await db.from("workteams_plan_changes")
+      .select("*").eq("company_id", companyId).is("completed_at", null).maybeSingle();
+    if (planError) return NextResponse.json({ error: "Plan change safety setup unavailable" }, { status: 503 });
     const { data: priceRow, error: priceError } = await db
       .from("product_tiers")
       .select("stripe_price_id")
@@ -116,16 +121,50 @@ export async function POST(req) {
     if (!["active", "trialing"].includes(sub.status)) {
       return NextResponse.json({ error: "Resolve subscription payment status before changing plans" }, { status: 409 });
     }
-    const alreadyOnPlan = item.price.id === priceRow.stripe_price_id;
-    // A same-price retry reconciles local state without a second Stripe update.
-    const updated = alreadyOnPlan ? sub : await stripe.subscriptions.update(sub.id, {
-      items: [{ id: item.id, price: priceRow.stripe_price_id }],
-      proration_behavior: "create_prorations",
-    });
+    if (sub.cancel_at_period_end || sub.pending_update) return hold();
+    const alreadyOnPlan = item.price.id === priceRow.stripe_price_id && !plan;
+    let attempt = plan;
+    let updated = sub;
+    if (attempt) {
+      // An uncertain provider result never grants permission to repeat a charge.
+      if (attempt.company_id !== companyId || attempt.customer_id !== customer ||
+          attempt.subscription_id !== sub.id || attempt.item_id !== item.id ||
+          attempt.target_tier !== tier || attempt.target_price_id !== priceRow.stripe_price_id ||
+          item.price.id !== attempt.target_price_id ||
+          sub.metadata?.ridgefront_plan_change_id !== attempt.id) return hold();
+    } else if (!alreadyOnPlan) {
+      attempt = { id: randomUUID(), company_id: companyId, customer_id: customer,
+        subscription_id: sub.id, item_id: item.id, previous_price_id: item.price.id,
+        target_price_id: priceRow.stripe_price_id, target_tier: tier };
+      const { data: reserved, error: reserveError } = await db.from("workteams_plan_changes")
+        .insert(attempt).select("id").single();
+      if (reserveError || reserved?.id !== attempt.id) return hold();
+      const { data: fresh, error: freshError } = await db.from("companies")
+        .select("stripe_customer_id,stripe_subscription_id,tier,subscription_status,is_complimentary")
+        .eq("id", companyId).maybeSingle();
+      const keys = ["stripe_customer_id","stripe_subscription_id","tier","subscription_status","is_complimentary"];
+      if (freshError || !fresh || keys.some(key => fresh[key] !== v.company[key])) return hold();
+      const current = await stripe.subscriptions.retrieve(sub.id, { expand: ["items.data.price"] });
+      const currentCustomer = typeof current.customer === "string" ? current.customer : current.customer?.id;
+      if (current.id !== sub.id || currentCustomer !== customer || current.items?.has_more ||
+          current.items?.data?.length !== 1 || current.items.data[0]?.id !== attempt.item_id ||
+          current.items.data[0]?.price?.id !== attempt.previous_price_id ||
+          !["active", "trialing"].includes(current.status) || current.cancel_at_period_end || current.pending_update ||
+          (current.metadata?.company_id && current.metadata.company_id !== companyId) ||
+          (current.metadata?.ridgefront_app && current.metadata.ridgefront_app !== "workteams")) return hold();
+      updated = await stripe.subscriptions.update(sub.id, {
+        items: [{ id: attempt.item_id, price: attempt.target_price_id }],
+        proration_behavior: "create_prorations",
+        metadata: { ...current.metadata, company_id: companyId, ridgefront_app: "workteams", ridgefront_plan_change_id: attempt.id },
+      }, { idempotencyKey: "wt-plan-change-" + attempt.id });
+    }
     const updatedCustomer = typeof updated.customer === "string" ? updated.customer : updated.customer?.id;
     if (updated.id !== sub.id || updatedCustomer !== customer || updated.items?.has_more ||
         updated.items?.data?.length !== 1 || updated.items.data[0]?.price?.id !== priceRow.stripe_price_id ||
-        !["active", "trialing"].includes(updated.status)) {
+        !["active", "trialing"].includes(updated.status) || updated.cancel_at_period_end || updated.pending_update ||
+        (attempt && (updated.items.data[0]?.id !== attempt.item_id ||
+          updated.metadata?.ridgefront_plan_change_id !== attempt.id ||
+          updated.metadata?.company_id !== companyId || updated.metadata?.ridgefront_app !== "workteams"))) {
       return NextResponse.json({ error: "Plan change requires reconciliation; refresh billing" }, { status: 409 });
     }
 
@@ -137,6 +176,12 @@ export async function POST(req) {
     const { data: saved, error: updErr } = await query.select("id").maybeSingle();
     if (updErr || !saved) {
       return NextResponse.json({ error: "Plan confirmation awaits reconciliation; refresh billing before retrying" }, { status: 503 });
+    }
+    if (attempt) {
+      const { data: done, error: doneError } = await db.from("workteams_plan_changes")
+        .update({ completed_at: new Date().toISOString() }).eq("id", attempt.id)
+        .eq("company_id", companyId).is("completed_at", null).select("id").maybeSingle();
+      if (doneError || !done) return NextResponse.json({ error: "Plan confirmation awaits reconciliation; refresh billing before retrying" }, { status: 503 });
     }
     return NextResponse.json({
       ok: true, alreadyOnPlan, tier, status: updated.status,
