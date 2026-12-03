@@ -52,7 +52,7 @@ jobs:
           POSTGRES_PASSWORD: atomic-local-test-only
           POSTGRES_DB: postgres
         ports:
-          - 55432:5432
+          - 127.0.0.1:55432:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -70,8 +70,12 @@ jobs:
       - name: Signed actual handler with real atomic SQL
         env:
           WORKTEAMS_ATOMIC_NATIVE_TEST: local_disposable_only
+          ATOMIC_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           NODE_PATH: ${{ runner.temp }}/atomic-pg-client/node_modules
         run: |
           set -euo pipefail
+          WORKTEAMS_ATOMIC_FIXTURE_ADDRESS="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$ATOMIC_POSTGRES_CONTAINER")"
+          test -n "$WORKTEAMS_ATOMIC_FIXTURE_ADDRESS"
+          export WORKTEAMS_ATOMIC_FIXTURE_ADDRESS
           node --experimental-vm-modules scripts/check-webhook-atomic-native.mjs | tee "$RUNNER_TEMP/atomic-webhook.log"
           grep -q '^ATOMIC_WEBHOOK_NATIVE_PASS ' "$RUNNER_TEMP/atomic-webhook.log"
