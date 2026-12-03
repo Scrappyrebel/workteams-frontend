@@ -9,62 +9,42 @@ function admin() {
   );
 }
 
-async function companyIdFor(subscription, sb) {
-  const metaId = subscription?.metadata?.company_id;
-  if (metaId) return metaId;
-  const customerId = typeof subscription.customer === "string"
-    ? subscription.customer
-    : subscription.customer?.id;
-  if (!customerId) return null;
-  const { data, error } = await sb
-    .from("companies")
-    .select("id")
-    .eq("stripe_customer_id", customerId)
-    .single();
-  if (error) throw new Error("company lookup failed: " + error.message);
-  return data?.id || null;
-}
-
-// Authoritative tier comes from the actual Stripe Price ID on the
-// subscription's line item, looked up in product_tiers. Subscription
-// metadata is NOT trusted (it can go stale after portal plan changes).
-async function tierForPriceId(priceId, sb) {
-  if (!priceId) return null;
-  const { data, error } = await sb
-    .from("product_tiers")
-    .select("tier")
-    .eq("stripe_price_id", priceId)
-    .maybeSingle();
-  if (error) throw new Error("tier lookup failed: " + error.message);
-  return data?.tier || null;
-}
-
-async function tierForSubscription(subscription, sb, stripe) {
-  let sub = subscription;
-  // Make sure line items (with prices) are present.
-  if (!sub.items?.data?.length) {
-    sub = await stripe.subscriptions.retrieve(sub.id, { expand: ["items.data.price"] });
-  }
-  const priceId =
-    sub.items?.data?.[0]?.price?.id ||
-    (typeof sub.items?.data?.[0]?.price === "string" ? sub.items.data[0].price : null);
-  const tier = await tierForPriceId(priceId, sb);
-  if (!tier) {
-    console.error(`stripe webhook: unknown price id ${priceId} on subscription ${sub.id}; tier NOT changed`);
-  }
-  return tier;
-}
-
-function statusFor(stripeStatus) {
-  if (stripeStatus === "trialing") return "trialing";
-  if (stripeStatus === "past_due" || stripeStatus === "unpaid") return "past_due";
-  if (stripeStatus === "active") return "active";
-  return stripeStatus;
-}
-
-async function updateCompany(sb, companyId, patch) {
-  const { error } = await sb.from("companies").update(patch).eq("id", companyId);
-  if (error) throw new Error("companies update failed: " + error.message);
+/** Shared Stripe account: require an app-owned price and stored customer /
+ * subscription binding. Metadata alone is not an authorization boundary. */
+async function ownsSubscriptionEvent(event, sb, stripe) {
+  const type = event.type;
+  const object = event.data.object;
+  const checkout = type === "checkout.session.completed";
+  const lifecycle = type === "customer.subscription.updated" || type === "customer.subscription.deleted";
+  const invoice = type === "invoice.payment_failed" || type === "invoice.payment_succeeded";
+  if (!checkout && !lifecycle && !invoice) return null;
+  const ref = lifecycle ? object.id : object.subscription ?? object.parent?.subscription_details?.subscription;
+  const subscriptionId = typeof ref === "string" ? ref : ref?.id;
+  if (!subscriptionId || (checkout && object.mode !== "subscription")) return null;
+  const initial = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["items.data.price"] });
+  const customer = typeof initial.customer === "string" ? initial.customer : initial.customer?.id;
+  if (initial.id !== subscriptionId || !customer) return null;
+  const eventCustomer = typeof object.customer === "string" ? object.customer : object.customer?.id;
+  if (eventCustomer && eventCustomer !== customer) return null;
+  const { data: binding, error: bindingError } = await sb.from("companies")
+    .select("id,stripe_customer_id,stripe_subscription_id,subscription_status,tier,is_complimentary").eq("stripe_customer_id", customer).maybeSingle();
+  if (bindingError) throw new Error("Stripe customer binding lookup failed");
+  if (!binding || binding.is_complimentary || (object.metadata?.company_id && object.metadata.company_id !== binding.id) ||
+      (object.metadata?.ridgefront_app && object.metadata.ridgefront_app !== "workteams")) return null;
+  if (checkout ? !!binding.stripe_subscription_id && binding.stripe_subscription_id !== subscriptionId : binding.stripe_subscription_id !== subscriptionId) return null;
+  // Refresh AFTER taking the DB snapshot; no later reads of unverified event metadata.
+  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["items.data.price"] });
+  const verifiedCustomer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  if (sub.id !== subscriptionId || verifiedCustomer !== customer || (sub.metadata?.company_id && sub.metadata.company_id !== binding.id) ||
+      (sub.metadata?.ridgefront_app && sub.metadata.ridgefront_app !== "workteams")) return null;
+  if (sub.items.data.length !== 1 || sub.items.has_more) return null;
+  const price = sub.items.data[0]?.price?.id;
+  if (!price) return null;
+  const { data: tier, error: tierError } = await sb.from("product_tiers").select("tier").eq("stripe_price_id", price).maybeSingle();
+  if (tierError) throw new Error("Stripe price lookup failed");
+  if (!tier) return null;
+  if (checkout && ["canceled", "incomplete_expired"].includes(sub.status) && binding.stripe_subscription_id !== sub.id) return null;
+  return { binding, sub, price, tier: tier.tier };
 }
 
 export async function POST(req) {
@@ -81,14 +61,42 @@ export async function POST(req) {
   }
 
   const sb = admin();
+  let verified;
+  const staffing = event.type === "checkout.session.completed" && !!event.data.object.metadata?.temp_job_request_id;
+  try {
+    verified = staffing ? null : await ownsSubscriptionEvent(event, sb, stripe);
+    if (!staffing && !verified) return NextResponse.json({ received: true, ignored: true });
+  } catch {
+    return NextResponse.json({ error: "Subscription verification failed" }, { status: 500 });
+  }
 
+  if (!staffing) {
+    const { binding, sub, price } = verified;
+    try {
+      const { data, error } = await sb.rpc("workteams_reconcile_subscription_event", {
+        p_event_id: event.id, p_event_type: event.type, p_company_id: binding.id,
+        p_expected_customer: binding.stripe_customer_id,
+        p_expected_subscription: binding.stripe_subscription_id,
+        p_expected_status: binding.subscription_status, p_expected_tier: binding.tier,
+        p_subscription_id: sub.id, p_subscription_status: sub.status, p_price_id: price,
+      });
+      if (error || !["recorded", "duplicate"].includes(data)) {
+        return NextResponse.json({ error: "Subscription reconciliation failed" }, { status: 500 });
+      }
+      return NextResponse.json({ received: true, ...(data === "duplicate" ? { duplicate: true } : {}) });
+    } catch {
+      return NextResponse.json({ error: "Subscription reconciliation failed" }, { status: 500 });
+    }
+  }
+
+  // Existing one-time staffing-payment path remains separate. Subscription
+  // events above use one service-only transaction with durable completion.
   // Idempotency, done safely: the event row is inserted with processed_at
   // NULL *before* handling. Only after the handler succeeds do we stamp
   // processed_at. If the handler throws (500 below), Stripe retries and the
   // retry finds processed_at still NULL, so it processes for real instead of
-  // being wrongly skipped as a "duplicate". All company patches are
-  // idempotent (set-field-to-X), so a rare concurrent double-delivery is
-  // harmless.
+  // being wrongly skipped as a "duplicate". This does not serialize
+  // concurrent deliveries; atomic database reconciliation remains a release gate.
   const { data: existing, error: logErr } = await sb
     .from("stripe_webhook_events")
     .upsert(
@@ -121,7 +129,8 @@ export async function POST(req) {
   }
 
   try {
-    switch (event.type) {
+    if (staffing) {
+      switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object;
         // Temp staffing booking (one-time payment, no subscription).
@@ -175,77 +184,9 @@ export async function POST(req) {
           }
           break;
         }
-        if (!session.subscription) break;
-        const subscription = await stripe.subscriptions.retrieve(session.subscription, {
-          expand: ["items.data.price"],
-        });
-        const companyId = subscription.metadata?.company_id || session.metadata?.company_id;
-        const tier = await tierForSubscription(subscription, sb, stripe);
-        if (companyId && tier) {
-          await updateCompany(sb, companyId, {
-            tier,
-            stripe_customer_id: typeof session.customer === "string" ? session.customer : session.customer?.id,
-            stripe_subscription_id: subscription.id,
-            subscription_status: "active",
-          });
-        } else if (companyId) {
-          console.error(`stripe webhook: checkout.session.completed for company ${companyId} with unresolvable tier`);
-        }
         break;
       }
-      case "customer.subscription.updated": {
-        const subscription = event.data.object;
-        const companyId = await companyIdFor(subscription, sb);
-        if (companyId) {
-          const tier = await tierForSubscription(subscription, sb, stripe);
-          const patch = { subscription_status: statusFor(subscription.status) };
-          if (tier) patch.tier = tier;
-          await updateCompany(sb, companyId, patch);
-        }
-        break;
       }
-      case "customer.subscription.deleted": {
-        const subscription = event.data.object;
-        const companyId = await companyIdFor(subscription, sb);
-        if (companyId) {
-          await updateCompany(sb, companyId, {
-            tier: "starter",
-            stripe_subscription_id: null,
-            subscription_status: "canceled",
-          });
-        }
-        break;
-      }
-      case "invoice.payment_failed": {
-        const invoice = event.data.object;
-        const subscriptionId = typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : invoice.subscription?.id;
-        if (subscriptionId) {
-          const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-          const companyId = await companyIdFor(subscription, sb);
-          if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "past_due" });
-          }
-        }
-        break;
-      }
-      case "invoice.payment_succeeded": {
-        const invoice = event.data.object;
-        const subscriptionId = typeof invoice.subscription === "string"
-          ? invoice.subscription
-          : invoice.subscription?.id;
-        if (subscriptionId) {
-          const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-          const companyId = await companyIdFor(subscription, sb);
-          if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "active" });
-          }
-        }
-        break;
-      }
-      default:
-        break;
     }
   } catch (e) {
     // Non-2xx so Stripe retries. processed_at stays NULL, so the retry
@@ -259,9 +200,8 @@ export async function POST(req) {
     .update({ processed_at: new Date().toISOString() })
     .eq("event_id", event.id);
   if (markErr) {
-    // The company update already succeeded; log loudly so a retry (which
-    // will now look like a duplicate) can be reconciled by hand if needed.
     console.error("stripe webhook processed_at update failed for", event.id, markErr);
+    return NextResponse.json({ error: "Event completion update failed" }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });

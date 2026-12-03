@@ -88,6 +88,7 @@ export default function BillingCardForm({ companyId, onSaved, onCancel }) {
       const { card } = await api("/api/stripe/set-payment-method", {
         companyId,
         paymentMethodId: setupIntent.payment_method,
+        setupIntentId: setupIntent.id,
       });
       onSaved?.(card);
     } catch (e) {

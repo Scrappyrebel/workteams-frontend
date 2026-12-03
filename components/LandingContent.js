@@ -204,6 +204,11 @@ export default function LandingContent() {
       <Staffing />
       {/* Testimonials section goes here once real, approved quotes exist. */}
       <Assurance />
+      {prices?.__priceSource === "fallback" && (
+        <p role="status" style={{ maxWidth: 760, margin: "18px auto 0", color: "var(--muted)", textAlign: "center", fontSize: "0.9rem" }}>
+          These are approved example prices because current stored pricing could not be fully verified.
+        </p>
+      )}
       <Pricing tierKeys={tierKeys} prices={prices} />
       <Faq />
       <FinalCta />

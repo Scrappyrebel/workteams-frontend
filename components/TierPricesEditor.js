@@ -11,6 +11,7 @@ import { getTierPrices } from "../lib/product";
 // clients have no direct write access to product_tiers.
 export default function TierPricesEditor() {
   const [prices, setPrices] = useState(null);
+  const [priceSource, setPriceSource] = useState("fallback");
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   // Depth D-WT-42/43 (additive display only — the save path below is
@@ -46,6 +47,7 @@ export default function TierPricesEditor() {
     (async () => {
       const loaded = await getTierPrices();
       setPrices(loaded);
+      setPriceSource(loaded?.__priceSource || "fallback");
       setSavedPrices(loaded);
       await loadLastChanged();
     })();
@@ -110,6 +112,11 @@ export default function TierPricesEditor() {
 
   return (
     <form onSubmit={save} style={{ display: "grid", gap: 14, marginTop: 16, maxWidth: 440 }}>
+      {priceSource === "fallback" && (
+        <p role="status" style={{ color: "var(--muted)", fontSize: "0.9rem", margin: 0 }}>
+          Some displayed values are approved fallback examples because current stored pricing could not be fully verified. Verify storage before saving.
+        </p>
+      )}
       {savedPrices && (
         <section
           aria-label="Prices currently saved"
