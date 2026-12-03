@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { buildTierPriceReadout, readTierPriceValue } from "../lib/tier-price-read.mjs";
 
-const accepted = [0, 45, "45", " 45 "];
+const accepted = [0, 45, 19.99, "45", " 45 ", "19.99"];
 for (const value of accepted) {
   assert.equal(readTierPriceValue(value), Number(value), `accepted numeric value: ${String(value)}`);
 }
 
-for (const value of [null, undefined, "", "   ", true, false, {}, [], "NaN", "Infinity", "0x10", "1e3", "45abc", -1, 100001]) {
+for (const value of [null, undefined, "", "   ", true, false, {}, [], "NaN", "Infinity", "0x10", "1e3", "45abc", 19.999, "19.999", -1, 100001]) {
   assert.equal(readTierPriceValue(value), null, `rejected malformed value: ${String(value)}`);
 }
 
