@@ -79,3 +79,22 @@ jobs:
           export WORKTEAMS_ATOMIC_FIXTURE_ADDRESS
           node --experimental-vm-modules scripts/check-webhook-atomic-native.mjs | tee "$RUNNER_TEMP/atomic-webhook.log"
           grep -q '^ATOMIC_WEBHOOK_NATIVE_PASS ' "$RUNNER_TEMP/atomic-webhook.log"
+
+  application-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://build-fixture.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-build-fixture
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-build-fixture
+      STRIPE_SECRET_KEY: sk_test_synthetic_build_only
+      STRIPE_WEBHOOK_SECRET: whsec_synthetic_build_only
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
