@@ -143,6 +143,10 @@ await check("old active event uses current canceled Stripe state",async()=>{
  const s=fixture();s.sub.status="canceled";s.event.data.object.status="active";
  const r=await invoke(s);assert.equal(r.status,200);assert.equal(s.binding[tierKey],"starter");assert.equal(s.binding.stripe_subscription_id,null);
 });
+await check("retired price cancellation still revokes the prior binding",async()=>{
+ const s=fixture();s.binding[tierKey]="pro";s.sub.status="canceled";s.sub.items.data[0].price.id="price_retired";
+ const r=await invoke(s);assert.equal(r.status,200);assert.equal(s.binding[tierKey],"starter");assert.equal(s.binding.stripe_subscription_id,null);
+});
 for(const status of ["incomplete","unpaid","paused","unknown"])await check(status+" never upgrades to paid",async()=>{
  const s=fixture();s.sub.status=status;const r=await invoke(s);assert.equal(r.status,200);assert.equal(s.binding[tierKey],"starter");
 });

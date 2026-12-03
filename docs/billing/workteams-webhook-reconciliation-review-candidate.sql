@@ -56,10 +56,10 @@ begin
   raise exception using errcode='22023',message='Subscription binding conflict';
  end if;
  select count(*),min(tier) into matches,mapped_tier from public.product_tiers where stripe_price_id=p_price_id;
- if matches<>1 or mapped_tier is null then
+ terminal:=p_subscription_status in ('canceled','incomplete_expired');
+ if matches>1 or (not terminal and (matches<>1 or mapped_tier is null)) then
   raise exception using errcode='22023',message='App-owned price is ambiguous or unavailable';
  end if;
- terminal:=p_subscription_status in ('canceled','incomplete_expired');
  if terminal and c.stripe_subscription_id is null then
   raise exception using errcode='22023',message='Terminal checkout cannot bind a subscription';
  end if;

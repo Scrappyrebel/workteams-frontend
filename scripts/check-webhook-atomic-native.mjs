@@ -129,6 +129,12 @@ try{
   assert.deepEqual(c,{tier:"starter",stripe_subscription_id:null,subscription_status:"canceled"});
   assert.equal((await invoke("evt_late_active")).body.ignored,true);assert.equal(await count("fixture_updates"),1);
  });
+ await check("cancellation revokes an exactly bound subscription with a retired price",async()=>{
+  sub.status="canceled";sub.items.data[0].price.id="price_retired";
+  assert.equal((await invoke()).status,200);
+  const c=(await db.query("select tier,stripe_subscription_id,subscription_status from public.companies where id=$1",[A])).rows[0];
+  assert.deepEqual(c,{tier:"starter",stripe_subscription_id:null,subscription_status:"canceled"});
+ });
  await check("unknown status records denied paid entitlement",async()=>{
   sub.status="unknown";assert.equal((await invoke()).status,200);
   assert.equal((await db.query("select tier from public.companies where id=$1",[A])).rows[0].tier,"starter");

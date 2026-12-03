@@ -42,9 +42,11 @@ async function ownsSubscriptionEvent(event, sb, stripe) {
   if (!price) return null;
   const { data: tier, error: tierError } = await sb.from("product_tiers").select("tier").eq("stripe_price_id", price).maybeSingle();
   if (tierError) throw new Error("Stripe price lookup failed");
-  if (!tier) return null;
-  if (checkout && ["canceled", "incomplete_expired"].includes(sub.status) && binding.stripe_subscription_id !== sub.id) return null;
-  return { binding, sub, price, tier: tier.tier };
+  const terminal = ["canceled", "incomplete_expired"].includes(sub.status);
+  // A previously bound subscription must still be revoked when its old
+  // price leaves the active catalog. An unknown price cannot grant access.
+  if (terminal ? binding.stripe_subscription_id !== sub.id : !tier) return null;
+  return { binding, sub, price };
 }
 
 export async function POST(req) {
