@@ -53,6 +53,10 @@ const NAV = [
   { key: "profitability", label: "Profitability", href: (c) => `/app/${c}/profitability`, minRole: "manager" },
   { key: "invoices", label: "Invoices", href: (c) => `/app/${c}/invoices`, minRole: "manager" },
   { key: "locationmoney", label: "Money by Location", href: (c) => `/app/${c}/location-money`, minRole: "manager" },
+  // Ask a Question (Wendy, 2026-12-03): the in-app answer finder rides
+  // right in front of Training — it searches the training and takes the
+  // person to the answer. No outside AI is involved.
+  { key: "ask", label: "❓ Ask a Question", href: (c) => `/app/${c}/ask`, minRole: null },
   { key: "training", label: "Training", href: (c) => `/app/${c}/training`, minRole: null },
   { key: "connections", label: "Connections", href: (c) => `/app/${c}/connections`, minRole: null },
   { key: "notifications", label: "🔔 Notifications", href: (c) => `/app/${c}/notifications`, minRole: null },
