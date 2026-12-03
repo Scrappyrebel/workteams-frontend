@@ -27,7 +27,21 @@ function fixture(){
   events:new Map(),writes:[],dbCalls:0,retrievals:0,lookupError:false,priceError:false,casRace:false};
 }
 function database(s){
- return {from(table){
+ return {async rpc(name,args){
+  assert.equal(name,"workteams_reconcile_subscription_event");s.dbCalls++;
+  if(s.rpcThrow)throw Error("synthetic internal detail");
+  if(s.rpcError)return {data:null,error:{}};
+  const expected={id:args.p_company_id,stripe_customer_id:args.p_expected_customer,
+   stripe_subscription_id:args.p_expected_subscription,subscription_status:args.p_expected_status,tier:args.p_expected_tier};
+  if(s.events.get(args.p_event_id)?.processed_at)return {data:"duplicate",error:null};
+  if(!s.binding||s.binding.is_complimentary||Object.entries(expected).some(([k,v])=>s.binding[k]!==v))return {data:null,error:{}};
+  const patch={tier:["active","trialing"].includes(args.p_subscription_status)?"plus":"starter",
+   stripe_subscription_id:["canceled","incomplete_expired"].includes(args.p_subscription_status)?null:args.p_subscription_id,
+   subscription_status:args.p_subscription_status};
+  Object.assign(s.binding,patch);s.writes.push(clone(patch));
+  s.events.set(args.p_event_id,{event_id:args.p_event_id,type:args.p_event_type,processed_at:new Date().toISOString()});
+  return {data:"recorded",error:null};
+ },from(table){
   s.dbCalls++;
   let op="read",patch,filter={},nulls=new Set();
   const execute=()=>{
@@ -138,10 +152,15 @@ await check("duplicate signed event does not reapply billing patch",async()=>{
 });
 await check("concurrent snapshot change refuses stale update",async()=>{
  const s=fixture();s.casRace=true;const r=await invoke(s);assert.equal(r.status,500);assert.equal(s.writes.length,0);
- assert.equal(s.events.get("evt_fixture").processed_at,null);
+ if(app==="workteams")assert.equal(s.events.has("evt_fixture"),false);
+ else assert.equal(s.events.get("evt_fixture").processed_at,null);
 });
 for(const flag of ["lookupError","priceError"])await check(flag+" is retryable without event write",async()=>{
  const s=fixture();s[flag]=true;const r=await invoke(s);assert.equal(r.status,500);assert.equal(s.writes.length,0);assert.equal(s.events.size,0);
+});
+if(app==="workteams")for(const flag of ["rpcError","rpcThrow"])await check(flag+" refuses non-atomic fallback and returns sanitized retry",async()=>{
+ const s=fixture();s[flag]=true;const r=await invoke(s);assert.equal(r.status,500);assert.equal(s.writes.length,0);assert.equal(s.events.size,0);
+ assert.equal(r.body.error,"Subscription reconciliation failed");
 });
 console.log(JSON.stringify({app,passed,failed,actualStripeSDK:Stripe.PACKAGE_VERSION,
  scope:"actual handler and HMAC; synthetic Stripe subscription API and database; no network or charges"}));
