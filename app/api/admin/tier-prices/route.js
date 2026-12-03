@@ -101,15 +101,15 @@ export async function POST(req) {
       .from("product_tiers")
       .select("tier, price, stripe_price_id");
     if (readErr) throw readErr;
-    const current = {};
-    for (const row of rows || []) current[row.tier] = row;
+    const changes = [];
 
     for (const key of Object.keys(TIERS)) {
       const newPrice = parsedPrices[key];
-      const row = current[key];
-      if (!row) {
-        return NextResponse.json({ error: `No product_tiers row for ${key}` }, { status: 500 });
+      const matches = (rows || []).filter((row) => row.tier === key);
+      if (matches.length !== 1) {
+        return NextResponse.json({ error: `Expected one product_tiers row for ${key}` }, { status: 500 });
       }
+      const [row] = matches;
       const currentPrice = readTierPriceValue(row.price);
       if (currentPrice === null) {
         return NextResponse.json(
@@ -145,6 +145,10 @@ export async function POST(req) {
         );
       }
 
+      changes.push({ key, newPrice, productId, row });
+    }
+
+    for (const { key, newPrice, productId, row } of changes) {
       // 1. Create the new Stripe Price first...
       const created = await stripe.prices.create({
         unit_amount: Math.round(newPrice * 100),
@@ -153,16 +157,20 @@ export async function POST(req) {
         product: productId,
       });
       // 2. ...then point the database at it together with the display price.
-      const { error: writeErr } = await db
+      const { data: saved, error: writeErr } = await db
         .from("product_tiers")
         .update({
           price: newPrice,
           stripe_price_id: created.id,
           updated_at: new Date().toISOString(),
         })
-        .eq("tier", key);
-      if (writeErr) {
-        console.error("tier-prices update failed", writeErr.message);
+        .eq("tier", key)
+        .eq("price", row.price)
+        .eq("stripe_price_id", row.stripe_price_id)
+        .select("tier")
+        .maybeSingle();
+      if (writeErr || !saved) {
+        console.error("tier-prices update failed", writeErr?.message ?? "Stored price changed before update");
         return NextResponse.json(
           { error: `Stripe Price created (${created.id}) but the database update failed — reconcile manually` },
           { status: 500 }
