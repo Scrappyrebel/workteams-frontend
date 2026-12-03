@@ -12,6 +12,7 @@ export default function PlansPage() {
   const { company, member, loading } = useCompany();
   const [busy, setBusy] = useState(false);
   const [prices, setPrices] = useState(null);
+  const [priceSource, setPriceSource] = useState("fallback");
   const [billing, setBilling] = useState(null);
   // Two-tap inline confirmation for subscribing. Native window.confirm()
   // is unreliable in some mobile browsers, so the first tap arms the
@@ -39,7 +40,10 @@ export default function PlansPage() {
   }
 
   useEffect(() => {
-    getTierPrices().then(setPrices);
+    getTierPrices().then((loaded) => {
+      setPrices(loaded);
+      setPriceSource(loaded?.__priceSource || "fallback");
+    });
   }, []);
 
   const isOwner = member && member.role === "owner";
@@ -292,6 +296,11 @@ export default function PlansPage() {
         </p>
       )}
 
+      {priceSource === "fallback" && (
+        <p role="status" style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
+          These are approved example prices because current stored pricing could not be fully verified.
+        </p>
+      )}
       <div className="portal-grid" style={{ marginTop: 20 }}>
         {Object.keys(TIERS).map((key) => {
           const t = TIERS[key];
