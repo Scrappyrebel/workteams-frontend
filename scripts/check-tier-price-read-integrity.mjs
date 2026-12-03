@@ -6,7 +6,7 @@ for (const value of accepted) {
   assert.equal(readTierPriceValue(value), Number(value), `accepted numeric value: ${String(value)}`);
 }
 
-for (const value of [null, undefined, "", "   ", true, false, {}, [], "NaN", "Infinity", -1, 100001]) {
+for (const value of [null, undefined, "", "   ", true, false, {}, [], "NaN", "Infinity", "0x10", "1e3", "45abc", -1, 100001]) {
   assert.equal(readTierPriceValue(value), null, `rejected malformed value: ${String(value)}`);
 }
 
