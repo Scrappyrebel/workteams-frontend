@@ -7,9 +7,12 @@ const step = readFileSync("app/app/[companyId]/training/[slug]/step/[n]/page.js"
 
 assert.ok(lib.includes("if (courseError) throw new Error"), "course read errors must be surfaced");
 assert.ok(lib.includes("if (stepsError) throw new Error"), "step-list read errors must be surfaced");
-assert.ok(lib.includes("if (error) throw new Error("Could not load your training enrollment.")"), "enrollment read errors must be surfaced");
+assert.ok(lib.includes('if (error) throw new Error("Could not load your training enrollment.")'), "enrollment read errors must be surfaced");
+assert.ok(lib.includes("has no steps yet"), "courses without steps must fail closed");
+assert.ok(lib.includes("Could not create the training progress record."), "enrollment progress write errors must be surfaced");
 assert.ok(course.includes("const [loadError, setLoadError]"), "course page needs a load-error state");
 assert.ok(course.includes("Could not load your training progress."), "course progress read errors must be surfaced");
+assert.ok(course.includes("Your training progress is missing."), "missing enrollment progress must fail closed");
 assert.ok(course.includes("This training course could not be found."), "course not-found state must be distinct from loading");
 assert.ok(course.includes("onClick={() => void load()}"), "course page needs a retry action");
 assert.ok(step.includes("Start this course from the Training Center"), "step page must not spin forever for an unenrolled member");
