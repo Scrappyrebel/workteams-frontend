@@ -18,6 +18,8 @@ assert.ok(step.includes("Could not load this lesson."), "lesson read errors must
 assert.ok(step.includes("This exam has no questions yet"), "empty exams must not be presented as ready");
 assert.ok(step.includes("This course has no practical checklist yet. Do not mark it complete"), "empty practicals must not be completable");
 assert.ok(step.includes("Could not load the practical checklist."), "practical read errors must be surfaced");
+assert.ok(step.includes("Could not load the manager approval status."), "approval read errors must be surfaced");
+assert.ok(step.includes("Could not load the certification status."), "certification read errors must be surfaced");
 assert.ok(step.includes("disabled={busy || !loaded || !!loadError || lessons.length === 0}"), "lesson completion must fail closed");
 assert.ok(step.includes("disabled={busy || !allChecked}"), "practical completion remains checklist-gated");
 
