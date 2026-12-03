@@ -63,7 +63,11 @@ test("change-plan switches the price with prorations and writes the tier back", 
     'from("product_tiers")',
     "stripe.subscriptions.update",
     'proration_behavior: "create_prorations"',
-    '.update({ tier })',
+    '.update({ tier, subscription_status: updated.status })',
+    'customer !== v.company.stripe_customer_id',
+    '.eq("stripe_price_id", item.price.id)',
+    'workteams_purchase_attempts',
+    'query.select("id").maybeSingle()',
     "alreadyOnPlan",
   ]) {
     assert.ok(src.includes(needle), `change-plan keeps: ${needle}`);
@@ -76,12 +80,17 @@ test("card update is a SetupIntent confirmed in the browser, then set as default
   assert.ok(setup.includes('usage: "off_session"'), "setup-intent is for subscription charges");
   const set = read("app/api/stripe/set-payment-method/route.js");
   for (const needle of [
-    "stripe.paymentMethods.attach",
+    "stripe.setupIntents.retrieve(setupIntentId)",
+    'intent.status !== "succeeded"',
+    "idOf(pm.customer) !== customerId",
+    "stripe.paymentMethods.retrieve(paymentMethodId)",
     "invoice_settings: { default_payment_method: paymentMethodId }",
     "default_payment_method: paymentMethodId",
   ]) {
     assert.ok(set.includes(needle), `set-payment-method keeps: ${needle}`);
   }
+  assert.ok(!set.includes("stripe.paymentMethods.attach"), "arbitrary card attachment is forbidden");
+  assert.ok(setup.includes('ridgefront_app: "workteams"'), "app-scoped setup intent required");
   const form = read("components/BillingCardForm.js");
   for (const needle of [
     "loadStripe",
@@ -90,6 +99,7 @@ test("card update is a SetupIntent confirmed in the browser, then set as default
     "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
     "/api/stripe/setup-intent",
     "/api/stripe/set-payment-method",
+    "setupIntentId: setupIntent.id",
   ]) {
     assert.ok(form.includes(needle), `card form keeps: ${needle}`);
   }
@@ -118,4 +128,13 @@ test("plans page manages billing in-app and never routes to the portal", () => {
   assert.ok(page.includes("/api/stripe/subscribe"), "plans page subscribes in-app (W25)");
   assert.ok(!page.includes("/api/stripe/checkout"), "plans page never calls hosted checkout (W25)");
   assert.ok(!page.includes("window.location.href"), "plans page never redirects away (W25)");
+});
+
+test("cancellation verifies the subscription belongs to WorkTeams without a paid-status gate", () => {
+  const src = read("app/api/stripe/cancel/route.js");
+  for (const needle of ["verifiedSubscription", "customer !== company.stripe_customer_id",
+    '.eq("stripe_price_id", sub.items.data[0].price.id)', "cancel_at_period_end: true"]) {
+    assert.ok(src.includes(needle), `cancel keeps: ${needle}`);
+  }
+  assert.ok(!src.includes('["active", "trialing"].includes(sub.status)'), "overdue customers must retain cancellation");
 });

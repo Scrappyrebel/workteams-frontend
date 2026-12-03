@@ -36,15 +36,32 @@ async function verifyOwner(req, companyId) {
   // Stripe IDs are hidden from browser-role reads (column-level grants),
   // so this read uses the service role. The caller was already verified
   // as an owner of this company above via their own member row.
-  const { data: company } = await createClient(SUPABASE_URL, SERVICE_KEY)
+  const { data: company, error: companyError } = await createClient(SUPABASE_URL, SERVICE_KEY)
     .from("companies")
-    .select("stripe_subscription_id")
+    .select("stripe_customer_id, stripe_subscription_id")
     .eq("id", companyId)
     .single();
-  if (!company?.stripe_subscription_id) {
+  if (companyError) return { error: NextResponse.json({ error: "Could not verify billing account" }, { status: 503 }) };
+  if (!company?.stripe_customer_id || !company?.stripe_subscription_id) {
     return { error: NextResponse.json({ error: "No active subscription" }, { status: 400 }) };
   }
   return { company };
+}
+
+// Verify the live app/customer binding for both read and mutation. No
+// payment-status gate here: an overdue customer must still be able to cancel.
+async function verifiedSubscription(stripe, companyId, company) {
+  const sub = await stripe.subscriptions.retrieve(company.stripe_subscription_id, { expand: ["items.data.price"] });
+  const customer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  if (sub.id !== company.stripe_subscription_id || customer !== company.stripe_customer_id ||
+      (sub.metadata?.company_id && sub.metadata.company_id !== companyId) ||
+      (sub.metadata?.ridgefront_app && sub.metadata.ridgefront_app !== "workteams") ||
+      sub.items?.has_more || sub.items?.data?.length !== 1 || !sub.items.data[0]?.price?.id) return null;
+  const { data: price, error } = await createClient(SUPABASE_URL, SERVICE_KEY)
+    .from("product_tiers").select("tier").eq("stripe_price_id", sub.items.data[0].price.id).maybeSingle();
+  if (error) throw new Error("Could not verify subscription price");
+  if (!price || !["starter","plus","pro"].includes(price.tier)) return null;
+  return sub;
 }
 
 // GET ?companyId= -> { cancelAtPeriodEnd, currentPeriodEnd } (owner only)
@@ -56,7 +73,8 @@ export async function GET(req) {
     if (v.error) return v.error;
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-    const sub = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id);
+    const sub = await verifiedSubscription(stripe, companyId, v.company);
+    if (!sub) return NextResponse.json({ error: "Subscription ownership could not be verified; contact billing support" }, { status: 409 });
     return NextResponse.json({
       cancelAtPeriodEnd: !!sub.cancel_at_period_end,
       currentPeriodEnd: sub.current_period_end || null,
@@ -83,9 +101,11 @@ export async function POST(req) {
     const v = await verifyOwner(req, companyId);
     if (v.error) return v.error;
 
-    const sub = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id);
+    const sub = await verifiedSubscription(stripe, companyId, v.company);
+    if (!sub) return NextResponse.json({ error: "Subscription ownership could not be verified; contact billing support" }, { status: 409 });
     if (!sub.cancel_at_period_end) {
       const updated = await stripe.subscriptions.update(sub.id, { cancel_at_period_end: true });
+      if (updated.id !== sub.id || !updated.cancel_at_period_end) return NextResponse.json({ error: "Cancellation confirmation requires reconciliation" }, { status: 503 });
       return NextResponse.json({
         ok: true,
         alreadyScheduled: false,

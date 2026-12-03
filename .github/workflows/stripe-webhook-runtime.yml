@@ -1,0 +1,100 @@
+name: Stripe webhook runtime safety
+on:
+  pull_request:
+    paths:
+      - 'app/api/stripe/webhook/**'
+      - 'app/api/stripe/change-plan/**'
+      - 'scripts/check-stripe-webhook-runtime.mjs'
+      - 'scripts/check-plan-change-runtime.mjs'
+      - 'scripts/check-billing-native.mjs'
+      - 'scripts/check-webhook-atomic-native.mjs'
+      - 'docs/billing/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/stripe-webhook-runtime.yml'
+permissions:
+  contents: read
+concurrency:
+  group: stripe-webhook-runtime-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  signed-handler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Actual handler and Stripe signature tests with synthetic I/O
+        run: node --experimental-vm-modules scripts/check-stripe-webhook-runtime.mjs workteams
+      - name: Plan-change concurrency and uncertain-result runtime tests
+        run: node --experimental-vm-modules scripts/check-plan-change-runtime.mjs
+      - name: Install isolated native billing test runtime
+        run: npm install --prefix "$RUNNER_TEMP/workteams-billing-native-runtime" --ignore-scripts --no-audit --no-fund --save-exact embedded-postgres@17.12.0-beta.19
+      - name: Native PostgreSQL role, constraint and two-session reservation tests
+        env:
+          WORKTEAMS_BILLING_NATIVE_RUNTIME_MODULE: ${{ runner.temp }}/workteams-billing-native-runtime/node_modules/embedded-postgres/dist/index.js
+        run: |
+          set -euo pipefail
+          npm run check:billing-native | tee "$RUNNER_TEMP/workteams-native-billing.log"
+          grep -q '^BILLING_NATIVE_ACCEPTANCE_PASS ' "$RUNNER_TEMP/workteams-native-billing.log"
+
+  atomic-reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: atomic-local-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install isolated native test client
+        run: npm install --prefix "$RUNNER_TEMP/atomic-pg-client" --ignore-scripts --no-audit --no-fund --save-exact pg@8.16.3
+      - name: Signed actual handler with real atomic SQL
+        env:
+          WORKTEAMS_ATOMIC_NATIVE_TEST: local_disposable_only
+          ATOMIC_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          NODE_PATH: ${{ runner.temp }}/atomic-pg-client/node_modules
+        run: |
+          set -euo pipefail
+          WORKTEAMS_ATOMIC_FIXTURE_ADDRESS="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$ATOMIC_POSTGRES_CONTAINER")"
+          test -n "$WORKTEAMS_ATOMIC_FIXTURE_ADDRESS"
+          export WORKTEAMS_ATOMIC_FIXTURE_ADDRESS
+          node --experimental-vm-modules scripts/check-webhook-atomic-native.mjs | tee "$RUNNER_TEMP/atomic-webhook.log"
+          grep -q '^ATOMIC_WEBHOOK_NATIVE_PASS ' "$RUNNER_TEMP/atomic-webhook.log"
+
+  application-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://build-fixture.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-build-fixture
+      SUPABASE_SERVICE_ROLE_KEY: synthetic-build-fixture
+      STRIPE_SECRET_KEY: sk_test_synthetic_build_only
+      STRIPE_WEBHOOK_SECRET: whsec_synthetic_build_only
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build

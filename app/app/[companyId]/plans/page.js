@@ -12,6 +12,7 @@ export default function PlansPage() {
   const { company, member, loading } = useCompany();
   const [busy, setBusy] = useState(false);
   const [prices, setPrices] = useState(null);
+  const [priceSource, setPriceSource] = useState("fallback");
   const [billing, setBilling] = useState(null);
   // Two-tap inline confirmation for subscribing. Native window.confirm()
   // is unreliable in some mobile browsers, so the first tap arms the
@@ -39,7 +40,10 @@ export default function PlansPage() {
   }
 
   useEffect(() => {
-    getTierPrices().then(setPrices);
+    getTierPrices().then((loaded) => {
+      setPrices(loaded);
+      setPriceSource(loaded?.__priceSource || "fallback");
+    });
   }, []);
 
   const isOwner = member && member.role === "owner";
@@ -131,12 +135,19 @@ export default function PlansPage() {
     setBillingNotice("");
     try {
       const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
-      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
+      // Recovery may return the tier of an earlier interrupted purchase,
+      // not the button selected today. Display only the verified response.
+      if (!Object.hasOwn(TIERS, res.tier) || !["active", "trialing"].includes(res.status)) {
+        throw new Error("Subscription confirmation could not be verified. Refresh billing before trying again.");
+      }
+      const confirmedTier = res.tier;
+      setBilling((b) => ({ ...(b || {}), tier: confirmedTier, subscription_status: res.status }));
       const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
-      setBillingNotice(
-        `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+      setBillingNotice(res.status === "trialing"
+        ? `Your ${TIERS[confirmedTier].name} trial is confirmed${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+        : `Your ${TIERS[confirmedTier].name} subscription is confirmed active.`
       );
-      setCardFormOpen(true);
+      if (res.status === "trialing") setCardFormOpen(true);
     } catch (e) {
       alert("Could not start your subscription: " + e.message);
     }
@@ -292,6 +303,11 @@ export default function PlansPage() {
         </p>
       )}
 
+      {priceSource === "fallback" && (
+        <p role="status" style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
+          These are approved example prices because current stored pricing could not be fully verified.
+        </p>
+      )}
       <div className="portal-grid" style={{ marginTop: 20 }}>
         {Object.keys(TIERS).map((key) => {
           const t = TIERS[key];

@@ -7,6 +7,7 @@ import { getAppUrl } from "../../../../lib/app-url";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const HOSTED_FIRST_PURCHASE_ENABLED = false;
 
 function admin() {
   return createClient(SUPABASE_URL, SERVICE_KEY);
@@ -26,7 +27,6 @@ export async function POST(req) {
       return NextResponse.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
     }
 
-    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     let body;
     try { body = await req.json(); } catch { return NextResponse.json({ error: "Bad request" }, { status: 400 }); }
     const { companyId, tier } = body || {};
@@ -50,6 +50,12 @@ export async function POST(req) {
       return NextResponse.json({ error: "Only the owner can subscribe" }, { status: 403 });
     }
 
+    // Owner's in-app purchasing ruling: alternate hosted subscription creation
+    // must not bypass the durable purchase-attempt reservation.
+    if (!HOSTED_FIRST_PURCHASE_ENABLED) {
+      return NextResponse.json({ error: "New subscriptions must start from the in-app Plans page." }, { status: 409 });
+    }
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     // Billing writes go through the service role (a DB trigger blocks
     // client writes to billing columns).
     const db = admin();

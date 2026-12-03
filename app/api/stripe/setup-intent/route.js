@@ -40,11 +40,13 @@ async function verifyOwner(req, companyId, { needSubscription = true } = {}) {
   // Stripe IDs are hidden from browser-role reads (column-level grants),
   // so this read uses the service role. The caller was already verified
   // as an owner of this company above via their own member row.
-  const { data: company } = await serviceClient()
+  const { data: company, error: companyError } = await serviceClient()
     .from("companies")
-    .select("stripe_customer_id, stripe_subscription_id")
+    .select("stripe_customer_id, stripe_subscription_id, is_complimentary")
     .eq("id", companyId)
     .single();
+  if (companyError) return { error: NextResponse.json({ error: "Could not verify billing account" }, { status: 503 }) };
+  if (company?.is_complimentary) return { error: NextResponse.json({ error: "Complimentary access does not require a payment method" }, { status: 409 }) };
   if (!company?.stripe_customer_id) {
     return { error: NextResponse.json({ error: "No billing account yet" }, { status: 400 }) };
   }
@@ -82,10 +84,32 @@ export async function POST(req) {
     if (v.error) return v.error;
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    const customerId = v.company.stripe_customer_id;
+    const idOf = value => typeof value === "string" ? value : value?.id;
+    const mismatch = () => NextResponse.json({ error: "Billing account ownership could not be verified" }, { status: 409 });
+    const customer = await stripe.customers.retrieve(customerId);
+    if (customer.deleted || customer.id !== customerId || customer.metadata?.company_id !== companyId ||
+        (customer.metadata?.ridgefront_app && customer.metadata.ridgefront_app !== "workteams")) return mismatch();
+    const db = serviceClient();
+    const list = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 100 });
+    if (list.has_more) return mismatch();
+    const live = list.data.filter(sub => !["canceled", "incomplete_expired"].includes(sub.status));
+    for (const sub of live) {
+      if (sub.id !== v.company.stripe_subscription_id || idOf(sub.customer) !== customerId ||
+          (sub.metadata?.company_id && sub.metadata.company_id !== companyId) ||
+          (sub.metadata?.ridgefront_app && sub.metadata.ridgefront_app !== "workteams") ||
+          sub.items?.has_more || sub.items?.data?.length !== 1 || !sub.items.data[0]?.price?.id) return mismatch();
+      const { data: price, error } = await db.from("product_tiers").select("tier")
+        .eq("stripe_price_id", sub.items.data[0].price.id).maybeSingle();
+      if (error) throw new Error("Price verification failed");
+      if (!price || !["starter","plus","pro"].includes(price.tier)) return mismatch();
+    }
+    if (v.company.stripe_subscription_id && live.length !== 1) return mismatch();
+    if (!v.company.stripe_subscription_id && customer.metadata?.ridgefront_app !== "workteams") return mismatch();
     const intent = await stripe.setupIntents.create({
       customer: v.company.stripe_customer_id,
       usage: "off_session",
-      metadata: { company_id: companyId },
+      metadata: { company_id: companyId, ridgefront_app: "workteams" },
     });
     return NextResponse.json({ clientSecret: intent.client_secret });
   } catch (e) {
