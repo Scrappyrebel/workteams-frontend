@@ -18,3 +18,7 @@ Its first startup attempt stopped BEFORE fixture setup because inet_server_addr(
 Hosted CI includes a disposable PostgreSQL 17.6 service on localhost:55432 and isolated test-only pg@8.16.3. Require ATOMIC_WEBHOOK_NATIVE_PASS, not a skipped preview or empty result. Full application build, protected configured regressions, hosted checks, actual Stripe/deployed signed delivery, cancellation/payment complete-flow races, unrelated-subscriber browser acceptance, independent review and explicit production authorization remain.
 
 Local source before interruption: /workspace/scratch/649fe3e4e0cb/workteams-atomic-webhook . The GitHub draft is authoritative if scratch is missing.
+
+## December 3 follow-up
+
+Hosted run 47206315110 verified the initial consolidated WorkTeams billing candidate, including the application build and 10 native PostgreSQL checks. The retired-price follow-up additionally permits terminal cleanup when Stripe verifies the exact existing customer/subscription binding even if the price left the catalog. That path cannot bind a new subscription or grant an unknown tier. The follow-up passed 31 signer/handler cases locally and adds a dedicated native regression.
