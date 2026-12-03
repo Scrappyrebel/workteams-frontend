@@ -23,6 +23,7 @@ export default function SignupPage() {
   // plan's subscribe button ready after the company is created.
   const [pickedTier, setPickedTier] = useState(null);
   const [pickedPrice, setPickedPrice] = useState(null);
+  const [pickedPriceSource, setPickedPriceSource] = useState("fallback");
 
   useEffect(() => {
     try {
@@ -30,7 +31,10 @@ export default function SignupPage() {
       if (key && TIERS[key]) {
         setPickedTier(key);
         localStorage.setItem("workteams:chosen-tier", key);
-        getTierPrices().then((p) => setPickedPrice(p?.[key] ?? null));
+        getTierPrices().then((p) => {
+          setPickedPrice(p?.[key] ?? null);
+          setPickedPriceSource(p?.__priceSource || "fallback");
+        });
       }
     } catch { /* no pick — plain signup */ }
   }, []);
@@ -70,7 +74,7 @@ export default function SignupPage() {
         {pickedTier && TIERS[pickedTier] && (
           <p style={successStyle}>
             🎁 You picked <strong>{TIERS[pickedTier].name}</strong>
-            {pickedPrice ? <> — ${pickedPrice}/month after your trial</> : ""}. Your free
+            {pickedPrice ? (pickedPriceSource === "database" ? <> — ${pickedPrice}/month after your trial</> : <> — using approved example pricing until current pricing is verified</>) : ""}. Your free
             7-day trial starts when you create your company, and the Plans page will
             have this plan ready for you. No card required to start.
           </p>

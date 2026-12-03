@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { TIERS } from "../../../../lib/tiers";
+import { buildTierPriceReadout, readTierPriceValue } from "../../../../lib/tier-price-read.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -48,12 +49,13 @@ export async function GET(req) {
     const db = createClient(SUPABASE_URL, SERVICE_KEY);
     const { data, error } = await db.from("product_tiers").select("tier, price");
     if (error) throw error;
-    const prices = {};
-    for (const key of Object.keys(TIERS)) prices[key] = TIERS[key].examplePrice;
-    for (const row of data || []) {
-      if (prices[row.tier] !== undefined) prices[row.tier] = Number(row.price);
-    }
-    return NextResponse.json({ prices, isProductOwner });
+    const readout = buildTierPriceReadout(data || [], TIERS);
+    return NextResponse.json({
+      prices: readout.prices,
+      priceSource: readout.source,
+      fallbackTiers: readout.fallbackTiers,
+      isProductOwner,
+    });
   } catch (e) {
     console.error("tier-prices GET error", e.message);
     return NextResponse.json({ error: "Could not load prices" }, { status: 500 });
@@ -84,11 +86,13 @@ export async function POST(req) {
     if (!check.ok) return NextResponse.json({ error: check.error }, { status: check.status });
 
     const { prices } = await req.json();
+    const parsedPrices = {};
     for (const key of Object.keys(TIERS)) {
-      const value = Number(prices?.[key]);
-      if (!Number.isFinite(value) || value < 0 || value > 100000) {
+      const value = readTierPriceValue(prices?.[key]);
+      if (value === null) {
         return NextResponse.json({ error: `Bad price for ${key}` }, { status: 400 });
       }
+      parsedPrices[key] = value;
     }
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -97,16 +101,23 @@ export async function POST(req) {
       .from("product_tiers")
       .select("tier, price, stripe_price_id");
     if (readErr) throw readErr;
-    const current = {};
-    for (const row of rows || []) current[row.tier] = row;
+    const changes = [];
 
     for (const key of Object.keys(TIERS)) {
-      const newPrice = Number(prices[key]);
-      const row = current[key];
-      if (!row) {
-        return NextResponse.json({ error: `No product_tiers row for ${key}` }, { status: 500 });
+      const newPrice = parsedPrices[key];
+      const matches = (rows || []).filter((row) => row.tier === key);
+      if (matches.length !== 1) {
+        return NextResponse.json({ error: `Expected one product_tiers row for ${key}` }, { status: 500 });
       }
-      if (Number(row.price) === newPrice) continue; // unchanged — nothing to sync
+      const [row] = matches;
+      const currentPrice = readTierPriceValue(row.price);
+      if (currentPrice === null) {
+        return NextResponse.json(
+          { error: `Stored price for ${key} is malformed — fix it before saving` },
+          { status: 500 }
+        );
+      }
+      if (currentPrice === newPrice) continue; // unchanged — nothing to sync
 
       // Never pair a live secret key with a test-mode Price object.
       let productId;
@@ -134,6 +145,10 @@ export async function POST(req) {
         );
       }
 
+      changes.push({ key, newPrice, productId, row });
+    }
+
+    for (const { key, newPrice, productId, row } of changes) {
       // 1. Create the new Stripe Price first...
       const created = await stripe.prices.create({
         unit_amount: Math.round(newPrice * 100),
@@ -142,16 +157,20 @@ export async function POST(req) {
         product: productId,
       });
       // 2. ...then point the database at it together with the display price.
-      const { error: writeErr } = await db
+      const { data: saved, error: writeErr } = await db
         .from("product_tiers")
         .update({
           price: newPrice,
           stripe_price_id: created.id,
           updated_at: new Date().toISOString(),
         })
-        .eq("tier", key);
-      if (writeErr) {
-        console.error("tier-prices update failed", writeErr.message);
+        .eq("tier", key)
+        .eq("price", row.price)
+        .eq("stripe_price_id", row.stripe_price_id)
+        .select("tier")
+        .maybeSingle();
+      if (writeErr || !saved) {
+        console.error("tier-prices update failed", writeErr?.message ?? "Stored price changed before update");
         return NextResponse.json(
           { error: `Stripe Price created (${created.id}) but the database update failed — reconcile manually` },
           { status: 500 }
