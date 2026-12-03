@@ -51,7 +51,11 @@ export async function GET(req) {
     const prices = {};
     for (const key of Object.keys(TIERS)) prices[key] = TIERS[key].examplePrice;
     for (const row of data || []) {
-      if (prices[row.tier] !== undefined) prices[row.tier] = Number(row.price);
+      if (prices[row.tier] === undefined) continue;
+      const value = Number(row.price);
+      if (Number.isFinite(value) && value >= 0 && value <= 100000) {
+        prices[row.tier] = value;
+      }
     }
     return NextResponse.json({ prices, isProductOwner });
   } catch (e) {
