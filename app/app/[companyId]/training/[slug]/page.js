@@ -39,6 +39,9 @@ export default function CoursePage() {
           .select("step_id, status, score, attempts")
           .eq("enrollment_id", e.id);
         if (progressError) throw new Error("Could not load your training progress.");
+        if (d.steps.length > 0 && (p || []).length === 0) {
+          throw new Error("Your training progress is missing. Ask management to repair this enrollment.");
+        }
         for (const row of p || []) map[row.step_id] = row;
       }
       setData(d);
