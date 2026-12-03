@@ -13,7 +13,8 @@ const cfg={host:"127.0.0.1",port:55432,user:"postgres",password:"atomic-local-te
 const source=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const admin=new pg.Client({...cfg,database:"postgres"});
 await admin.connect();
-assert.equal((await admin.query("select host(inet_server_addr()) as addr")).rows[0].addr,"127.0.0.1");
+const expectedServer = process.env.WORKTEAMS_ATOMIC_FIXTURE_ADDRESS ?? "127.0.0.1";
+assert.equal((await admin.query("select host(inet_server_addr()) as addr")).rows[0].addr, expectedServer);
 await admin.query("create database wt_atomic_webhook_test");await admin.end();
 const db=new pg.Client(cfg);await db.connect();
 const fresh=(await db.query("select (select count(*)::int from pg_tables where schemaname='public') as tables,(select count(*)::int from pg_roles where rolname in ('anon','authenticated','service_role')) as roles")).rows[0];
