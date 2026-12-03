@@ -414,7 +414,7 @@ begin
         where a.enrollment_id = NEW.enrollment_id
           and a.kind = v_kind
           and a.passed = true
-        order by a.completed_at desc nulls last, a.created_at desc
+        order by a.completed_at desc nulls last, a.started_at desc
         limit 1;
       if v_passed_score is null then
         raise exception 'Pass the % exam before completing this step.', v_kind;
