@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {searchIndex,questionTokens} from '../lib/ask-finder.mjs';
+const entries=[{title:'Payroll records',body:'Record payroll accurately.'},{title:'Customer care',body:'Help the customer.'},{title:'Invoices',body:'Review the invoice.'}];
+for(const question of ['How do I launch a payroll spaceship to Jupiter?','Where can I buy a purple customer unicorn?','How do I fry an invoice in a toaster?'])assert.equal(searchIndex(entries,question).strong.length,0,'incidental overlap must not be called a strong answer');
+for(const question of ['How do I','please help me','???'])assert.deepEqual(searchIndex(entries,question),{strong:[],closest:[]});
+assert.deepEqual(questionTokens("I can't clock out"),['cannot','clock','out']);
+assert.equal(searchIndex([{title:'Equipment records',body:'The equipment is ready.'}],'How do I pay?').closest.length,0,'substrings are not words');
+const lesson={title:'Payroll records',body:'Payroll procedure'};
+assert.equal(searchIndex([lesson],'payroll').strong.length,1);lesson.title='Safety';lesson.body='Safety procedure';assert.equal(searchIndex([lesson],'payroll').strong.length,0,'corrected lessons invalidate token cache');
+console.log('check-ask-search-relevance: OK');
