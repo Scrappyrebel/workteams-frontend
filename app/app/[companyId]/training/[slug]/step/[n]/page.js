@@ -543,19 +543,43 @@ function EvidenceStep({ course, step, enrollment, back }) {
 
 function ApprovalStatusStep({ enrollment, back }) {
   const [approval, setApproval] = useState(null);
+  const [approvalLoaded, setApprovalLoaded] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadApproval() {
+    setApprovalError("");
+    setApprovalLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_approvals")
         .select("*")
         .eq("enrollment_id", enrollment.id)
         .order("decided_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw new Error("Could not load the manager approval status.");
       setApproval(data || null);
-    })();
+    } catch (err) {
+      console.error("WorkTeams approval status load failed", err);
+      setApprovalError(err?.message || "Approval status could not be loaded.");
+    } finally {
+      setApprovalLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadApproval();
   }, [enrollment.id]);
+
+  if (approvalError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{approvalError}</p>
+        <button type="button" onClick={() => void loadApproval()}>Try again</button>
+      </div>
+    );
+  }
+  if (!approvalLoaded) return <p>Loading approval status…</p>;
 
   return (
     <div className="portal-card" style={{ textAlign: "center", padding: 30 }}>
@@ -590,10 +614,14 @@ function ApprovalStatusStep({ enrollment, back }) {
 
 function RecertStep({ course, enrollment, back, companyId, memberId }) {
   const [cert, setCert] = useState(null);
+  const [certLoaded, setCertLoaded] = useState(false);
+  const [certError, setCertError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadCertificate() {
+    setCertError("");
+    setCertLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_certifications")
         .select("*")
         .eq("company_id", companyId)
@@ -602,9 +630,29 @@ function RecertStep({ course, enrollment, back, companyId, memberId }) {
         .order("issued_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw new Error("Could not load the certification status.");
       setCert(data || null);
-    })();
+    } catch (err) {
+      console.error("WorkTeams certification status load failed", err);
+      setCertError(err?.message || "Certification status could not be loaded.");
+    } finally {
+      setCertLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadCertificate();
   }, [companyId, memberId, course.id]);
+
+  if (certError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{certError}</p>
+        <button type="button" onClick={() => void loadCertificate()}>Try again</button>
+      </div>
+    );
+  }
+  if (!certLoaded) return <p>Loading certification status…</p>;
 
   return (
     <div className="portal-card" style={{ padding: 24 }}>
