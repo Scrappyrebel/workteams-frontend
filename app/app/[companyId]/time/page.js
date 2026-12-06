@@ -1074,6 +1074,7 @@ export default function TimeClockPage() {
               " Your company and location settings determine which proof is required."}
           </p>
           <EndShiftProof
+            key={JSON.stringify([company.id, member.id, evidenceEntry.id])}
             ref={proofRef}
             companyId={company.id}
             memberId={member.id}
