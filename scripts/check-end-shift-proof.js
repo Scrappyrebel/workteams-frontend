@@ -8,6 +8,9 @@ const ROOT = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
 let failures = [];
+if (!read("app/app/[companyId]/time/page.js").includes("key={JSON.stringify([company.id, member.id, evidenceEntry.id])}")) failures.push("Proof panel must reset between shifts");
+const panel = read("components/EndShiftProof.js");
+if (panel.includes("safe to clock out") || !panel.includes('recState === "uploaded" && videoSaved') || !panel.includes("Walkthrough video still required") || panel.includes("window.__endShiftVideoBlob")) failures.push("Book-only proof must not complete walkthrough");
 function check(name, file, test) {
   let src;
   try { src = read(file); }
@@ -52,7 +55,7 @@ check("multipart 10-minute upload", C, (s) =>
   s.includes("workteams-walkthrough-parts") && s.includes("uploadTusFile(") &&
   !s.includes('Try a shorter walkthrough'));
 check("failed uploads preserve retry", C, (s) =>
-  s.includes("window.__endShiftVideoBlob = blob") &&
+  s.includes("recordingRef.current = blob") &&
   s.includes("hasUnsavedRecording()") &&
   s.includes("setUploadFailed(true)"));
 check("multipart playback protected", "components/PrivateWalkthroughPlayer.js", (s) =>
@@ -174,7 +177,7 @@ check("pause excludes time from automatic stop", C, src =>
   src.includes("armAutoStopDeadline()"));
 check("automatic stop immediately triggers real upload", C, src =>
   src.includes("recorder.onstop = () => {") &&
-  src.includes("window.__endShiftVideoBlob = blob") &&
+  src.includes("recordingRef.current = blob") &&
   src.includes("uploadVideo(blob)") &&
   src.includes('setRecState("uploading")') &&
   src.includes("setRecState(\"finishing\")"));
