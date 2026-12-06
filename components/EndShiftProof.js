@@ -46,6 +46,8 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded },
   ref
 ) {
+  // The parent keys this panel by shift. Persistent recovery uses the entry vault.
+  const recordingRef = useRef(null);
   const isiOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
   // --- recording state ---
@@ -121,7 +123,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       });
       const result = await response.json();
       if (!response.ok || !result.verified || cancelled) return;
-      if (result.requireVideo && result.verified.walkthrough && !window.__endShiftVideoBlob && !videoUploadPromiseRef.current && !streamRef.current) {
+      if (result.requireVideo && result.verified.walkthrough && !recordingRef.current && !videoUploadPromiseRef.current && !streamRef.current) {
         videoSavedRef.current = true; setVideoSaved(true); setRecState("uploaded");
       }
       if (result.requirePhoto && result.verified.book && !photoUploadPromiseRef.current && !photoRef.current?.files?.length) {
@@ -225,12 +227,12 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       return photoSavedRef.current;
     },
     hasStartedVideo() {
-      return recState !== "idle" || !!window.__endShiftVideoBlob;
+      return recState !== "idle" || !!recordingRef.current;
     },
     hasUnsavedRecording() {
       // Offline clock-out can defer uploads, but leaving this screen
       // can lose its unsaved camera Blob; keep it available for Retry.
-      return !!window.__endShiftVideoBlob && !videoSavedRef.current;
+      return !!recordingRef.current && !videoSavedRef.current;
     },
     waitForUploads() {
       if (!hasPendingUploads()) return Promise.resolve();
@@ -301,7 +303,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
         chunksRef.current = [];
         try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
         if (previewRef.current) previewRef.current.srcObject = null;
-        window.__endShiftVideoBlob = blob;
+        recordingRef.current = blob;
         if (blob.size > MAX_VIDEO_BYTES) {
           setVideoError("Recording exceeds the 500 MB device upload safety limit. Your recording remains on this page; please contact a manager.");
           setRecState("recorded");
@@ -427,7 +429,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     clearTimeout(deadlineTimerRef.current);
     clearInterval(timerRef.current);
     stopRequestedRef.current = false;
-    window.__endShiftVideoBlob = null;
+    recordingRef.current = null;
     videoPathRef.current = "";
     videoSavedRef.current = false;
     setRecState("idle");
@@ -475,7 +477,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   async function uploadVideo(blob) {
     // Guard against double clicks causing duplicate rows or uploads.
     if (videoUploadPromiseRef.current || videoSavedRef.current) return;
-    const b = blob || window.__endShiftVideoBlob;
+    const b = blob || recordingRef.current;
     if (!b) {
       setVideoError("No saved recording is available on this page.");
       return;
@@ -616,7 +618,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           setRecState("recorded"); setUploadFailed(true);
           return;
         }
-        window.__endShiftVideoBlob = null;
+        recordingRef.current = null;
         void vaultRemove(entryId, "video");
         videoSavedRef.current = true;
         setVideoSaved(true);
@@ -640,7 +642,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   }
 
   function retryVideoUpload() {
-    const b = window.__endShiftVideoBlob;
+    const b = recordingRef.current;
     if (!b) {
       setVideoError("The recording is no longer available. Please re-record.");
       setRecState("idle");
@@ -915,14 +917,14 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     async function drainVault() {
       if (!entryId) return;
       try {
-        if (enableVideo && !videoSavedRef.current && !window.__endShiftVideoBlob) {
+        if (enableVideo && !videoSavedRef.current && !recordingRef.current) {
           const item = await vaultGet(entryId, "video");
-          if (!cancelled && item?.blob) {
+          if (!cancelled && item?.blob && !recordingRef.current && !streamRef.current && !videoSavedRef.current) {
             mimeRef.current = item.mime || item.blob.type || "";
             activeMsRef.current = (item.durationSeconds || 0) * 1000;
             integrityWarningRef.current = item.integrityWarning || "";
             if (item.integrityWarning) setVideoIntegrityWarning(item.integrityWarning);
-            window.__endShiftVideoBlob = item.blob;
+            recordingRef.current = item.blob;
             setRecState("recorded");
             setVaultNote("📴 This recording was saved on this phone — uploading it now if you have signal.");
             if (typeof navigator === "undefined" || navigator.onLine) {
@@ -1046,7 +1048,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           </div>
         )}
 
-        {recState === "uploaded" && (
+        {recState === "uploaded" && videoSaved && (
           <div style={{ padding: "10px", background: videoIntegrityWarning ? "#fff4e5" : "#e6f4ea", borderRadius: 8, textAlign: "center" }}>
             {videoIntegrityWarning ? "⚠️ Video stored but NOT approved as complete video proof." :
               "✅ Walkthrough uploaded and verified in storage (playback still needs checking)."}
@@ -1167,7 +1169,11 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 
       {done && !hasPendingUploads() && (
         <p style={{ color: "var(--muted)", fontSize: "0.85rem", marginTop: 10, textAlign: "center" }}>
-          Proof saved — safe to clock out.
+          {requireVideo && !videoSaved
+            ? "Walkthrough video still required. A book photo only counts toward the Communication Book."
+            : requireBook && photoState !== "uploaded"
+              ? "Check the Communication Book requirement before clocking out."
+              : "Upload saved. Check the requirements for this shift before clocking out."}
         </p>
       )}
     </div>
