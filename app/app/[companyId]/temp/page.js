@@ -6,6 +6,7 @@ import styles from "./agency.module.css";
 import { supabase } from "../../../../lib/supabase";
 import { CompanyContext } from "../../../../lib/company-context";
 import { clearLastPath } from "../../../../lib/last-path";
+import AgencyReview from "./AgencyReview";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
@@ -454,6 +455,7 @@ export default function TempDashboard() {
         <TempAgencyConstructionNotice />
         <p className="kicker">Temp Staffing</p>
         <h1 style={{ marginTop: 4 }}>Agency dashboard</h1>
+        {!loadError && <AgencyReview key={company.id} company={company.id} requests={requests} assignments={assignments}/>}
         <div className={styles.workerActions}>
           <span className={styles.companyScope}>Company: {company.name}</span>
           <Link className={styles.control} href="/app" onClick={clearLastPath}>Switch company</Link>
@@ -995,6 +997,11 @@ function TempOffersView({ companyId }) {
         {open.map((o) => (
           <div key={o.id} className="card" style={{ padding: 16, marginBottom: 12 }}>
             <strong>{o.client_name}</strong>
+            <details><summary>Before accepting this assignment</summary>
+              <p>Personal checklist for this offer. These checks reset when you leave and do not accept the offer.</p>
+              {["I understand the duties and required skills.","I can reach the correct entrance and know who to contact.","I know which tools, clothing and protective equipment are provided and what to bring.","I reviewed the dates, hours, rate and response deadline.","I know how to report a problem or request a replacement."].map(item=><label key={item} style={{display:"block"}}><input type="checkbox"/> {item}</label>)}
+              <p>Ask your agency about anything unclear before responding.</p>
+            </details>
             <div style={{ fontSize: 14, color: "var(--muted)", marginTop: 6 }}>
               {o.shift_date} · {String(o.start_time).slice(0, 5)}–{String(o.end_time).slice(0, 5)} · ${Number(o.pay_rate).toFixed(2)}/hr
               <br />{o.site_address}
