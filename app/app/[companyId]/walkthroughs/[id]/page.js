@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
@@ -25,6 +25,8 @@ import {
   validatePhotoFile,
   withSignedUrls,
 } from "../../../../../lib/walkthrough-photos";
+
+import { missingAreaQuestionColumn, readWalkthroughAreas } from "../../../../../lib/walkthrough-detail-read.mjs";
 
 const emptyArea = { area_name: "", length_ft: "", width_ft: "", square_footage: "", notes: "", custom_task: "", floor_type: "", toilets_count: "", urinals_count: "", sinks_count: "" };
 
@@ -138,9 +140,15 @@ function QuestionFields({ defs, values, onChange }) {
 
 export default function WalkthroughDetailPage() {
   const params = useParams();
-  const router = useRouter();
-  const wid = params.id;
   const { company, member, loading } = useCompany();
+  if (!company) return <p>Loading…</p>;
+  return <WalkthroughWorkspace key={JSON.stringify([params.id,company.id,member?.id,member?.role,company.effectiveTier || company.tier])} wid={params.id} company={company} member={member} loading={loading} />;
+}
+
+function WalkthroughWorkspace({ wid, company, member, loading }) {
+  const router = useRouter();
+  const request = useRef(0);
+  const [readState, setReadState] = useState("loading");
   const [walkthrough, setWalkthrough] = useState(null);
   const [areas, setAreas] = useState([]);
   const [form, setForm] = useState(emptyArea);
@@ -176,47 +184,55 @@ export default function WalkthroughDetailPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "walkthroughs", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
-      .from("walkthroughs")
-      .select("*, locations(name)")
-      .eq("id", wid)
-      .eq("company_id", company.id)
-      .single();
-    if (!data) {
-      setLoadError("Couldn't open this walkthrough. It may have been deleted.");
-      return;
-    }
-    setWalkthrough(data);
-    // Conversion trail: when a bid is linked, read its stored title and
-    // status so the record can show where that bid stands. Fail-soft —
-    // any failure leaves the summary showing the link itself.
-    setLinkedBid(null);
-    if (data.bid_id) {
-      const { data: b } = await sb
-        .from("bids")
-        .select("id, title, client_name, status")
-        .eq("id", data.bid_id)
+    const id = ++request.current;
+    setReadState("loading");
+    setLoadError(null);
+    try {
+      const sb = supabase();
+      const { data, error } = await sb
+        .from("walkthroughs")
+        .select("*, locations(name)")
+        .eq("id", wid)
         .eq("company_id", company.id)
         .maybeSingle();
-      if (b) setLinkedBid(b);
-    }
-    // Probe for the migration-067 pieces. select("*") above works either
-    // way; a probe error (or the column simply absent from the row) means
-    // that part of 067 has not been run yet.
-    const wtReady = Object.prototype.hasOwnProperty.call(data, "intake");
-    setWtQReady(wtReady);
-    if (wtReady) {
-      setIntakeForm(data.intake && typeof data.intake === "object" ? data.intake : {});
-      setApptForm({
-        scheduled_at: toLocalInput(data.scheduled_at),
-        meet_contact: data.meet_contact || "",
-        entry_notes: data.entry_notes || "",
-      });
-      setAnswersForm(data.answers && typeof data.answers === "object" ? data.answers : {});
-    }
-    const { error: areaProbeErr } = await sb.from("walkthrough_areas").select("floor_type").limit(1);
-    setAreaQReady(!areaProbeErr);
+      if (id !== request.current) return;
+      if (error) throw new Error("Walkthrough could not be loaded");
+      if (!data) {
+        setLoadError("This walkthrough was not found in this company.");
+        setReadState("error");
+        return;
+      }
+      if (data.id !== wid || data.company_id !== company.id) throw new Error("Unexpected walkthrough record");
+      let linked = null;
+      if (data.bid_id) {
+        const { data: b, error: bidError } = await sb
+          .from("bids")
+          .select("id, title, client_name, status")
+          .eq("id", data.bid_id)
+          .eq("company_id", company.id)
+          .maybeSingle();
+        if (bidError || !b || b.id !== data.bid_id) throw new Error("Linked bid could not be verified");
+        linked = b;
+      }
+      const { error: areaProbeErr } = await sb.from("walkthrough_areas").select("floor_type").eq("walkthrough_id",wid).limit(1);
+      if (areaProbeErr && !missingAreaQuestionColumn(areaProbeErr)) throw new Error("Room question data could not be verified");
+      const ar = await readWalkthroughAreas(sb, wid);
+      if (id !== request.current) return;
+      setWalkthrough(data);
+      setLinkedBid(linked);
+      const wtReady = Object.prototype.hasOwnProperty.call(data, "intake");
+      setWtQReady(wtReady);
+      if (wtReady) {
+        setIntakeForm(data.intake && typeof data.intake === "object" ? data.intake : {});
+        setApptForm({
+          scheduled_at: toLocalInput(data.scheduled_at),
+          meet_contact: data.meet_contact || "",
+          entry_notes: data.entry_notes || "",
+        });
+        setAnswersForm(data.answers && typeof data.answers === "object" ? data.answers : {});
+      }
+      setAreaQReady(!areaProbeErr);
+      setAreas(ar);
     const { data: ph, error: photoProbeErr } = await sb
       .from("walkthrough_photos")
       .select("*")
@@ -229,19 +245,20 @@ export default function WalkthroughDetailPage() {
       setPhotosReady(true);
       setPhotos(await withSignedUrls(sb, ph || []));
     }
-    const { data: ar } = await sb
-      .from("walkthrough_areas")
-      .select("*")
-      .eq("walkthrough_id", wid)
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true });
-    setAreas(ar || []);
+      if (id !== request.current) return;
+      setReadState("ready");
+    } catch {
+      if (id !== request.current) return;
+      setLoadError("Walkthrough or related room records could not be loaded completely. Editing, scope and conversion are hidden until the full record is available.");
+      setReadState("error");
+    }
   }
 
   useEffect(() => {
-    if (!loading && company && allowed && isManager) load();
+    if (!loading && company && allowed && isManager) void load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, allowed, isManager]);
 
   const totalSqft = areas.reduce((s, a) => s + Number(a.square_footage || 0), 0);
 
@@ -521,7 +538,8 @@ export default function WalkthroughDetailPage() {
       <div>
         <p className="eyebrow">WALKTHROUGHS</p>
         <section className="panel" style={{ padding: 22, marginTop: 18 }}>
-          <p>{loadError}</p>
+          <p role="alert">{loadError}</p>
+          <button type="button" onClick={load} style={primaryBtn}>Retry loading</button>
           <Link href={`/app/${company.id}/walkthroughs`} style={{ color: "var(--brand-deep)", fontWeight: 700 }}>
             ← Back to walkthroughs
           </Link>
@@ -529,7 +547,7 @@ export default function WalkthroughDetailPage() {
       </div>
     );
   }
-  if (!walkthrough) return <p>Loading…</p>;
+  if (readState !== "ready" || !walkthrough) return <p role="status">Loading walkthrough…</p>;
 
   const scopeText = buildScope(walkthrough, areas);
   const intakeSaved = walkthrough.intake && typeof walkthrough.intake === "object" ? walkthrough.intake : {};

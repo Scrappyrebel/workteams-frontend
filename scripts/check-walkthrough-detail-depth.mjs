@@ -168,3 +168,5 @@ test("no write path changes and no protected area is touched", () => {
     assert.ok(!page.includes(banned), `page stays out of: ${banned}`);
   }
 });
+
+await import("./check-walkthrough-detail-read-recovery.mjs");
