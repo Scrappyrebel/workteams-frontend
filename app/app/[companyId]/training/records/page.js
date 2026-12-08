@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
 import { enroll } from "../../../../../lib/training";
+import { readTrainingRows, missingTrainingAssignerColumn, readTrainingBatches, trainingCsvCell } from "../../../../../lib/training-record-read.mjs";
 
 // Stored enrollment status -> the words this page shows for it. The
 // status itself is the stored value from training_enrollments (021);
@@ -19,10 +20,17 @@ const STATUS_LABELS = {
 };
 
 function csvCell(v) {
-  return '"' + String(v ?? "").replace(/"/g, '""') + '"';
+  return trainingCsvCell(v);
 }
 
 export default function TrainingRecordsPage() {
+  const params=useParams();
+  const {company,member,loading}=useCompany();
+  if(loading||!company||!member||company.id!==params.companyId)return <p>Loading…</p>;
+  return <ScopedTrainingRecords key={JSON.stringify([company.id,member.id,member.role])}/>;
+}
+
+function ScopedTrainingRecords() {
   const params = useParams();
   const companyId = params.companyId;
   const { member, loading } = useCompany();
@@ -38,125 +46,119 @@ export default function TrainingRecordsPage() {
   const [assignMsg, setAssignMsg] = useState("");
   const [assignBusy, setAssignBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [readState,setReadState]=useState("loading");
+  const [alertsReady,setAlertsReady]=useState(false);
+  const [alertRefreshOk,setAlertRefreshOk]=useState(false);
+  const [assignmentReady,setAssignmentReady]=useState(false);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
 
   useEffect(() => {
     if (loading || !member) return;
+    let active=true;
+    setReadState("loading");
+    setAlertsReady(false);
+    setAlertRefreshOk(false);
+    setAssignmentReady(false);
     (async () => {
-      const sb = supabase();
-      // Certification expiry alerts (migration 075): refresh-on-open,
-      // deduped in the database. Fail-soft on purpose — until 075 is
-      // run, the function and table do not exist, both calls error
-      // quietly, and this page renders exactly as it did before.
-      await sb.rpc("refresh_training_certification_alerts", {
-        p_company_id: companyId,
-      });
-      let q = sb
-        .from("training_certifications")
-        .select(`
-          id, issued_at, expires_at,
-          training_courses!inner(title, slug),
-          company_members!training_certifications_member_id_fkey(id, display_name)
-        `)
-        .eq("company_id", companyId)
-        .order("issued_at", { ascending: false });
-      if (!isManager) q = q.eq("member_id", member.id);
-      const { data } = await q;
-      const certs = data || [];
-      setRows(certs);
-      const { data: alertRows, error: alertError } = await sb
-        .from("training_certification_alerts")
-        .select("id, certification_id, member_id, level, expires_at")
-        .eq("company_id", companyId)
-        .is("resolved_at", null)
-        .order("expires_at", { ascending: true });
-      if (!alertError) {
-        const certById = {};
-        for (const c of certs) certById[c.id] = c;
-        setAlerts(
-          (alertRows || []).filter((a) => certById[a.certification_id])
-        );
-      }
-      // Roster (names for the assign panel and for the "Assigned by"
-      // labels) comes from team_directory — the roster view every
-      // company member can read. Courses load for managers only:
-      // they are the assign panel's choices. Both fail soft — an
-      // error here leaves the lists empty and the rest of the page
-      // renders exactly as before.
-      const { data: rosterRows } = await sb
-        .from("team_directory")
-        .select("id, display_name")
-        .eq("company_id", companyId)
-        .order("display_name", { ascending: true });
-      if (rosterRows) setRoster(rosterRows);
-      if (isManager) {
-        const { data: courseRows } = await sb
-          .from("training_courses")
-          .select("id, title, slug")
-          .eq("is_active", true)
-          .order("category", { ascending: true })
-          .order("sort_order", { ascending: true });
-        if (courseRows) setCourses(courseRows);
-      }
-      // Course progress + exam attempts (migration 021 tables, stored
-      // since the academy launched — this page simply never read them).
-      // Same scope as the certifications above: managers see the
-      // company's rows, everyone else only their own; the 021 RLS
-      // policies enforce the same split in the database. Fail-soft on
-      // purpose: if any of these reads error, the certifications and
-      // alerts above still render exactly as they did before.
-      // assigned_by_member_id arrives with migration 100; until it
-      // is run, a select naming the column errors. Try the full
-      // select first and fall back to the pre-100 shape — the page
-      // then renders exactly as it did before (the assignment write
-      // fails soft the same way inside lib/training enroll()).
-      const enrSelect = (withAssign) => `
+      const sb=supabase();
+      // Preserve the existing certification-alert refresh; a failure is
+      // reported honestly rather than implying that no alerts exist.
+      let refreshed=false;
+      try{
+        const result=await sb.rpc("refresh_training_certification_alerts", {
+          p_company_id: companyId,
+        });
+        refreshed=!result.error;
+      }catch{}
+      try{
+        const certs=await readTrainingRows(()=>{
+          let q=sb.from("training_certifications")
+            .select(`id, issued_at, expires_at,
+              training_courses!inner(title, slug),
+              company_members!training_certifications_member_id_fkey(id, display_name)`,{count:"exact"})
+            .eq("company_id",companyId).order("issued_at",{ascending:false}).order("id");
+          if (!isManager) q = q.eq("member_id", member.id);
+          return q;
+        });
+        const enrSelect = (withAssign) => `
           id, status, current_step, started_at, completed_at,${withAssign ? " assigned_by_member_id," : ""}
           training_courses!inner(title, slug),
           company_members!training_enrollments_member_id_fkey(id, display_name)
         `;
-      const buildEnr = (withAssign) => {
-        let eq = sb
-          .from("training_enrollments")
-          .select(enrSelect(withAssign))
-          .eq("company_id", companyId)
-          .order("started_at", { ascending: false });
-        if (!isManager) eq = eq.eq("member_id", member.id);
-        return eq;
-      };
-      let { data: enrRows, error: enrError } = await buildEnr(true);
-      if (enrError) ({ data: enrRows, error: enrError } = await buildEnr(false));
-      if (!enrError) {
-        const enrollments = enrRows || [];
-        setProgress(enrollments);
-        const ids = enrollments.map((e) => e.id);
-        if (ids.length > 0) {
-          const { data: attRows, error: attError } = await sb
-            .from("training_exam_attempts")
-            .select("id, enrollment_id, kind, variant, score, passed, started_at, completed_at")
-            .in("enrollment_id", ids)
-            .order("started_at", { ascending: false });
-          if (!attError) setAttempts(attRows || []);
-          const { data: stepRows, error: stepError } = await sb
-            .from("training_step_progress")
-            .select("enrollment_id, status")
-            .in("enrollment_id", ids);
-          if (!stepError) {
-            const counts = {};
-            for (const s of stepRows || []) {
-              const c = (counts[s.enrollment_id] = counts[s.enrollment_id] || { done: 0, total: 0 });
-              c.total += 1;
-              if (s.status === "completed") c.done += 1;
-            }
-            setStepCounts(counts);
-          }
+        const buildEnr=(withAssign)=>{
+          let eq=sb.from("training_enrollments").select(enrSelect(withAssign),{count:"exact"})
+            .eq("company_id",companyId).order("started_at",{ascending:false}).order("id");
+          if (!isManager) eq = eq.eq("member_id", member.id);
+          return eq;
+        };
+        let enrollments;
+        try{enrollments=await readTrainingRows(()=>buildEnr(true))}
+        catch(error){
+          if(!missingTrainingAssignerColumn(error))throw error;
+          enrollments=await readTrainingRows(()=>buildEnr(false));
         }
+        const ids=enrollments.map(e=>e.id);
+        const [examRows,stepRows]=await Promise.all([
+          readTrainingBatches(ids,batch=>sb.from("training_exam_attempts")
+            .select("id, enrollment_id, kind, variant, score, passed, started_at, completed_at",{count:"exact"})
+            .in("enrollment_id",batch).order("started_at",{ascending:false}).order("id")),
+          readTrainingBatches(ids,batch=>sb.from("training_step_progress")
+            .select("id, enrollment_id, status",{count:"exact"}).in("enrollment_id",batch).order("id")),
+        ]);
+        const counts={};
+        for(const step of stepRows){
+          const c=(counts[step.enrollment_id]=counts[step.enrollment_id]||{done:0,total:0});
+          c.total++;
+          if(step.status==="completed")c.done++;
+        }
+        examRows.sort((a,b)=>b.started_at.localeCompare(a.started_at)||a.id.localeCompare(b.id));
+        if(!active)return;
+        setRows(certs);
+        setProgress(enrollments);
+        setAttempts(examRows);
+        setStepCounts(counts);
+        setReadState("ready");
+        // Supplemental alerts and manager assignment choices are separate
+        // from the verified core record view. A failed read is not empty.
+        try{
+          const alertRows=await readTrainingRows(()=>sb.from("training_certification_alerts")
+            .select("id, certification_id, member_id, level, expires_at",{count:"exact"})
+            .eq("company_id",companyId).is("resolved_at", null).order("expires_at",{ascending:true}).order("id"));
+          if(active){
+            const certById={};
+            for(const c of certs)certById[c.id]=c;
+            setAlerts(alertRows.filter(a=>certById[a.certification_id]));
+            setAlertsReady(true);
+            setAlertRefreshOk(refreshed);
+          }
+        }catch{if(active){setAlerts([]);setAlertsReady(false)}}
+        try{
+          const rosterRows=await readTrainingRows(()=>sb.from("team_directory")
+            .select("id, display_name",{count:"exact"}).eq("company_id",companyId)
+            .order("display_name",{ascending:true}).order("id"));
+          const courseRows=isManager?await readTrainingRows(()=>sb.from("training_courses")
+            .select("id, title, slug",{count:"exact"}).eq("is_active",true)
+            .order("category",{ascending:true}).order("sort_order",{ascending:true}).order("id")):[];
+          if(active){
+            setRoster(rosterRows);
+            setCourses(courseRows);
+            setAssignmentReady(true);
+          }
+        }catch{if(active){setRoster([]);setCourses([]);setAssignmentReady(false)}}
+      }catch{
+        if(active)setReadState("error");
       }
     })();
+    return()=>{active=false};
   }, [loading, member, companyId, isManager, refresh]);
 
-  if (loading) return <p>Loading…</p>;
+  if (loading||readState==="loading") return <p role="status">Loading training records…</p>;
+  if(readState==="error")return <div>
+    <Link href={`/app/${companyId}/training`} className="card-link">← Training Center</Link>
+    <p role="alert">Training records could not be verified. Records were not changed. Retry before relying on certifications, exam results or progress. The verified view supports up to 10,000 records per related collection.</p>
+    <button type="button" onClick={()=>setRefresh(n=>n+1)} style={button}>Retry records</button>
+  </div>;
 
   const q = query.trim().toLowerCase();
   const matches = (name, title) =>
@@ -184,6 +186,7 @@ export default function TrainingRecordsPage() {
   // The Hour report's export pattern: a CSV copy of the rows on screen,
   // stored values only — nothing is recomputed or restated here.
   function exportCsv() {
+    if(!isManager||readState!=="ready")return;
     const lines = [
       ["employee", "course", "record", "status", "detail", "score", "result", "date", "expires"].join(","),
     ];
@@ -269,6 +272,7 @@ export default function TrainingRecordsPage() {
   // in progress, and its exam attempts and certification follow as
   // the person works through the course.
   async function assignCourse() {
+    if(!isManager||readState!=="ready"||!assignmentReady)return;
     const person = roster.find((r) => r.id === assignForm.memberId);
     const course = courses.find((c) => c.id === assignForm.courseId);
     if (!person || !course) {
@@ -290,12 +294,10 @@ export default function TrainingRecordsPage() {
     setAssignMsg("");
     try {
       const sb = supabase();
-      const { data: stepRows, error: stepError } = await sb
-        .from("training_steps")
-        .select("id, step_number")
-        .eq("course_id", course.id)
-        .order("step_number", { ascending: true });
-      if (stepError) throw stepError;
+      const stepRows=await readTrainingRows(()=>sb.from("training_steps")
+        .select("id, step_number",{count:"exact"}).eq("course_id",course.id)
+        .order("step_number",{ascending:true}).order("id"));
+      if(!stepRows.length)throw new Error("Course steps could not be verified");
       await enroll(companyId, person.id, course.id, stepRows || [], member.id);
       setAssignMsg(
         `Assigned ${course.title} to ${person.display_name}. Their progress and results will show on this page.`
@@ -330,9 +332,12 @@ export default function TrainingRecordsPage() {
           placeholder={isManager ? "Search by employee or course…" : "Search by course…"}
           style={searchInput}
         />
-        <button onClick={exportCsv} style={button}>Export CSV</button>
+        {isManager&&<button onClick={exportCsv} style={button}>Export CSV</button>}
       </div>
-      {isManager && (
+      {!alertsReady&&<p role="status">Certification-alert history is being checked or unavailable. The verified certification records below remain available. <button onClick={()=>setRefresh(n=>n+1)} style={button}>Retry</button></p>}
+      {alertsReady&&!alertRefreshOk&&<p role="status">Alert refresh is unavailable. Showing stored certification alerts. <button onClick={()=>setRefresh(n=>n+1)} style={button}>Retry</button></p>}
+      {isManager&&!assignmentReady&&<p role="status">Assignment options are being checked or unavailable. <button onClick={()=>setRefresh(n=>n+1)} style={button}>Retry</button></p>}
+      {isManager && assignmentReady && (
         <div className="portal-card" style={{ margin: "14px 0 4px", minHeight: 0 }}>
           <h3 style={{ margin: "0 0 6px" }}>Assign a course</h3>
           <p style={{ margin: "0 0 10px", fontSize: "0.9rem", color: "var(--muted)" }}>
@@ -372,7 +377,7 @@ export default function TrainingRecordsPage() {
           )}
         </div>
       )}
-      {alerts.length > 0 && (
+      {alertsReady && alerts.length > 0 && (
         <div style={{ margin: "14px 0 18px" }}>
           <h3 style={{ margin: "0 0 8px" }}>Certification alerts</h3>
           {alerts.map((a) => {

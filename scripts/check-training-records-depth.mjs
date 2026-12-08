@@ -97,3 +97,47 @@ test("records page has search and the Hour-report-style CSV export of stored row
     '"Course progress"',
   ]) assert.ok(page.includes(needle), `records page contains: ${needle}`);
 });
+
+import { readTrainingRows, readTrainingBatches, missingTrainingAssignerColumn, trainingCsvCell } from "../lib/training-record-read.mjs";
+const fixture = Array.from({length:1251},(_,i)=>({id:String(i),enrollment_id:String(i%131)}));
+const query = (rows,cap=100) => ({range:async(start,end)=>({data:rows.slice(start,Math.min(end+1,start+cap)),count:rows.length})});
+
+test("training reads recover every record under a server row cap", async () => {
+  assert.deepEqual(await readTrainingRows(()=>query(fixture)),fixture);
+  const ids=Array.from({length:131},(_,i)=>String(i));
+  const results=await readTrainingBatches(ids,batch=>query(fixture.filter(r=>batch.includes(r.enrollment_id))));
+  assert.deepEqual(results.map(r=>r.id).sort(),fixture.map(r=>r.id).sort());
+  assert.deepEqual(await readTrainingRows(()=>query([])),[]);
+});
+
+test("training records reject unverified, partial, duplicate or unrelated data", async () => {
+  for(const result of [
+    {data:[],count:1},{data:[],count:null},{data:[],count:10001},
+    {data:[fixture[0],fixture[0]],count:2},{data:null,count:0},
+    {error:{code:"42501"},data:[],count:0},
+  ]) await assert.rejects(readTrainingRows(()=>({range:async()=>result})));
+  await assert.rejects(readTrainingBatches(["0"],()=>query([fixture[1]])));
+  await assert.rejects(readTrainingRows(()=>({range:async(start)=>({data:[fixture[start]],count:start?3:2})})));
+});
+
+test("only a confirmed missing assigner column permits a legacy read", () => {
+  assert.equal(missingTrainingAssignerColumn({code:"42703",message:"column assigned_by_member_id does not exist"}),true);
+  assert.equal(missingTrainingAssignerColumn({code:"PGRST204",message:"assigned_by_member_id missing"}),true);
+  assert.equal(missingTrainingAssignerColumn({code:"42501",message:"assigned_by_member_id"}),false);
+  assert.equal(missingTrainingAssignerColumn({code:"42703",message:"other field"}),false);
+});
+
+test("record CSV neutralizes spreadsheet formulas and requires verified manager scope", () => {
+  assert.equal(trainingCsvCell(" =SUM(A1)"),'\u0022\u0027 =SUM(A1)\u0022');
+  assert.equal(trainingCsvCell('a"b'),'"a""b"');
+  const page=read(PAGE);
+  for(const needle of [
+    'if(!isManager||readState!=="ready")return;',
+    '{isManager&&<button onClick={exportCsv}',
+    'if(!isManager||readState!=="ready"||!assignmentReady)return;',
+    'company.id!==params.companyId',
+    'key={JSON.stringify([company.id,member.id,member.role])}',
+    'Alert refresh is unavailable. Showing stored certification alerts.',
+    'enroll(companyId, person.id, course.id, stepRows || [], member.id)',
+  ]) assert.ok(page.includes(needle),needle);
+});
