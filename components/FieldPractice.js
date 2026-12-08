@@ -64,6 +64,13 @@ function Workbook({ initial, spanish, question }) {
         t(topic.tools),
         ...topic.fields.map((f, i) => t(f) + " — " + (values[i] || pending)),
         output,
+        ...(draft.prediction?.trim()
+          ? [
+              t("Prediction and explanation|Predicción y explicación") +
+                " — " +
+                draft.prediction.trim(),
+            ]
+          : []),
         ...notes.map(
           (n, i) => t(n) + " — " + (draft["note" + i]?.trim() || pending),
         ),
@@ -192,15 +199,51 @@ function Workbook({ initial, spanish, question }) {
               {t("Advanced · Check exceptions|Avanzado · Revise excepciones")}
             </h4>
             <p>{t(topic.check)}</p>
+            <details>
+              <summary>
+                {t(
+                  "Practice with one changed assumption|Practique con un supuesto diferente",
+                )}
+              </summary>
+              <p>
+                {t(
+                  "Load the example into an empty worksheet. Predict what changes if one input increases by one. Try it, compare the result with the worked answer and explain any unchanged or invalid total.|Cargue el ejemplo en una hoja vacía. Prediga qué cambia si aumenta un dato en una unidad. Pruébelo, compare con la solución y explique cualquier total igual o inválido.",
+                )}
+              </p>
+              <button
+                type="button"
+                disabled={values.some((v) => v !== "")}
+                onClick={() => change({ values: topic.example.map(String) })}
+              >
+                {t(
+                  "Fill empty worksheet with example|Llenar hoja vacía con el ejemplo",
+                )}
+              </button>
+              {values.some((v) => v !== "") && (
+                <p>
+                  {t(
+                    "Clear the number fields first if you want to load the example.|Borre primero los campos numéricos si desea cargar el ejemplo.",
+                  )}
+                </p>
+              )}
+              <label>
+                {t("Prediction and explanation|Predicción y explicación")}
+                <textarea
+                  value={draft.prediction || ""}
+                  onChange={(e) => change({ prediction: e.target.value })}
+                />
+              </label>
+            </details>
             <h4>{t("Your worksheet|Su hoja")}</h4>
             <p>
               {t(
-                "Use whole numbers up to six digits. Enter zero where applicable. Check that parts fit the total. Lengths, case sizes and proposal counts must be positive.|Use números enteros de hasta seis cifras. Escriba cero cuando corresponda. Compruebe los totales. Las dimensiones, unidades por caja y cantidades de propuesta deben ser positivas.",
+                "Use whole numbers up to six digits. Enter zero where applicable. Check that parts fit the total. Fields marked + need a number above zero.|Use números enteros de hasta seis cifras. Escriba cero cuando corresponda. Compruebe los totales. Los campos con + requieren un número mayor que cero.",
               )}
             </p>
             {topic.fields.map((f, i) => (
               <label key={f}>
                 {t(f)}
+                {topic.positive?.includes(i) ? " (+)" : ""}
                 <input
                   inputMode="numeric"
                   value={values[i]}

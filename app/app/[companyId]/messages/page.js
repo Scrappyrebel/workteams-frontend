@@ -1,5 +1,7 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
+
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -271,6 +273,7 @@ export default function MessagesPage() {
           ↻ Refresh
         </button>
       </div>
+      <FieldPractice initial="handoff" />
 
       <div
         ref={listRef}

@@ -11,6 +11,16 @@ const answers = {
   documents: 5,
   training: 2,
   contract: 4,
+  receiving: 6,
+  linen: 13,
+  liners: 3,
+  periodic: 5,
+  handoff: 7,
+  invoice: 5000,
+  allocation: 1400,
+  rework: 60,
+  proposal: 6,
+  opening: 5,
 };
 assert.deepEqual(
   topics.map((t) => t.id),
@@ -57,6 +67,27 @@ assert.equal(
   true,
 );
 assert.equal(findTopics("nonsense-xyz").length, 0);
+for (const [id, values] of [
+  ["receiving", [10, 1, 2, 0, 3]],
+  ["receiving", [10, 1, 0, 0, 0]],
+  ["liners", [2, 3, 0, 0]],
+  ["periodic", [3, 2, 2]],
+  ["handoff", [10, 9, 2]],
+  ["invoice", [100, 80, 30]],
+  ["allocation", [500, 0, 0]],
+  ["allocation", [500, 5, 6]],
+  ["proposal", [7, 3, 3, 3]],
+  ["opening", [4, 2, 3]],
+])
+  assert.equal(calc(id, values), null);
+assert.equal(calc("allocation", [1, 2, 1]), 1);
+assert.equal(calc("receiving", [1, 3, 2, 0, 1]), 0);
+assert.equal(calc("invoice", [900, 100, 800]), 0);
+assert.equal(findTopics("facturas cliente")[0].id, "invoice");
+assert.equal(findTopics("bolsas basura")[0].id, "liners");
+assert.equal(findTopics("???").length, 0);
+assert.equal(findTopics("how do I").length, 0);
+assert.equal(findTopics("  ").length, topics.length);
 console.log(
   "Bilingual field practice, searches, all worked answers and invalid totals passed.",
 );
