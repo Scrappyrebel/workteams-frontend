@@ -4,6 +4,7 @@
 // closed, and the protected shift-video storage is never the document
 // store. Those invariants are pinned here.
 import { readFileSync, existsSync } from "node:fs";
+import { STARTER_FORMS, starterFormByKey } from "../lib/documents/starters.js";
 
 let failures = 0;
 function check(cond, msg) {
@@ -33,6 +34,29 @@ const starters = readFileSync("lib/documents/starters.js", "utf8");
 for (const key of ["incident-report", "supply-request", "walkthrough-form", "inspection-form"]) {
   check(starters.includes(`key: "${key}"`), `documents: starter form present — ${key}`);
 }
+
+// Additive janitorial worksheets: all definitions are directly usable by
+// the existing form renderer and have distinct fields and explicit draft boundaries.
+const newForms=[
+  "physical-stock-count","supply-receiving-discrepancy","equipment-pre-use-observation",
+  "equipment-maintenance-request","chemical-storage-inventory","hazard-observation",
+  "restroom-detail-check","floor-condition-survey","quality-corrective-followup",
+  "inspection-calibration","training-practice-observation","janitorial-site-launch-readiness",
+  "lost-access-item-report",
+];
+check(new Set(STARTER_FORMS.map(f=>f.key)).size===STARTER_FORMS.length,"all starter keys are unique");
+for(const key of newForms){
+  const form=starterFormByKey(key);
+  check(!!form,"new worksheet present: "+key);
+  if(!form)continue;
+  check(form.description.includes("does not update app records")&&form.description.includes("authorized storage"),"draft boundary: "+key);
+  check(form.fields.length>=7&&new Set(form.fields.map(f=>f.name)).size===form.fields.length,"usable distinct fields: "+key);
+  for(const f of form.fields){
+    check(!!f.name&&!!f.label&&["text","textarea","number","date","select","checkbox"].includes(f.type),"supported field: "+key+"/"+f.name);
+    if(f.type==="select")check(Array.isArray(f.options)&&f.options.length>=2,"select options: "+key+"/"+f.name);
+  }
+}
+check(starterFormByKey("not-a-real-form")===null,"unknown worksheet is not found");
 
 const shell = readFileSync("components/AppShell.js", "utf8");
 check(
