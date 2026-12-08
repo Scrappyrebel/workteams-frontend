@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {reviewQueue} from "../lib/agencyQueue.mjs";
+const r={id:"r",company_id:"a",cleaners_needed:2};
+const a={job_request_id:"r",member_id:"m",status:"accepted"};
+const rows=reviewQueue("a",[r,{...r,company_id:"b"},{...r,status:"completed"},{...r,status:"cancelled"}],[a,a,{...a,member_id:"n",status:"offered"},{...a,member_id:"z",company_id:"b"},{...a,status:"declined"}]);
+assert.equal(rows.length,1);
+assert.equal(rows[0].gap,1);
+assert.ok(rows[0].issues.includes("Review replacement"));
+assert.equal(reviewQueue("a",[{...r,cleaners_needed:null}],[])[0].gap,null);
+assert.deepEqual(reviewQueue(null,[r],[a]),[]);

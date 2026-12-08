@@ -1,11 +1,12 @@
 "use client";
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./agency.module.css";
 import { supabase } from "../../../../lib/supabase";
 import { CompanyContext } from "../../../../lib/company-context";
 import { clearLastPath } from "../../../../lib/last-path";
+import AgencyReview from "./AgencyReview";
 import Playbook from "./Playbook";
 import TempAgencyConstructionNotice from "../../../../components/TempAgencyConstructionNotice";
 import { ClientsTab, OffersTab } from "./Intake";
@@ -418,7 +419,7 @@ export default function TempDashboard() {
     );
   }
   if (!isManager) {
-    return <TempOffersView companyId={company.id} />;
+    return <TempOffersView key={company.id} companyId={company.id} />;
   }
   if (!isAgency) {
     return (
@@ -454,6 +455,7 @@ export default function TempDashboard() {
         <TempAgencyConstructionNotice />
         <p className="kicker">Temp Staffing</p>
         <h1 style={{ marginTop: 4 }}>Agency dashboard</h1>
+        {!loadError && <AgencyReview key={company.id} company={company.id} requests={requests} assignments={assignments}/>}
         <div className={styles.workerActions}>
           <span className={styles.companyScope}>Company: {company.name}</span>
           <Link className={styles.control} href="/app" onClick={clearLastPath}>Switch company</Link>
@@ -953,30 +955,56 @@ function TempOffersView({ companyId }) {
   const [msg, setMsg] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const [loadProblem,problem]=useState(false);
+  const [sending,setSending]=useState(false);
+  const busy=useRef(false);
+  const generation=useRef(0);
   async function load() {
-    const { data: session } = await supabase().auth.getSession();
-    const token = session?.session?.access_token;
-    const r = await fetch(`/api/temp/offers?companyId=${companyId}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    const j = await r.json();
-    if (j.offers) setOffers(j.offers);
-    setLoading(false);
+    const current=++generation.current;
+    setLoading(true);
+    problem(false);
+    setOffers([]);
+    try {
+      const {data:session}=await supabase().auth.getSession();
+      const token=session?.session?.access_token;
+      if(!token)throw Error("Session unavailable");
+      const response=await fetch("/api/temp/offers?companyId="+encodeURIComponent(companyId),{
+        cache:"no-store",headers:{Authorization:"Bearer "+token}
+      });
+      const data=await response.json();
+      if(!response.ok||!Array.isArray(data.offers))throw Error("Offer list unavailable");
+      if(current===generation.current)setOffers(data.offers);
+    }catch{
+      if(current===generation.current)problem(true);
+    }finally{
+      if(current===generation.current)setLoading(false);
+    }
   }
-  useEffect(() => { load(); }, [companyId]);
+  useEffect(()=>{load();return ()=>{generation.current++;};},[companyId]);
 
-  async function respond(id, action) {
+  async function respond(id,action){
+    if(busy.current||loading||loadProblem)return;
+    busy.current=true;
+    setSending(true);
     setMsg("");
-    const { data: session } = await supabase().auth.getSession();
-    const token = session?.session?.access_token;
-    const r = await fetch("/api/temp/offers", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ id, companyId, action }),
-    });
-    const j = await r.json();
-    setMsg(j.ok ? (action === "accepted" ? "Shift accepted — see you there." : "Offer declined.") : j.error || "Update failed.");
-    if (j.ok) load();
+    try{
+      const {data:session}=await supabase().auth.getSession();
+      const token=session?.session?.access_token;
+      if(!token)throw Error("Session unavailable");
+      const response=await fetch("/api/temp/offers",{
+        method:"PATCH",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({id,companyId,action})
+      });
+      const data=await response.json();
+      if(!response.ok||!data.ok)setMsg(data.error||"Response could not be confirmed. Check the refreshed offers.");
+      else setMsg(action==="accepted"?"Shift accepted — see you there.":"Offer declined.");
+    }catch{
+      setMsg("Response could not be confirmed. Check the refreshed offers before trying again.");
+    }finally{
+      await load();
+      busy.current=false;
+      setSending(false);
+    }
   }
 
   const open = offers.filter((o) => o.status === "offered");
@@ -986,25 +1014,31 @@ function TempOffersView({ companyId }) {
     <main className="site-shell">
       <section className="panel" style={{ padding: 24 }}>
         <p className="kicker">Temp Staffing</p>
-        <h1 style={{ marginTop: 4 }}>My shift offers ({open.length} open)</h1>
+        <h1 style={{ marginTop: 4 }}>My shift offers {!loading && !loadProblem && ("("+open.length+" open)")}</h1>
         {msg && <p style={{ color: "var(--muted)", fontSize: 14 }}>{msg}</p>}
         {loading && <p style={{ color: "var(--muted)" }}>Loading…</p>}
-        {!loading && open.length === 0 && (
+        {loadProblem && <p role="alert">Could not load offers. Check your connection and sign-in. <button type="button" onClick={load}>Retry</button></p>}
+        {!loading && !loadProblem && open.length === 0 && (
           <p style={{ color: "var(--muted)" }}>No open offers right now. New shift offers will appear here.</p>
         )}
         {open.map((o) => (
           <div key={o.id} className="card" style={{ padding: 16, marginBottom: 12 }}>
             <strong>{o.client_name}</strong>
+            <details><summary>Before accepting this assignment</summary>
+              <p>Personal checklist for this offer. These checks reset when you leave and do not accept the offer.</p>
+              {["I understand the duties and required skills.","I can reach the correct entrance and know who to contact.","I know which tools, clothing and protective equipment are provided and what to bring.","I reviewed the dates, hours, rate and response deadline.","I know how to report a problem or request a replacement."].map(item=><label key={item} style={{display:"block"}}><input type="checkbox"/> {item}</label>)}
+              <p>Ask your agency about anything unclear before responding.</p>
+            </details>
             <div style={{ fontSize: 14, color: "var(--muted)", marginTop: 6 }}>
               {o.shift_date} · {String(o.start_time).slice(0, 5)}–{String(o.end_time).slice(0, 5)} · ${Number(o.pay_rate).toFixed(2)}/hr
               <br />{o.site_address}
               {o.respond_by && <><br />Respond by {new Date(o.respond_by).toLocaleString()}</>}
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-              <button className="btn-primary" style={{ padding: "8px 20px" }} onClick={() => respond(o.id, "accepted")}>
+              <button className="btn-primary" style={{ padding: "8px 20px" }} disabled={sending} onClick={() => respond(o.id, "accepted")}>
                 Accept
               </button>
-              <button className="btn-ghost" style={{ padding: "8px 20px" }} onClick={() => respond(o.id, "declined")}>
+              <button className="btn-ghost" style={{ padding: "8px 20px" }} disabled={sending} onClick={() => respond(o.id, "declined")}>
                 Decline
               </button>
             </div>
