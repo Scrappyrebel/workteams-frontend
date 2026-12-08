@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -171,6 +172,7 @@ export default function WorkOrdersPage() {
     <div>
       <p className="eyebrow">WORK ORDERS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Work orders</h2>
+      <FieldPractice initial="orders" />
       {!isManager && (
         <p style={{ color: "var(--muted)" }}>Showing work orders assigned to you.</p>
       )}

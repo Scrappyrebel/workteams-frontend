@@ -4,6 +4,7 @@ import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
+import FieldPractice from "../../../../components/FieldPractice";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import ClientIdentityContactManager from "../../../../components/ClientIdentityContactManager";
@@ -558,6 +559,7 @@ export default function ClientPortalPage() {
 
   return (
     <div>
+      <FieldPractice initial="service" spanish={managerLanguage==="es"} />
       <p className="eyebrow">{tr("CLIENT PORTAL","PORTAL DEL CLIENTE")}</p>
       <h2 style={{ fontSize: "1.8rem" }}>{tr("Client messages","Mensajes de clientes")}</h2>
       <Sheet key={company.id} kind="service" spanish={managerLanguage==="es"} />

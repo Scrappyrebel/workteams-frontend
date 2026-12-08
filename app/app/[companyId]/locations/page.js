@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -314,6 +315,7 @@ export default function LocationsPage() {
     <div>
       <p className="eyebrow">LOCATIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>{canManage ? (editing ? "Edit location" : "Add a location") : "Locations"}</h2>
+      <FieldPractice initial="equipment" />
 
       {canManage && (
       <section className="panel" style={{ padding: 22, margin: "18px 0" }}>

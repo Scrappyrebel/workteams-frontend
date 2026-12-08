@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -184,6 +185,7 @@ export default function DocumentsPage() {
     <main className="site-shell">
       <section className="panel" style={{ padding: 24, marginBottom: 16 }}>
         <h2 style={{ fontSize: "1.8rem", marginTop: 0 }}>📁 Documents &amp; Forms</h2>
+        <FieldPractice initial="documents" />
         <p style={{ color: "var(--muted)", maxWidth: 640 }}>
           Every form and document for {company.name}&rsquo;s work, in one place.
           Documents are filed by department, and each one is visible only to the

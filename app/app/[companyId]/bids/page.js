@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -317,6 +318,7 @@ export default function BidsPage() {
     <div style={{ overflowX: "clip", maxWidth: "100%" }}>
       <p className="eyebrow">BIDS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Bids & proposals</h2>
+      <FieldPractice initial="bid" />
 
       <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
         <h3 style={{ marginTop: 0 }}>New bid</h3>
