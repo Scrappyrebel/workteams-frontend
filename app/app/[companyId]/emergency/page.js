@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useParams } from "next/navigation";
+import { readEmergencyLogWindow, readEmergencyLogFull } from "../../../../lib/emergency-log-read.mjs";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { isSupervisorRole } from "../../../../lib/roles";
@@ -30,6 +32,13 @@ function portalMessageId(alert) {
 // Emergency alert log. Supervisors and up can acknowledge ("I'm on it").
 // Everyone sees the alerts for their company.
 export default function EmergencyPage() {
+  const { company, member, loading }=useCompany();
+  const params=useParams();
+  if(loading||!company||!member||company.id!==params.companyId)return <p>Loading…</p>;
+  return <CompanyEmergencyLog key={JSON.stringify([company.id,member.id,member.role])}/>;
+}
+
+function CompanyEmergencyLog() {
   const { company, member, loading } = useCompany();
   const [alerts, setAlerts] = useState([]);
   const [busy, setBusy] = useState(null);
@@ -46,6 +55,7 @@ export default function EmergencyPage() {
   // layer renders — the page is exactly as it was.
   const [eventsOk, setEventsOk] = useState(false);
   const [events, setEvents] = useState([]);
+  const [relatedPending,setRelatedPending]=useState(false);
   const [names, setNames] = useState({});
   const [responders, setResponders] = useState([]);
   const [assignPick, setAssignPick] = useState({});
@@ -54,58 +64,75 @@ export default function EmergencyPage() {
   // Load honesty (W20): a failed alerts read must say so on the page —
   // it must never render as the true-empty "No alerts" state.
   const [loadError, setLoadError] = useState(false);
+  const [hasLoaded,setHasLoaded]=useState(false);
+  const [totalAlerts,setTotalAlerts]=useState(0);
+  const request=useRef(0);
 
   const canAck = isSupervisorRole(member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data, error } = await sb
-      .from("emergency_alerts")
-      .select("id, audience, category, message, location_name, dedupe_key, created_at, acknowledged_at, acknowledged_by, company_members!emergency_alerts_sender_member_id_fkey(display_name)")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false })
-      .limit(limit);
-    if (error) {
-      // Failed read: keep whatever is already on screen and say so —
-      // never let a failure pose as an empty alert log.
-      setLoadError(true);
+    const current=++request.current;
+    const sb=supabase();
+    let rows;
+    try {
+      const result=await readEmergencyLogWindow(()=>sb
+        .from("emergency_alerts")
+        .select("id, audience, category, message, location_name, dedupe_key, created_at, acknowledged_at, acknowledged_by, company_members!emergency_alerts_sender_member_id_fkey(display_name)",{count:"exact"})
+        .eq("company_id", company.id)
+        .order("created_at", { ascending: false }).order("id",{ascending:false}),limit);
+      if(current!==request.current)return;
+      rows=result.rows;
+      setAlerts(rows);
+      setTotalAlerts(result.total);
+      setHasLoaded(true);
+      setLoadError(false);
+      // Retain the last related snapshot during polling so a supervisor's
+      // input does not disappear every 15 seconds; disable record writes
+      // while the supporting reads are being verified.
+      setRelatedPending(true);
+    }catch{
+      if(current===request.current)setLoadError(true);
       return;
     }
-    setLoadError(false);
-    const rows = data || [];
-    setAlerts(rows);
-    // Record layer: events for the loaded alerts, plus the names they
-    // reference (acknowledged_by, assignees, actors) resolved through
-    // team_directory — the roster view every company member can read.
-    // Any failure leaves the record layer hidden and the log untouched.
-    const ev = await loadEmergencyAlertEvents(sb, rows.map((r) => r.id));
-    setEventsOk(ev.ok);
-    setEvents(ev.events);
-    if (ev.ok) {
-      const ids = new Set();
-      for (const r of rows) if (r.acknowledged_by) ids.add(r.acknowledged_by);
-      for (const e of ev.events) {
-        if (e.assignee_member_id) ids.add(e.assignee_member_id);
-        if (e.actor_id) ids.add(e.actor_id);
+    try {
+      const ev=await loadEmergencyAlertEvents(sb,rows.map(r=>r.id),company.id);
+      if(!ev.ok)throw new Error("Event history unavailable");
+      const ids=new Set();
+      for(const row of rows)if(row.acknowledged_by)ids.add(row.acknowledged_by);
+      for(const e of ev.events){
+        if(e.assignee_member_id)ids.add(e.assignee_member_id);
+        if(e.actor_id)ids.add(e.actor_id);
       }
-      if (ids.size > 0) {
-        const { data: dir } = await sb
-          .from("team_directory")
-          .select("id, display_name")
-          .in("id", [...ids]);
-        const map = {};
-        for (const m of dir || []) map[m.id] = m.display_name;
-        setNames(map);
+      const map={};
+      const wanted=[...ids];
+      for(let i=0;i<wanted.length;i+=100){
+        const batch=wanted.slice(i,i+100);
+        const members=await readEmergencyLogFull(()=>sb.from("team_directory")
+          .select("id, display_name",{count:"exact"}).eq("company_id",company.id)
+          .in("id",batch).order("id"));
+        for(const m of members)map[m.id]=m.display_name;
       }
-      if (canAck) {
-        const { data: dir } = await sb
-          .from("team_directory")
-          .select("id, display_name, role")
-          .eq("company_id", company.id)
-          .order("display_name");
-        setResponders(
-          (dir || []).filter((m) => ["owner", "admin", "supervisor"].includes(m.role))
-        );
+      let nextResponders=[];
+      if(canAck){
+        const roster=await readEmergencyLogFull(()=>sb.from("team_directory")
+          .select("id, display_name, role",{count:"exact"}).eq("company_id",company.id)
+          .order("display_name").order("id"));
+        nextResponders=roster.filter(m=>["owner", "admin", "supervisor"].includes(m.role));
+      }
+      if(current!==request.current)return;
+      setNames(map);
+      setResponders(nextResponders);
+      setEvents(ev.events);
+      setEventsOk(true);
+      setRelatedPending(false);
+    }catch{
+      if(current===request.current){
+        setEventsOk(false);
+        setRelatedPending(false);
+        setEvents([]);
+        setResponders([]);
+        setNames({});
+        setStatusFilter(s=>s==="resolved"?"all":s);
       }
     }
   }
@@ -114,10 +141,10 @@ export default function EmergencyPage() {
     if (!loading && company) {
       load();
       const t = setInterval(load, 15000);
-      return () => clearInterval(t);
+      return () => {clearInterval(t);request.current++};
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, limit]);
+  }, [loading, company?.id, limit, canAck]);
 
   async function acknowledge(id) {
     setBusy(id);
@@ -210,6 +237,8 @@ export default function EmergencyPage() {
       <p className="eyebrow">EMERGENCY</p>
       <h2 style={{ fontSize: "1.8rem" }}>Alert log</h2>
       <p style={{ color: "var(--muted)", fontSize: "0.88rem" }}>Acknowledging an alert does not clock you in. Only your own scheduled shift or a separate manager-approved clock-in can create a time entry.</p>
+      {hasLoaded&&<p style={{color:"var(--muted)",fontSize:"0.85rem"}}>Showing {alerts.length} of {totalAlerts} visible alerts. Counts and filters apply to the loaded alerts{loadError?" (last verified snapshot)":""}.</p>}
+      {hasLoaded&&(!eventsOk||relatedPending)&&<p role="status" style={{color:"var(--muted)"}}>Assignment and resolution history is being checked or unavailable. Acknowledgement remains available; related records will be checked again automatically.</p>}
       {unacked.length > 0 && (
         <p style={{ fontWeight: 800, color: "#b3261e" }}>
           {unacked.length} needing a response right now
@@ -246,7 +275,7 @@ export default function EmergencyPage() {
               <option value="all">All alerts</option>
               <option value="needs_response">Needs a response</option>
               <option value="responded">Responded</option>
-              <option value="resolved">Resolved</option>
+              <option value="resolved" disabled={!eventsOk||relatedPending}>Resolved</option>
             </select>
           </label>
           <label style={{ fontSize: "0.85rem", fontWeight: 700 }}>
@@ -280,10 +309,11 @@ export default function EmergencyPage() {
             Couldn’t refresh — showing the last alerts loaded.
           </p>
         )}
-        {alerts.length === 0 && !loadError && (
+        {!hasLoaded&&!loadError&&<p role="status">Loading alerts…</p>}
+        {hasLoaded && alerts.length === 0 && !loadError && (
           <p style={{ color: "var(--muted)" }}>No alerts. Hopefully it stays that way.</p>
         )}
-        {filtersActive && alerts.length > 0 && visibleAlerts.length === 0 && (
+        {filtersActive && !loadError && ((eventsOk&&!relatedPending)||statusFilter!=="resolved") && alerts.length > 0 && visibleAlerts.length === 0 && (
           <p style={{ color: "var(--muted)" }}>No alerts match those filters.</p>
         )}
         {alertGroups.map((g) => {
@@ -351,10 +381,10 @@ export default function EmergencyPage() {
                     Responded by {names[a.acknowledged_by]}
                   </div>
                 )}
-                {assignedEvent && names[assignedEvent.assignee_member_id] && (
+                {assignedEvent && (
                   <div style={{ fontSize: "0.85rem", marginTop: 4 }}>
                     Assigned to{" "}
-                    <strong>{names[assignedEvent.assignee_member_id]}</strong>
+                    <strong>{names[assignedEvent.assignee_member_id] || "Responder name unavailable"}</strong>
                   </div>
                 )}
                 {resolvedEvent && (
@@ -386,7 +416,7 @@ export default function EmergencyPage() {
                 </button>
               )}
             </div>
-            {eventsOk && canAck && !resolvedEvent && (
+            {eventsOk && !loadError && canAck && !resolvedEvent && (
               <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 8 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                   <label style={{ fontSize: "0.85rem", fontWeight: 700 }}>
@@ -407,7 +437,7 @@ export default function EmergencyPage() {
                   </label>
                   <button
                     onClick={() => recordEvent(a, "assigned")}
-                    disabled={recordBusy === a.id || !assignPick[a.id]}
+                    disabled={relatedPending || recordBusy === a.id || !responders.some(m=>m.id===assignPick[a.id])}
                     style={{
                       padding: "8px 14px",
                       borderRadius: 999,
@@ -442,7 +472,7 @@ export default function EmergencyPage() {
                     />
                     <button
                       onClick={() => recordEvent(a, "resolved")}
-                      disabled={recordBusy === a.id}
+                      disabled={relatedPending || recordBusy === a.id}
                       style={{
                         padding: "8px 14px",
                         borderRadius: 999,
@@ -467,7 +497,7 @@ export default function EmergencyPage() {
           );
         })}
       </div>
-      {alerts.length === limit && (
+      {hasLoaded && alerts.length < totalAlerts && (
         <div style={{ marginTop: 12 }}>
           <button
             onClick={() => setLimit((l) => l + 50)}
