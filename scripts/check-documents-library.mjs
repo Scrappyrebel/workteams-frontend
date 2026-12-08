@@ -58,3 +58,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log("check-documents-library: OK");
+
+await import("./check-starter-form-print.mjs");
