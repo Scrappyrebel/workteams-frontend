@@ -1,5 +1,6 @@
 "use client";
 
+import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -237,6 +238,7 @@ export default function WalkthroughsPage() {
     <div>
       <p className="eyebrow">WALKTHROUGHS</p>
       <h2 style={{ fontSize: "1.8rem", margin: "4px 0 16px" }}>Walkthroughs</h2>
+      <Sheet key={company.id} kind="survey" />
 
       <section className="panel" style={{ padding: 18, marginBottom: 20 }}>
         <h3 style={{ margin: "0 0 12px", fontSize: "1.1rem" }}>New walkthrough</h3>

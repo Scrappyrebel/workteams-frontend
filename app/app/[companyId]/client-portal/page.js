@@ -1,5 +1,6 @@
 "use client";
 
+import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -559,6 +560,8 @@ export default function ClientPortalPage() {
     <div>
       <p className="eyebrow">{tr("CLIENT PORTAL","PORTAL DEL CLIENTE")}</p>
       <h2 style={{ fontSize: "1.8rem" }}>{tr("Client messages","Mensajes de clientes")}</h2>
+      <Sheet key={company.id} kind="service" spanish={managerLanguage==="es"} />
+      <Sheet key={company.id+"-contract"} kind="contract" spanish={managerLanguage==="es"} />
       <div className="panel" style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
         <label htmlFor="client-portal-management-language">{tr("Management language","Idioma de administración")}</label>
         <select id="client-portal-management-language" value={managerLanguage}
