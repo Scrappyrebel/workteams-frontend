@@ -1,3 +1,4 @@
+import './check-ask-search-relevance.mjs';
 // Ask-a-Question finder checks (owner ruling, 2026-12-03).
 // The finder searches the app's own training — no outside AI. These
 // checks pin: the page exists with its honesty states, the nav carries
@@ -64,3 +65,4 @@ assert.equal(r.strong.length + r.closest.length, 0, "an off-topic question match
 assert.deepEqual(questionTokens("How do I clean a bathroom?"), ["clean", "bathroom"], "stopwords leave the question's real words");
 
 console.log("check-ask-finder: OK");
+

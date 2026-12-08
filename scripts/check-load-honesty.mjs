@@ -38,7 +38,7 @@ test("W20 emergency: a failed read is named, never a false empty log", () => {
 
 test("W22+W23 training center: every loaded category renders; failures are named", () => {
   const page = read(TRAINING);
-  assert.ok(page.includes("CATEGORY_LABELS[cat] ||"), "unknown categories get a readable heading, not invisibility");
+  assert.ok(page.includes("groupCoursesByCategory(visibleCourses, CATEGORY_LABELS)"), "unknown categories get a readable heading, not invisibility");
   assert.ok(page.includes("setLoadError(true)"), "training load records failures");
   assert.ok(page.includes("Couldn’t load courses"), "training failure is named on the page");
   assert.ok(page.includes("courses.length === 0 && !loadError"), "the empty state is gated behind a successful load");
