@@ -1,10 +1,10 @@
 "use client";
 
-import FieldPractice from "../../../../components/FieldPractice";
 import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
+import FieldPractice from "../../../../components/FieldPractice";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import {
@@ -237,9 +237,9 @@ export default function WalkthroughsPage() {
 
   return (
     <div>
+      <FieldPractice initial="survey" />
       <p className="eyebrow">WALKTHROUGHS</p>
       <h2 style={{ fontSize: "1.8rem", margin: "4px 0 16px" }}>Walkthroughs</h2>
-      <FieldPractice initial="survey" />
       <Sheet key={company.id} kind="survey" />
 
       <section className="panel" style={{ padding: 18, marginBottom: 20 }}>

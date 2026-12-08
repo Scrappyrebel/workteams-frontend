@@ -333,9 +333,9 @@ export default function InspectionsPage() {
 
   return (
     <div>
+      <FieldPractice initial="quality" />
       <p className="eyebrow">INSPECTIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Quality inspections</h2>
-      <FieldPractice initial="quality" />
 
       {canInspect && !activeId && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
