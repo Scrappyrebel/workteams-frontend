@@ -66,3 +66,20 @@ assert.deepEqual(questionTokens("How do I clean a bathroom?"), ["clean", "bathro
 
 console.log("check-ask-finder: OK");
 
+
+import { readAskRows, readAskChildren } from "../lib/ask-finder.mjs";
+const fullLessons=Array.from({length:1501},(_,i)=>({id:"l"+i,step_id:"s"+(i%131),title:i===1500?"Destination procedure":"Lesson "+i,body:i===1500?"Unique catalog answer":"General training"}));
+const query=(data)=>({range:async(start,end)=>({data:data.slice(start,Math.min(end+1,start+100)),count:data.length})});
+assert.deepEqual(await readAskRows(()=>query(fullLessons)),fullLessons);
+const all=await readAskChildren(Array.from({length:131},(_,i)=>"s"+i),"step_id",batch=>query(fullLessons.filter(row=>batch.includes(row.step_id))));
+assert.deepEqual(all.map(row=>row.id).sort(),fullLessons.map(row=>row.id).sort());
+assert.equal(searchIndex(all.map(row=>({title:row.title,body:row.body})),"Destination procedure").strong[0].title,"Destination procedure","late catalog row remains searchable");
+for(const response of [{data:[],count:1},{data:[],count:null},{data:[],count:10001},{data:[fullLessons[0],fullLessons[0]],count:2},{error:{code:"42501"}}])
+  await assert.rejects(readAskRows(()=>({range:async()=>response})));
+await assert.rejects(readAskChildren(["unrelated"],"step_id",()=>query(fullLessons)));
+await assert.rejects(readAskRows(()=>({range:async(start)=>({data:[fullLessons[start]],count:start?3:2})})));
+const crowded=Array.from({length:12},()=>({title:"destination ".repeat(15),body:""}));
+crowded.push({title:"Destination procedure",body:"Complete instructions"});
+assert.equal(searchIndex(crowded,"destination procedure").strong[0].title,"Destination procedure","high-scoring partials cannot crowd out a strong match");
+for(const needle of ['company.id!==params.companyId','key={JSON.stringify([company.id,member.id,member.role])}','readAskChildren(c.map(row=>row.id),"course_id"','readAskChildren(s.map(row=>row.id),"step_id"','if(!active)return','setIndex(null)','disabled={!index || loadError}','lessons indexed locally'])assert.ok(page.includes(needle),needle);
+console.log("Verified full local training index and relevance: OK");

@@ -11,10 +11,18 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useCompany } from "../../../../lib/company-context";
 import { supabase } from "../../../../lib/supabase";
-import { buildIndex, searchIndex, snippetAround } from "../../../../lib/ask-finder.mjs";
+import { buildIndex, searchIndex, snippetAround, readAskRows, readAskChildren } from "../../../../lib/ask-finder.mjs";
 
 export default function AskQuestionPage() {
+  const params=useParams();
+  const {company,member,loading}=useCompany();
+  if(loading||!company||!member||company.id!==params.companyId)return <p role="status">Loading your training…</p>;
+  return <ScopedAsk key={JSON.stringify([company.id,member.id,member.role])}/>;
+}
+
+function ScopedAsk() {
   const params = useParams();
   const companyId = params.companyId;
   const [index, setIndex] = useState(null);
@@ -23,31 +31,42 @@ export default function AskQuestionPage() {
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState("");
 
-  async function load() {
-    const sb = supabase();
-    const [c, s, l] = await Promise.all([
-      sb.from("training_courses").select("id, slug, title, description, department, category").eq("is_active", true).order("category").order("sort_order"),
-      sb.from("training_steps").select("id, course_id, step_number, title, description").order("step_number"),
-      sb.from("training_lessons").select("id, step_id, kind, title, body").order("sort_order"),
-    ]);
-    if (c.error || s.error || l.error) {
-      setLoadError(true);
-      return;
-    }
-    setLoadError(false);
-    setCourses(c.data || []);
-    setIndex(buildIndex(c.data || [], s.data || [], l.data || []));
-  }
+  const [retry,setRetry]=useState(0);
+  const [browseCount,setBrowseCount]=useState(24);
+  const [coverage,setCoverage]=useState({steps:0,lessons:0,missingCourses:0});
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId]);
+    let active=true;
+    setIndex(null);
+    setLoadError(false);
+    setCourses([]);
+    setBrowseCount(24);
+    (async()=>{
+      try{
+        const sb=supabase();
+        const c=await readAskRows(()=>sb.from("training_courses")
+          .select("id, slug, title, description, department, category",{count:"exact"})
+          .eq("is_active",true).order("category").order("sort_order").order("id"));
+        const s=await readAskChildren(c.map(row=>row.id),"course_id",batch=>sb.from("training_steps")
+          .select("id, course_id, step_number, title, description",{count:"exact"}).in("course_id",batch).order("step_number").order("id"));
+        const l=await readAskChildren(s.map(row=>row.id),"step_id",batch=>sb.from("training_lessons")
+          .select("id, step_id, kind, title, body",{count:"exact"}).in("step_id",batch).order("sort_order").order("id"));
+        if(!active)return;
+        const withSteps=new Set(s.map(row=>row.course_id));
+        setCoverage({steps:s.length,lessons:l.length,missingCourses:c.filter(row=>!withSteps.has(row.id)).length});
+        setCourses(c);
+        setIndex(buildIndex(c,s,l));
+      }catch{
+        if(active){setIndex(null);setCourses([]);setLoadError(true);}
+      }
+    })();
+    return()=>{active=false;};
+  }, [companyId,retry]);
 
   const results = useMemo(() => {
-    if (!index || !asked) return null;
+    if (!index || !asked || loadError) return null;
     return searchIndex(index, asked);
-  }, [index, asked]);
+  }, [index, asked, loadError]);
 
   function ask(q) {
     const value = String(q ?? question).trim();
@@ -101,6 +120,7 @@ export default function AskQuestionPage() {
         />
         <button
           type="submit"
+          disabled={!index || loadError}
           style={{ minHeight: 48, padding: "10px 22px", borderRadius: 999, border: "none", background: "var(--brand)", color: "#fff", fontWeight: 800, cursor: "pointer" }}
         >
           Find my answer
@@ -112,13 +132,15 @@ export default function AskQuestionPage() {
       {loadError && (
         <div style={{ marginTop: 12 }}>
           <p style={{ color: "var(--muted)" }}>
-            Couldn’t load the training to search — check your connection and try again.
+            Couldn’t load the training to search — the catalog could not be verified. Check your connection and try again. The search supports up to 10,000 records per collection.
           </p>
-          <button onClick={load} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
+          <button onClick={()=>setRetry(n=>n+1)} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
             Try again
           </button>
         </div>
       )}
+
+      {index !== null && !loadError && <p role="status">{courses.length} active courses • {coverage.steps} steps • {coverage.lessons} lessons indexed locally{coverage.missingCourses>0? ` • ${coverage.missingCourses} courses have no stored steps yet`:""}</p>}
 
       {index !== null && courses.length === 0 && !loadError && (
         <p style={{ color: "var(--muted)", marginTop: 12 }}>
@@ -159,7 +181,7 @@ export default function AskQuestionPage() {
         <section style={{ marginTop: 26 }}>
           <h3>Browse all training</h3>
           <div className="portal-grid" style={{ marginTop: 10 }}>
-            {courses.map((c) => (
+            {courses.slice(0,browseCount).map((c) => (
               <Link
                 key={c.id}
                 href={`/app/${companyId}/training/${c.slug}`}
@@ -172,6 +194,7 @@ export default function AskQuestionPage() {
               </Link>
             ))}
           </div>
+          {browseCount<courses.length&&<button type="button" onClick={()=>setBrowseCount(n=>n+24)}>Show more courses ({Math.min(browseCount,courses.length)} of {courses.length})</button>}
           <p style={{ marginTop: 16 }}>
             <Link href={`/app/${companyId}/training`} className="card-link">Open the Training Center →</Link>
           </p>
