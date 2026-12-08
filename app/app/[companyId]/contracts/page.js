@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
@@ -21,6 +21,14 @@ const emptyForm = {
 
 export default function ContractsPage() {
   const { company, member, loading } = useCompany();
+  return <CompanyContracts key={[company?.id,member?.role,company?.effectiveTier||company?.tier].join("/")}/>;
+}
+function CompanyContracts(){
+  const { company, member, loading } = useCompany();
+  const latest=useRef(0);
+  const [read,setRead]=useState("loading");
+  const [query,search]=useState("");
+  const [status,filter]=useState("");
   const [contracts, setContracts] = useState([]);
   const [locations, setLocations] = useState([]);
   const [bids, setBids] = useState([]);
@@ -39,16 +47,21 @@ export default function ContractsPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "contracts", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data: cs } = await sb.from("contracts")
-      .select("*, locations(name)")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    setContracts(cs || []);
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    setLocations(locs || []);
-    const { data: bd } = await sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency").eq("company_id", company.id).eq("status", "accepted").order("created_at", { ascending: false });
-    setBids(bd || []);
+    const seq=++latest.current;
+    setRead("loading");
+    try{
+      const sb=supabase();
+      const [cs,locs,bd]=await Promise.all([
+        sb.from("contracts").select("*, locations(name)").eq("company_id",company.id).order("created_at",{ascending:false}),
+        sb.from("locations").select("id, name").eq("company_id",company.id).order("name"),
+        sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency").eq("company_id",company.id).eq("status","accepted").order("created_at",{ascending:false})
+      ]);
+      if(seq!==latest.current)return;
+      if([cs,locs,bd].some(r=>r.error||!Array.isArray(r.data)))throw Error("Incomplete contract records");
+      setContracts(cs.data);setLocations(locs.data);setBids(bd.data);setRead("ready");
+    }catch{
+      if(seq===latest.current)setRead("failed");
+    }
   }
 
   useEffect(() => {
@@ -211,6 +224,10 @@ export default function ContractsPage() {
   if (!isManager) return <p>Only owners and admins can manage contracts.</p>;
   if (!allowed) return <p>Contracts are a Pro feature. <a href={`/app/${company.id}/plans`}>See plans →</a></p>;
 
+  if(read==="loading")return <p role="status">Loading contracts, locations and accepted bids…</p>;
+  if(read==="failed")return <p role="alert">The contract list or its supporting records could not load. <button onClick={load}>Retry</button></p>;
+  const terms=query.trim().toLowerCase().split(/\s+/);
+  const shown=contracts.filter(c=>(!status||c.status===status)&&terms.every(t=>[c.client_name,c.client_email,c.locations?.name,c.start_date,c.end_date,c.status].join(" ").toLowerCase().includes(t)));
   const statusColor = (s) =>
     s === "signed" ? "#1e8e4d" : s === "sent" || s === "viewed" ? "#b7791f" : "var(--muted)";
 
@@ -297,7 +314,10 @@ export default function ContractsPage() {
 
       <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
         {contracts.length === 0 && <p style={{ color: "var(--muted)" }}>No contracts yet.</p>}
-        {contracts.map((c) => (
+        <label>Find by client, location, status or date<input type="search" value={query} onChange={e=>search(e.target.value)}/></label>
+        <label>Contract status<select value={status} onChange={e=>filter(e.target.value)}><option value="">All statuses</option>{[...new Set(contracts.map(c=>c.status).filter(Boolean))].sort().map(x=><option key={x}>{x}</option>)}</select></label>
+        <p role="status">{shown.length} of {contracts.length} loaded contracts</p>
+        {shown.map((c) => (
           <div key={c.id} className="portal-card" style={{ minHeight: 0, padding: "16px 20px", ...(c.status === "cancelled" ? { opacity: 0.75 } : {}) }}>
             <span className="card-kicker">
               <strong style={{ color: statusColor(c.status) }}>{c.status.toUpperCase()}</strong>
