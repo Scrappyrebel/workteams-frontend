@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
+import FieldPractice from "../../../../components/FieldPractice";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { buildContractText } from "../../../../lib/contracts";
@@ -218,6 +219,7 @@ export default function ContractsPage() {
     <div>
       <p className="eyebrow">CONTRACTS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Client contracts</h2>
+      <FieldPractice initial="contract" />
       <p style={{ color: "var(--muted)" }}>
         Generate a contract from a bid or from scratch. The client signs online — yearly increase,
         holiday, and severe-weather clauses are included automatically.
