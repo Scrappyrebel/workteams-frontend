@@ -135,3 +135,43 @@ test("member view never loads or renders a cost, before or after 087", () => {
   assert.ok(!memberView.includes("cost_per_unit"), "member view renders no cost");
   assert.ok(memberView.includes("identityLineParts(i, locationNameOf(i))"), "member cards show the identity line");
 });
+
+test("inventory reads handle failures, legacy columns, and role-safe retry", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { isMissingIdentityColumnError } = await import("../lib/supply-item-identity.js");
+  const page = read(PAGE);
+  const body = page.slice(page.indexOf("  async function load()"), page.indexOf("  // Locations for"));
+  function harness(results, isManager) {
+    const calls = [], state = {}, readVersion = {current:0};
+    const context = {isManager, readVersion, company:{id:"c1"}, isMissingIdentityColumnError,
+      setReadState:value=>state.status=value, setItems:value=>state.items=value,
+      supabase:()=>({from(table){
+        assert.equal(table,"supplies");
+        const query={select(columns){calls.push(columns);return query},eq(key,value){assert.equal(key,"company_id");assert.equal(value,"c1");return query},order(){return query},
+          then(resolve,reject){return Promise.resolve().then(()=>{if(!results.length)throw Error("Unexpected query");const v=results.shift();if(v instanceof Error)throw v;return v}).then(resolve,reject)}};
+        return query;
+      }})
+    };
+    const load=runInNewContext("(function(){"+body+";return {load,loadMemberItems};})()",context);
+    return {...load,calls,state,readVersion};
+  }
+  const ok=data=>({data,error:null});
+  for(const manager of [true,false]){
+    for(const bad of [{data:null,error:{code:"503"}},new Error("offline"),ok(null)]){
+      const h=harness([bad,ok([])],manager);
+      await h.load();assert.equal(h.state.status,"failed");assert.equal(h.state.items,undefined);
+      assert.equal(h.calls.length,1,"no schema fallback on connectivity error");
+      await h.load();assert.equal(h.state.status,"ready");assert.deepEqual(h.state.items,[]);
+      if(!manager)assert.ok(h.calls.every(c=>c!=="*"&&!c.includes("cost_per_unit")));
+    }
+  }
+  const missing={error:{code:"42703"},data:null};
+  const h=harness([missing,missing,ok([{id:"s1"}])],false);
+  await h.loadMemberItems();assert.equal(h.calls.length,3);assert.equal(h.state.status,"ready");
+  assert.ok(h.calls.every(c=>c!=="*"&&!c.includes("cost_per_unit")));
+  const stale=harness([ok([{id:"s1"}])],true);
+  const pending=stale.load();stale.readVersion.current++;await pending;
+  assert.equal(stale.state.items,undefined);
+  assert.match(page,/key=\{JSON\.stringify\(\[/);
+  assert.match(page,/onClick=\{isManager \? load : loadMemberItems\}>Retry inventory/);
+});
