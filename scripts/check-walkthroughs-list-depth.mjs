@@ -45,14 +45,12 @@ const NOW = Date.parse("2026-11-03T12:00:00Z");
 const PAST = "2026-11-01T15:00:00Z";
 const FUTURE = "2026-11-10T15:00:00Z";
 
-test("existing load, gates, create payload shapes, fallback and delete are unchanged", () => {
+test("existing read scopes, gates, create payload shapes, fallback and delete are preserved", () => {
   const page = read(PAGE);
   for (const needle of [
     'const LEGACY_SELECT = "id, name, notes, created_at, location_id, bid_id, locations(name)";',
     '"id, name, notes, created_at, location_id, bid_id, scheduled_at, meet_contact, entry_notes, intake, answers, locations(name)"',
     '.from("walkthroughs")',
-    '.eq("company_id", company.id)',
-    '.order("created_at", { ascending: false })',
     'const isManager = member && (member.role === "owner" || member.role === "admin");',
     'const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "walkthroughs", member?.role);',
     'if (!allowed || !isManager) {',
@@ -69,7 +67,6 @@ test("existing load, gates, create payload shapes, fallback and delete are uncha
     "intake: pruneAnswers(intake),",
     ".insert(qReady === false ? base : { ...base, ...questionPayload() })",
     "({ error } = await supabase().from(\"walkthroughs\").insert(base));",
-    '.eq("status", "draft")',
     "No linked bid (optional)",
     "{b.title} — {b.client_name}",
     'if (!confirm("Delete this walkthrough and all its areas?")) return;',
@@ -86,7 +83,10 @@ test("existing load, gates, create payload shapes, fallback and delete are uncha
   // insert into the locations table (the inline add-a-location).
   // No update, no upsert, and no stage/status write of any kind.
   assert.equal(page.split(".insert(").length - 1, 3, "the two walkthrough inserts + the directed locations insert only");
-  assert.equal(page.split('.from("locations")').length - 1, 2, "locations load read + the directed locations insert — no other locations access");
+  assert.equal(page.split('.from("locations")').length - 1, 1, "only the directed location insert stays on the page");
+  const loader = read("lib/walkthrough-read.mjs");
+  for (const needle of ['.eq("company_id", companyId)', '.order("created_at", { ascending: false })', '.eq("status", "draft")']) assert.ok(loader.includes(needle), needle);
+  for (const banned of [".insert(", ".update(", ".delete(", ".upsert("]) assert.ok(!loader.includes(banned), banned);
   assert.equal(page.split(".delete(").length - 1, 1, "only the pre-existing delete remains");
   for (const banned of [".update(", ".upsert(", "walkthrough_photos", "storage.from", "status:"]) {
     assert.ok(!page.includes(banned), `page does not introduce ${banned}`);
@@ -201,3 +201,5 @@ test("helper lib is pure: no writes, no network, no supabase, no photo/storage c
     assert.ok(!lib.toLowerCase().includes(banned), `helper lib performs no ${banned}`);
   }
 });
+
+await import("./check-walkthrough-read-recovery.mjs");
