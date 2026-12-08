@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useCompany } from "../lib/company-context";
 import { topics, calculate, findTopics } from "../lib/field-practice.mjs";
+import WorkplaceAnswers from "./WorkplaceAnswers";
 import styles from "./FieldPractice.module.css";
 
 export default function FieldPractice({
@@ -14,13 +15,23 @@ export default function FieldPractice({
   const { company, member, loading } = useCompany();
   const { companyId } = useParams();
   if (loading || !member || !company || company.id !== companyId) return null;
+  const scope = JSON.stringify([companyId, member.id, member.role]);
   return (
-    <Workbook
-      key={JSON.stringify([companyId, member.id, member.role])}
-      initial={initial}
-      spanish={spanish}
-      question={question}
-    />
+    <>
+      <Workbook
+        key={"practice" + scope}
+        initial={initial}
+        spanish={spanish}
+        question={question}
+      />
+      {initial === "training" && (
+        <WorkplaceAnswers
+          key={"answers" + scope}
+          question={question}
+          spanish={spanish}
+        />
+      )}
+    </>
   );
 }
 
