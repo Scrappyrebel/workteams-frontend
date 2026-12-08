@@ -27,19 +27,55 @@ export default function StepPage() {
   const { member, loading } = useCompany();
   const [data, setData] = useState(null);
   const [enrollment, setEnrollment] = useState(null);
+  const [loadError, setLoadError] = useState("");
+
+  async function load() {
+    setLoadError("");
+    setData(null);
+    setEnrollment(null);
+    try {
+      const d = await getCourse(slug);
+      if (!d) return;
+      const e = await getEnrollment(companyId, member.id, d.course.id);
+      setData(d);
+      setEnrollment(e);
+    } catch (err) {
+      console.error("WorkTeams training step load failed", err);
+      setLoadError(err?.message || "Training could not be loaded. Try again.");
+    }
+  }
 
   useEffect(() => {
     if (loading || !member) return;
-    (async () => {
-      const d = await getCourse(slug);
-      if (!d) return;
-      setData(d);
-      const e = await getEnrollment(companyId, member.id, d.course.id);
-      setEnrollment(e);
-    })();
+    void load();
   }, [loading, member, slug, companyId]);
 
-  if (loading || !data || !enrollment) return <p>Loading…</p>;
+  const back = "/app/" + companyId + "/training/" + slug;
+  if (loading) return <p>Loading…</p>;
+  if (loadError) {
+    return (
+      <div role="alert" style={{ marginTop: 16 }}>
+        <p>{loadError}</p>
+        <button type="button" onClick={() => void load()}>Try again</button>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div style={{ marginTop: 16 }}>
+        <p>This training course could not be found.</p>
+        <Link href={"/app/" + companyId + "/training"} className="card-link">Back to Training Center →</Link>
+      </div>
+    );
+  }
+  if (!enrollment) {
+    return (
+      <div style={{ marginTop: 16 }}>
+        <p>Start this course from the Training Center before opening a step.</p>
+        <Link href={"/app/" + companyId + "/training/" + slug} className="card-link">Open the course →</Link>
+      </div>
+    );
+  }
   const step = data.steps.find((s) => s.step_number === stepNum);
   if (!step) return <p>Step not found.</p>;
 
@@ -84,17 +120,31 @@ export default function StepPage() {
 function LessonStep({ course, step, enrollment, back }) {
   const [lessons, setLessons] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const router = useRouter();
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadLessons() {
+    setLoadError("");
+    setLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_lessons")
         .select("*")
         .eq("step_id", step.id)
         .order("sort_order");
+      if (error) throw new Error("Could not load this lesson.");
       setLessons(data || []);
-    })();
+    } catch (err) {
+      console.error("WorkTeams lesson load failed", err);
+      setLoadError(err?.message || "Lesson content could not be loaded.");
+    } finally {
+      setLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadLessons();
   }, [step.id]);
 
   async function done() {
@@ -119,10 +169,20 @@ function LessonStep({ course, step, enrollment, back }) {
           <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.65 }}>{l.body}</div>
         </article>
       ))}
-      {lessons.length === 0 && <p style={{ color: "var(--muted)" }}>Content coming soon.</p>}
+      {loadError && (
+        <div role="alert" style={{ marginTop: 12 }}>
+          <p>{loadError}</p>
+          <button type="button" onClick={() => void loadLessons()}>Try again</button>
+        </div>
+      )}
+      {loaded && !loadError && lessons.length === 0 && (
+        <p role="alert" style={{ color: "#b91c1c" }}>
+          This lesson has no content yet. Do not mark it complete; ask management to finish the course material.
+        </p>
+      )}
       <button
         onClick={done}
-        disabled={busy}
+        disabled={busy || !loaded || !!loadError || lessons.length === 0}
         style={{ background: "var(--brand)", color: "#fff", fontWeight: 800, padding: "12px 26px", borderRadius: 999, border: "none", marginTop: 8 }}
       >
         {busy ? "Saving…" : "Mark complete & continue"}
@@ -139,24 +199,37 @@ function ExamStep({ course, step, enrollment, kind, back }) {
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [examError, setExamError] = useState("");
 
-  useEffect(() => {
-    (async () => {
+  async function loadExam() {
+    setExamError("");
+    setExam(null);
+    try {
       const { data, error } = await supabase().rpc("start_training_exam", {
         p_enrollment_id: enrollment.id,
         p_kind: kind,
       });
-      if (error) {
-        alert("Could not start exam: " + error.message);
-        return;
+      if (error) throw new Error("Could not start exam: " + error.message);
+      if (!data || !Array.isArray(data.questions) || data.questions.length === 0) {
+        throw new Error("This exam has no questions yet. Ask management to finish the course material.");
       }
       // Shuffle answer choices per question; remember the mapping for grading.
-      const qs = (data.questions || []).map((q) => {
+      const qs = data.questions.map((q) => {
+        if (!Array.isArray(q.choices) || q.choices.length < 2) {
+          throw new Error("This exam contains an invalid question. Ask management to review it.");
+        }
         const order = shuffle(q.choices.map((_, i) => i));
         return { ...q, order, shuffled: order.map((i) => q.choices[i]) };
       });
       setExam({ ...data, questions: qs });
-    })();
+    } catch (err) {
+      console.error("WorkTeams exam load failed", err);
+      setExamError(err?.message || "Exam could not be loaded.");
+    }
+  }
+
+  useEffect(() => {
+    void loadExam();
   }, [enrollment.id, kind]);
 
   async function submit() {
@@ -185,6 +258,14 @@ function ExamStep({ course, step, enrollment, kind, back }) {
     }
   }
 
+  if (examError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{examError}</p>
+        <button type="button" onClick={() => void loadExam()}>Try again</button>
+      </div>
+    );
+  }
   if (!exam) return <p>Preparing your exam…</p>;
 
   if (result) {
@@ -266,17 +347,31 @@ function PracticalStep({ course, step, enrollment, back }) {
   const [practical, setPractical] = useState(null);
   const [checks, setChecks] = useState({});
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadPractical() {
+    setLoadError("");
+    setLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_practicals")
         .select("*")
         .eq("course_id", course.id)
         .limit(1)
         .maybeSingle();
+      if (error) throw new Error("Could not load the practical checklist.");
       setPractical(data || null);
-    })();
+    } catch (err) {
+      console.error("WorkTeams practical load failed", err);
+      setLoadError(err?.message || "Practical content could not be loaded.");
+    } finally {
+      setLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadPractical();
   }, [course.id]);
 
   async function done() {
@@ -286,8 +381,23 @@ function PracticalStep({ course, step, enrollment, back }) {
     router.replace(back);
   }
 
-  if (!practical) return <p>Loading practical…</p>;
-  const items = practical.checklist || [];
+  if (loadError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{loadError}</p>
+        <button type="button" onClick={() => void loadPractical()}>Try again</button>
+      </div>
+    );
+  }
+  if (!loaded) return <p>Loading practical…</p>;
+  if (!practical) {
+    return (
+      <p role="alert" style={{ color: "#b91c1c" }}>
+        This course has no practical checklist yet. Do not mark it complete; ask management to finish the course material.
+      </p>
+    );
+  }
+  const items = Array.isArray(practical.checklist) ? practical.checklist : [];
   const allChecked = items.length > 0 && items.every((_, i) => checks[i]);
 
   return (
@@ -324,7 +434,11 @@ function PracticalStep({ course, step, enrollment, back }) {
         {busy ? "Saving…" : "Complete practical"}
       </button>
       {!allChecked && (
-        <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>Check every item to finish.</p>
+        <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
+          {items.length === 0
+            ? "This practical has no checklist items yet; ask management to finish the course material."
+            : "Check every item to finish."}
+        </p>
       )}
     </div>
   );
@@ -429,19 +543,43 @@ function EvidenceStep({ course, step, enrollment, back }) {
 
 function ApprovalStatusStep({ enrollment, back }) {
   const [approval, setApproval] = useState(null);
+  const [approvalLoaded, setApprovalLoaded] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadApproval() {
+    setApprovalError("");
+    setApprovalLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_approvals")
         .select("*")
         .eq("enrollment_id", enrollment.id)
         .order("decided_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw new Error("Could not load the manager approval status.");
       setApproval(data || null);
-    })();
+    } catch (err) {
+      console.error("WorkTeams approval status load failed", err);
+      setApprovalError(err?.message || "Approval status could not be loaded.");
+    } finally {
+      setApprovalLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadApproval();
   }, [enrollment.id]);
+
+  if (approvalError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{approvalError}</p>
+        <button type="button" onClick={() => void loadApproval()}>Try again</button>
+      </div>
+    );
+  }
+  if (!approvalLoaded) return <p>Loading approval status…</p>;
 
   return (
     <div className="portal-card" style={{ textAlign: "center", padding: 30 }}>
@@ -476,10 +614,14 @@ function ApprovalStatusStep({ enrollment, back }) {
 
 function RecertStep({ course, enrollment, back, companyId, memberId }) {
   const [cert, setCert] = useState(null);
+  const [certLoaded, setCertLoaded] = useState(false);
+  const [certError, setCertError] = useState("");
 
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase()
+  async function loadCertificate() {
+    setCertError("");
+    setCertLoaded(false);
+    try {
+      const { data, error } = await supabase()
         .from("training_certifications")
         .select("*")
         .eq("company_id", companyId)
@@ -488,9 +630,29 @@ function RecertStep({ course, enrollment, back, companyId, memberId }) {
         .order("issued_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (error) throw new Error("Could not load the certification status.");
       setCert(data || null);
-    })();
+    } catch (err) {
+      console.error("WorkTeams certification status load failed", err);
+      setCertError(err?.message || "Certification status could not be loaded.");
+    } finally {
+      setCertLoaded(true);
+    }
+  }
+
+  useEffect(() => {
+    void loadCertificate();
   }, [companyId, memberId, course.id]);
+
+  if (certError) {
+    return (
+      <div role="alert" style={{ marginTop: 12 }}>
+        <p>{certError}</p>
+        <button type="button" onClick={() => void loadCertificate()}>Try again</button>
+      </div>
+    );
+  }
+  if (!certLoaded) return <p>Loading certification status…</p>;
 
   return (
     <div className="portal-card" style={{ padding: 24 }}>

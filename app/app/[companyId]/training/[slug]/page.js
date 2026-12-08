@@ -20,27 +20,42 @@ export default function CoursePage() {
   const [enrollment, setEnrollment] = useState(null);
   const [progress, setProgress] = useState({});
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+
+  async function load() {
+    setLoadError("");
+    setData(null);
+    setEnrollment(null);
+    setProgress({});
+    try {
+      const d = await getCourse(slug);
+      if (!d) return;
+      const e = await getEnrollment(companyId, member.id, d.course.id);
+      const map = {};
+      if (e) {
+        const { supabase } = await import("../../../../../lib/supabase");
+        const { data: p, error: progressError } = await supabase()
+          .from("training_step_progress")
+          .select("step_id, status, score, attempts")
+          .eq("enrollment_id", e.id);
+        if (progressError) throw new Error("Could not load your training progress.");
+        if (d.steps.length > 0 && (p || []).length === 0) {
+          throw new Error("Your training progress is missing. Ask management to repair this enrollment.");
+        }
+        for (const row of p || []) map[row.step_id] = row;
+      }
+      setData(d);
+      setEnrollment(e);
+      setProgress(map);
+    } catch (err) {
+      console.error("WorkTeams course load failed", err);
+      setLoadError(err?.message || "Training could not be loaded. Try again.");
+    }
+  }
 
   useEffect(() => {
     if (loading || !member) return;
-    (async () => {
-      const d = await getCourse(slug);
-      setData(d);
-      if (d) {
-        const e = await getEnrollment(companyId, member.id, d.course.id);
-        setEnrollment(e);
-        if (e) {
-          const { supabase } = await import("../../../../../lib/supabase");
-          const { data: p } = await supabase()
-            .from("training_step_progress")
-            .select("step_id, status, score, attempts")
-            .eq("enrollment_id", e.id);
-          const map = {};
-          for (const row of p || []) map[row.step_id] = row;
-          setProgress(map);
-        }
-      }
-    })();
+    void load();
   }, [loading, member, slug, companyId]);
 
   async function start() {
@@ -59,7 +74,23 @@ export default function CoursePage() {
     setBusy(false);
   }
 
-  if (loading || !data) return <p>Loading…</p>;
+  if (loading) return <p>Loading…</p>;
+  if (loadError) {
+    return (
+      <div role="alert" style={{ marginTop: 16 }}>
+        <p>{loadError}</p>
+        <button type="button" onClick={() => void load()}>Try again</button>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div style={{ marginTop: 16 }}>
+        <p>This training course could not be found.</p>
+        <Link href={"/app/" + companyId + "/training"} className="card-link">Back to Training Center →</Link>
+      </div>
+    );
+  }
   const { course, steps } = data;
 
   return (
