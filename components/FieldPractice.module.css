@@ -1,0 +1,45 @@
+.practice {
+  margin-block: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.practice summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: 0.7rem;
+}
+.practice label {
+  display: block;
+  margin-block: 0.85rem;
+}
+.practice input,
+.practice select,
+.practice textarea,
+.practice button {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+}
+.practice input,
+.practice select,
+.practice textarea {
+  width: 100%;
+  margin-top: 0.3rem;
+  padding: 0.55rem;
+}
+.practice button {
+  margin-block: 0.45rem;
+  padding: 0.55rem 0.9rem;
+  white-space: normal;
+}
+.practice h4 {
+  margin: 1.25rem 0 0.3rem;
+}
+.practice .result {
+  border-inline-start: 4px solid currentColor;
+  padding: 0.75rem;
+  font-weight: 700;
+}

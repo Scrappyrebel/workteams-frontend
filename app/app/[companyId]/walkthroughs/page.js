@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -238,6 +239,7 @@ export default function WalkthroughsPage() {
     <div>
       <p className="eyebrow">WALKTHROUGHS</p>
       <h2 style={{ fontSize: "1.8rem", margin: "4px 0 16px" }}>Walkthroughs</h2>
+      <FieldPractice initial="survey" />
       <Sheet key={company.id} kind="survey" />
 
       <section className="panel" style={{ padding: 18, marginBottom: 20 }}>

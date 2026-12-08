@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -334,6 +335,7 @@ export default function InspectionsPage() {
     <div>
       <p className="eyebrow">INSPECTIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Quality inspections</h2>
+      <FieldPractice initial="quality" />
 
       {canInspect && !activeId && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>

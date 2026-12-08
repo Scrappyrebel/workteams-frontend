@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -868,6 +869,7 @@ export default function SuppliesPage() {
       <div>
         <p className="eyebrow">SUPPLIES</p>
         <h2 style={{ fontSize: "1.8rem" }}>Inventory</h2>
+        <FieldPractice initial="stock" />
         {lowStock.length > 0 && (
           <p style={{ color: "#b3261e", fontWeight: 700 }}>
             ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
@@ -948,6 +950,7 @@ export default function SuppliesPage() {
     <div>
       <p className="eyebrow">SUPPLIES</p>
       <h2 style={{ fontSize: "1.8rem" }}>Inventory</h2>
+      <FieldPractice initial="stock" />
       {lowStock.length > 0 && (
         <p style={{ color: "#b3261e", fontWeight: 700 }}>
           ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
