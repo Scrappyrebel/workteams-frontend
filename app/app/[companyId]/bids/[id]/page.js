@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
 import { canUseWithRole } from "../../../../../lib/tiers";
 import RateLookup from "../../../../../components/RateLookup";
 import RateGuidance from "../../../../../components/RateGuidance";
+import { readBidDetail, readBidApprovalToken } from "../../../../../lib/bid-detail-read.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -47,9 +48,15 @@ const FREQ_LABELS = {
 
 export default function BidDetailPage() {
   const params = useParams();
-  const router = useRouter();
-  const bidId = params.id;
   const { company, member, loading } = useCompany();
+  if (!company) return <p>Loading…</p>;
+  return <BidWorkspace key={JSON.stringify([params.id,company.id,member?.id,member?.role,company.effectiveTier || company.tier])} bidId={params.id} company={company} member={member} loading={loading} />;
+}
+
+function BidWorkspace({ bidId, company, member, loading }) {
+  const router = useRouter();
+  const request = useRef(0);
+  const [readState, setReadState] = useState("loading");
   const [bid, setBid] = useState(null);
   const [items, setItems] = useState([]);
   const [form, setForm] = useState({ description: "", quantity: "1", unit_price: "" });
@@ -62,58 +69,44 @@ export default function BidDetailPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "bidding", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
-      .from("bids")
-      .select("*, locations(name, address, rate_area_id)")
-      .eq("id", bidId)
-      .eq("company_id", company.id)
-      .single();
-    if (!data) {
-      router.replace(`/app/${company.id}/bids`);
-      return;
-    }
-    setBid(data);
-    setPricing({
-      mode: data.pricing_mode || "line_items",
-      hours: data.hours != null ? String(data.hours) : "",
-      hourly_rate: data.hourly_rate != null ? String(data.hourly_rate) : "",
-      square_footage: data.square_footage != null ? String(data.square_footage) : "",
-      rate_per_sqft: data.rate_per_sqft != null ? String(data.rate_per_sqft) : "",
-      frequency: data.frequency || "",
-      job_type: data.job_type || "commercial",
-      client_email: data.client_email || "",
-      title: data.title || "",
-      client_name: data.client_name || "",
-      description: data.description || "",
-      valid_until: data.valid_until || "",
-    });
-    const { data: its } = await sb.from("bid_items").select("*").eq("bid_id", bidId).order("created_at");
-    setItems(its || []);
-    const { data: wts } = await sb
-      .from("walkthroughs")
-      .select("id, name")
-      .eq("bid_id", bidId)
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    setWalkthroughs(wts || []);
-    // Resolve the location's rate area name for the rate lookup suggestion.
-    if (data.locations?.rate_area_id) {
-      const { data: ra } = await sb
-        .from("rate_areas")
-        .select("name")
-        .eq("id", data.locations.rate_area_id)
-        .maybeSingle();
-      setRateAreaName(ra?.name || "");
-    } else {
-      setRateAreaName("");
+    const id = ++request.current;
+    setReadState("loading");
+    try {
+      const result = await readBidDetail(supabase(), company.id, bidId);
+      if (id !== request.current) return false;
+      if (!result) { setReadState("not-found"); return false; }
+      const data = result.bid;
+      setBid(data);
+      setPricing({
+        mode: data.pricing_mode || "line_items",
+        hours: data.hours != null ? String(data.hours) : "",
+        hourly_rate: data.hourly_rate != null ? String(data.hourly_rate) : "",
+        square_footage: data.square_footage != null ? String(data.square_footage) : "",
+        rate_per_sqft: data.rate_per_sqft != null ? String(data.rate_per_sqft) : "",
+        frequency: data.frequency || "",
+        job_type: data.job_type || "commercial",
+        client_email: data.client_email || "",
+        title: data.title || "",
+        client_name: data.client_name || "",
+        description: data.description || "",
+        valid_until: data.valid_until || "",
+      });
+      setItems(result.items);
+      setWalkthroughs(result.walkthroughs);
+      setRateAreaName(result.rateAreaName);
+      setReadState("ready");
+      return true;
+    } catch {
+      if (id === request.current) setReadState("error");
+      return false;
     }
   }
 
   useEffect(() => {
-    if (!loading && company && allowed && isManager) load();
+    if (!loading && company && allowed && isManager) void load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, allowed, isManager]);
 
   const lineTotal = items.reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
   const mode = bid?.pricing_mode || "line_items";
@@ -242,9 +235,12 @@ export default function BidDetailPage() {
 
   async function copyApprovalLink() {
     // Reload first so we never overwrite a token the email already sent.
-    await load();
-    const { data: fresh } = await supabase().from("bids").select("approve_token").eq("id", bidId).maybeSingle();
-    let token = fresh?.approve_token;
+    if (!await load()) return;
+    const readId = request.current;
+    let token;
+    try { token = await readBidApprovalToken(supabase(), company.id, bidId); }
+    catch { alert("Could not verify the existing approval link. No new link was created. Please retry."); return; }
+    if (readId !== request.current) return;
     if (!token) {
       token = makeToken();
       const { error } = await supabase().from("bids").update({ approve_token: token, status: "sent" }).eq("id", bidId);
@@ -346,7 +342,14 @@ export default function BidDetailPage() {
       </div>
     );
   }
-  if (!bid) return <p>Loading…</p>;
+  if (readState === "error" || readState === "not-found") return (
+    <section className="panel" style={{ padding: 18 }}>
+      <p role="alert">{readState === "not-found" ? "This bid was not found in this company." : "Bid details or related records could not be loaded completely. Totals and editing controls are hidden until the full record is available."}</p>
+      <button type="button" onClick={load}>Retry loading</button>{" "}
+      <Link href={`/app/${company.id}/bids`}>Back to all bids</Link>
+    </section>
+  );
+  if (readState !== "ready" || !bid) return <p role="status">Loading bid details…</p>;
 
   return (
     <div>
