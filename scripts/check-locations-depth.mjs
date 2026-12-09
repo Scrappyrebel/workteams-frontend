@@ -30,8 +30,9 @@ test("existing form, save path and private posture are unchanged", () => {
   for (const needle of [
     // 2026-11-21: emptyForm gains require_geofence (Wendy's per-location
     // geofence tick box, offline-fix requirements 2026-11-18). The pin
-    // below is the new exact shape; every other assertion is unchanged.
-    'const emptyForm = { name: "", address: "", client_name: "", client_phone: "", notes: "", lat: "", lng: "", geofence_radius_m: 100, require_geofence: true, require_walkthrough_video: true, require_book_photo: true, rate_area_id: "" }',
+    // 2026-12-09: Wendy approved an employer-selected desktop employee
+    // clock mode. It defaults to mobile_app so existing proof stays on.
+    'const emptyForm = { name: "", address: "", client_name: "", client_phone: "", notes: "", lat: "", lng: "", geofence_radius_m: 100, require_geofence: true, require_walkthrough_video: true, require_book_photo: true, employee_clock_mode: "mobile_app", rate_area_id: "" }',
     '.from("location_private")',
     'onConflict: "location_id"',
     "validateLocationGeofence(form.address, form.lat, form.lng)",
