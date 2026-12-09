@@ -43,7 +43,7 @@ function extForMime(mime) {
 //   time entry for manager review.
 // Exposes via ref: hasPendingUploads(), waitForUploads().
 const EndShiftProof = forwardRef(function EndShiftProof(
-  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded },
+  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded, hasExistingBookOverride = false, hasExistingVideoOverride = false },
   ref
 ) {
   // The parent keys this panel by shift. Persistent recovery uses the entry vault.
@@ -202,6 +202,20 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       ws.forEach((r) => r());
     }
   }
+
+  // Rehydrate the audited recovery status after refresh/reopen. This only
+  // restores the manager-visible status; it never marks a missing online
+  // photo or video as verified proof. The original capture remains in the entry-scoped vault until a verified storage receipt succeeds.
+  useEffect(() => {
+    if (hasExistingBookOverride) {
+      bookOverrideSavedRef.current = true;
+      setBookOverrideStatus("saved");
+    }
+    if (hasExistingVideoOverride) {
+      videoOverrideSavedRef.current = true;
+      setVideoOverrideStatus("saved");
+    }
+  }, [entryId, hasExistingBookOverride, hasExistingVideoOverride]);
 
   function hasPendingUploads() {
     // A FAILED upload needs an explicit Retry; never wait forever on it.
@@ -735,7 +749,9 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       else bookOverrideSavedRef.current = true;
       setStatus("saved");
       setDone(true);
-      onProofUploaded?.(entryId);
+      // Saving an explanation is an audited recovery record, not online
+      // proof. Do not trigger clock-out retry from this callback. The
+      // original capture remains in the entry-scoped vault for Retry.
     } catch (err) {
       setStatus("error");
       setError(err instanceof Error ? err.message : "Could not save the override. Tap Retry.");
@@ -1181,3 +1197,5 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 });
 
 export default EndShiftProof;
+
+

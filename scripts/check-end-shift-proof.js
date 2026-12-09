@@ -1,9 +1,13 @@
 // Regression guard: end-of-shift proof (MediaRecorder repair).
 // Fails the build unless the required behaviors remain in the source.
 // Run: node scripts/check-end-shift-proof.js
-const fs = require("fs");
-const path = require("path");
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const ROOT = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
@@ -23,6 +27,18 @@ const C = "components/EndShiftProof.js";
 const T = "app/app/[companyId]/time/page.js";
 const CO = "app/api/time/clock-out/route.js";
 const CC = "app/api/time/clock-out/complete/route.js";
+const OI = "lib/clockout-intent.mjs";
+
+// 0. A blocked online proof attempt preserves its original time and identity.
+check("durable clock-out intent module", OI, (s) =>
+  s.includes("createClockOutIntent") && s.includes("saveClockOutIntent") &&
+  s.includes("readClockOutIntent") && s.includes("clearClockOutIntent"));
+check("proof retry reuses original clock-out intent", T, (s) =>
+  s.includes("createClockOutIntent") && s.includes("intent.punchId") &&
+  s.includes("intent.tappedAtMs") && s.includes("saveClockOutIntent"));
+check("outbox accepts original ID/time for idempotent retry", "lib/punch-outbox.mjs", (s) =>
+  s.includes("intent.id || newPunchId()") && s.includes("intent.tappedAtMs") &&
+  s.includes("receipts.has(intent.id)"));
 
 // 1. MediaRecorder live capture exists.
 check("MediaRecorder live capture", C, (s) => s.includes("new MediaRecorder("));
@@ -213,12 +229,19 @@ check("proof policy tolerant read (absence = required)", PP, (s) =>
 check("override requires a persisted reason", OV, (s) =>
   s.includes("shift_proof_overrides") && s.includes("cleanReason") &&
   s.includes("proof_override_used: true"));
-check("completion accepts a persisted override per kind", CC, (s) =>
+check("completion accepts a persisted override only after finishing time", CC, (s) =>
   s.includes("shift_proof_overrides") && s.includes('overrideKinds.has("walkthrough")') &&
-  s.includes('overrideKinds.has("book")') && s.includes("proof_override_used"));
+  s.includes('overrideKinds.has("book")') && s.includes("proof_override_used") &&
+  s.includes("if (!validateOnly && !overrideError)"));
+
 check("employee override control with required reason", C, (s) =>
   s.includes("I can't upload this") && s.includes("Save override reason") &&
   s.includes('"/api/time/clock-out/override"') && s.includes("renderProofOverride"));
+check("audited override rehydrates without becoming online proof", C, (s) =>
+  s.includes("hasExistingBookOverride") &&
+  s.includes("setBookOverrideStatus(\"saved\")") &&
+  s.includes("The original capture remains in the entry-scoped vault") &&
+  s.includes("return photoSavedRef.current;"));
 check("migration 052 defaults + override table + existing companies on", MIG, (s) =>
   s.includes("alter column require_walkthrough_video set default true") &&
   s.includes("alter column require_book_photo set default true") &&
@@ -232,5 +255,34 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("\nAll end-of-shift proof guards passed.");
+
+
+
+
+// St. Joseph failed-book-upload recovery: selecting "I can't upload this
+// book photo" must preserve the original entry-scoped capture for retry.
+// The override is an audit exception, not permission to delete or replace
+// the failed photo, and the vault must never be reusable by another shift.
+{
+  const endShift = fs.readFileSync(new URL("../components/EndShiftProof.js", import.meta.url), "utf8");
+  const overrideStart = endShift.indexOf("async function saveProofOverride");
+  const overrideEnd = endShift.indexOf("function renderProofOverride", overrideStart);
+  assert.ok(overrideStart >= 0 && overrideEnd > overrideStart, "per-kind proof override function is present");
+  const override = endShift.slice(overrideStart, overrideEnd);
+  assert.match(override, /kind, reason/, "override submits the proof kind and audited reason");
+  assert.match(override, /companyId, entryId/, "override is tied to the current shift");
+  assert.doesNotMatch(override, /vaultRemove|setPhotoFile\(null\)|clear.*photo/i, "book override does not delete or replace the queued capture");
+  assert.match(endShift, /vaultGet\(entryId, "photo"\)/, "failed book photo is recovered only for the current entry");
+  assert.match(endShift, /await uploadPhoto\(file\)/, "reconnection retries the original book file through the normal upload path");
+  assert.match(endShift, /vaultRemove\(entryId, "photo"\)/, "the queued photo is removed only after verified upload/receipt");
+  assert.match(endShift, /const path = \`\$\{companyId\}\/\$\{entryId\}\/book-/, "book object path is entry-scoped and cannot carry into another shift");
+  console.log("ok - failed book upload override preserves the original entry-scoped photo for retry");
+}
+
+
+
+
+
+
 
 

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {devicePunchTime} from '../lib/local-shift.mjs';
-import {createPunchOutbox,createMemoryStorage} from '../lib/punch-outbox.mjs';
+import {createPunchOutbox,createMemoryStorage,newPunchId} from '../lib/punch-outbox.mjs';
+import {createClockOutIntent,readClockOutIntent,saveClockOutIntent,clearClockOutIntent} from '../lib/clockout-intent.mjs';
 import {proofRequired} from '../lib/proof-policy.js';
 const source=readFileSync(new URL('../app/api/time/clock-out/complete/route.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function POST','async function POST');
 const normalPath='company/entry/walkthrough-1.webm',photoPath='company/entry/book-signature.jpg';
@@ -63,6 +64,15 @@ function multipart(t){const path=normalPath+'.parts.json',base=normalPath,bytes=
 {
  const t=setup(),{path,index}=multipart(t);index.mimeType='video/mp4';t.objects.set(path,{bytes:new TextEncoder().encode(JSON.stringify(index))});await check(t,409,'declared container must match stored video');
 }
+// Cross-type proof substitution must never pass: a valid book photo
+// cannot satisfy walkthrough video, and a valid video cannot satisfy book.
+{
+ const t=setup({video:true,book:true});t.tables.shift_videos=[];book(t);await check(t,409,"book photo cannot satisfy walkthrough video");
+}
+{
+ const t=setup({video:true,book:true});t.tables.comm_book.push({id:"wrong-kind",company_id:"company",member_id:"worker",time_entry_id:"entry",photo_url:null});await check(t,409,"video cannot satisfy Communication Book photo");
+}
+
 function book(t,bytes=Uint8Array.from([0xff,0xd8,0xff,1,2])){t.tables.comm_book.push({id:'book',company_id:'company',member_id:'worker',time_entry_id:'entry',photo_url:photoPath});t.objects.set(photoPath,{bytes});}
 {
  const t=setup({video:false,book:true});book(t);await check(t,200,'saved image is scoped and readable');
@@ -124,11 +134,13 @@ function requestOut(offlineAtTap=false){return new Request('https://workteams.te
  const t=setup({closed:false,video:true,book:true,outsider:true});assert.equal((await clockOutRoute(t)(requestOut(true))).status,404);assert.equal(t.writes(),0);
 }
 const page=readFileSync(new URL('../app/app/[companyId]/time/page.js',import.meta.url),'utf8');
+const intentSource=page.slice(page.indexOf('  function intentStorage()'),page.indexOf('  // ---- Punch outbox wiring'));
 const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function finalizeProofUpload'));
 for(const [offline,video,photo,expected] of [[false,false,false,0],[false,true,false,0],[false,true,true,1],[true,false,false,1]]){
  const storage=createMemoryStorage();const box=createPunchOutbox({storage,canSend:()=>false,send:async()=>{},drainIntervalMs:0,now:()=>Date.parse('2026-11-24T14:00:00.000Z')});
- const invoke=new Function('open','company','member','locations','proofRef','navigator','proofRequired','setProofNotice','document','setBusy','setLastShiftLength','ensureOutbox','clockedOutEntryIdRef','setProofEntry','getPosition','alert',clickSource+';return clockOut')(
- {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasVerifiedVideo:()=>video,hasVerifiedPhoto:()=>photo}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},()=>{},async()=>null,error=>{throw Error(error)});
+ const local=new Map(),windowObject={localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>local.set(k,String(v)),removeItem:k=>local.delete(k)}};
+ const invoke=new Function('open','company','member','locations','proofRef','navigator','proofRequired','setProofNotice','document','setBusy','setLastShiftLength','ensureOutbox','clockedOutEntryIdRef','clockOutIntentRef','setProofEntry','getPosition','alert','window','createClockOutIntent','readClockOutIntent','saveClockOutIntent','clearClockOutIntent','newPunchId',intentSource+'\n'+clickSource+';return clockOut')(
+ {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasVerifiedVideo:()=>video,hasVerifiedPhoto:()=>photo}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},{current:null},()=>{},async()=>null,error=>{throw Error(error)},windowObject,createClockOutIntent,readClockOutIntent,saveClockOutIntent,clearClockOutIntent,newPunchId);
  await invoke();assert.equal(box.snapshot().records.length,expected);if(expected)assert.equal(box.snapshot().records[0].offlineAtTap,offline);box.stop();
 }
 console.log('ok - actual online/offline click and server routes preserve durable punches, reject missing/override proof, inspect partial uploads read-only and replay once');

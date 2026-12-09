@@ -10,7 +10,8 @@ import EndShiftProof from "../../../../components/EndShiftProof";
 import { chooseAssignedShift, shiftBounds } from "../../../../lib/attendance-shifts.mjs";
 import { dateInTz } from "../../../../lib/dates";
 import { proofRequired, proofFeatureEnabled } from "../../../../lib/proof-policy";
-import { createPunchOutbox, openBrowserPunchStorage } from "../../../../lib/punch-outbox.mjs";
+import { createPunchOutbox, openBrowserPunchStorage, newPunchId } from "../../../../lib/punch-outbox.mjs";
+import { createClockOutIntent, readClockOutIntent, saveClockOutIntent, clearClockOutIntent } from "../../../../lib/clockout-intent.mjs";
 import { browserOfflineStorage, loadOfflineContext, saveOfflineContext, clockInSnapshot, openEntrySnapshot } from "../../../../lib/offline-context.mjs";
 import { localShift } from "../../../../lib/local-shift.mjs";
 import { vaultCountFor } from "../../../../lib/media-vault.mjs";
@@ -126,6 +127,10 @@ export default function TimeClockPage() {
   const [clockInHat, setClockInHat] = useState("");
   const proofRef = useRef(null);
   const clockedOutEntryIdRef = useRef(null);
+  // An online proof failure must not erase the employee's original finishing
+  // attempt. This intent is local-only until proof is verified; it never
+  // closes the server entry or bypasses the online proof gate.
+  const clockOutIntentRef = useRef(null);
   // Clock-punch outbox (lib/punch-outbox.mjs): every Clock In / Clock Out
   // tap is written to durable on-device storage FIRST and delivered by the
   // outbox until the server confirms it. punchState mirrors the outbox so
@@ -180,6 +185,16 @@ export default function TimeClockPage() {
   const savedOut = punchState.records.find(r => r.companyId === company?.id && r.memberId === member?.id && r.type === "out");
   const evidenceEntry = open || proofEntry || (savedOut ? {id:savedOut.entryId,location_id:savedOut.locationId} : null) || entries.find(e => e.member_id === member?.id && e.company_id === company?.id && e.clock_out && e.upload_pending);
   const evidenceLocation = locations.find(site => site.id === evidenceEntry?.location_id);
+
+  useEffect(() => {
+    if (!company?.id || !member?.id || !open?.id || typeof window === "undefined") return;
+    const intent = readClockOutIntent(window.localStorage, company.id, member.id, open.id);
+    if (intent) {
+      clockOutIntentRef.current = intent;
+      setProofNotice((previous) => previous || `Clock-out attempt saved on this phone at ${intent.tappedAt}. Complete the required proof to send it.`);
+    }
+  }, [company?.id, member?.id, open?.id]);
+
   const [elapsedNow,setElapsedNow] = useState(null);
   useEffect(() => {
     if (!open) return;
@@ -580,6 +595,25 @@ export default function TimeClockPage() {
     return json;
   }
 
+  function intentStorage() {
+    return typeof window === "undefined" ? null : window.localStorage;
+  }
+
+  function intentFor(entryId) {
+    if (!company?.id || !member?.id || !entryId) return null;
+    const existing = clockOutIntentRef.current;
+    if (existing?.entryId === entryId && existing.companyId === company.id && existing.memberId === member.id) return existing;
+    const found = readClockOutIntent(intentStorage(), company.id, member.id, entryId);
+    if (found) clockOutIntentRef.current = found;
+    return found;
+  }
+
+  function clearIntent(entryId) {
+    if (!company?.id || !member?.id || !entryId) return;
+    clearClockOutIntent(intentStorage(), company.id, member.id, entryId);
+    if (clockOutIntentRef.current?.entryId === entryId) clockOutIntentRef.current = null;
+  }
+
   // ---- Punch outbox wiring -------------------------------------------------
   // The outbox is created once per signed-in member. Its send/confirm/
   // delivered callbacks always dispatch through punchHandlersRef so they
@@ -651,6 +685,7 @@ export default function TimeClockPage() {
     // Clock-out delivered AND confirmed against the server's record. Only
     // now may the screen say the shift is over.
     clockedOutEntryIdRef.current = punch.entryId;
+    clearIntent(punch.entryId);
     setOpen(previous => previous?.id === punch.entryId ? null : previous);
     if (entry?.clock_in && entry?.clock_out) {
       const ms = new Date(entry.clock_out).getTime() - new Date(entry.clock_in).getTime();
@@ -775,29 +810,52 @@ export default function TimeClockPage() {
   async function clockOut() {
     if (!open) return;
     const offlineAtTap = navigator.onLine === false;
+    const site = locations.find(location => location.id === open.location_id);
+    let intent = offlineAtTap ? null : intentFor(open.id);
+    if (offlineAtTap) {
+      // A genuinely offline tap is a new authorized finishing event. It
+      // remains separate from an earlier online proof attempt.
+      clearIntent(open.id);
+      intent = createClockOutIntent({
+        companyId: company.id, memberId: member.id, entryId: open.id,
+        punchId: newPunchId(), tappedAtMs: Date.now(),
+      });
+    } else if (!intent) {
+      intent = createClockOutIntent({
+        companyId: company.id, memberId: member.id, entryId: open.id,
+        punchId: newPunchId(), tappedAtMs: Date.now(),
+      });
+    }
+
     if (!offlineAtTap) {
-      const site = locations.find(location => location.id === open.location_id);
       const missing = [];
       if (proofRequired(company, "walkthrough", site) && !proofRef.current?.hasVerifiedVideo?.()) missing.push("walkthrough video");
       if (proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()) missing.push("Communication Book photo");
       if (missing.length) {
-        setProofNotice(`Upload the required ${missing.join(" and ")} before clocking out online.`);
+        try {
+          saveClockOutIntent(intentStorage(), intent);
+          clockOutIntentRef.current = intent;
+        } catch (error) {
+          alert("The original clock-out attempt could not be saved on this phone: " + error.message);
+          return;
+        }
+        setProofEntry(open);
+        setProofNotice(`Attempt saved at ${intent.tappedAt}. Upload the required ${missing.join(" and ")} before the online clock-out can be sent.`);
         document.getElementById("end-shift-proof")?.scrollIntoView({ behavior: "smooth" });
         return;
       }
     }
+
     setBusy(true);
     setLastShiftLength(null);
     try {
-      // LOCAL FIRST — the fix for the Nov 8 failure: the tap is written to
-      // the on-device outbox IMMEDIATELY, before GPS and before any network
-      // call. From this instant the clock-out cannot evaporate: the outbox
-      // keeps delivering it (bounded timeout, retries, read-back
-      // confirmation) until the server confirms, even across an app kill.
-      // Delivery + the proof phase run in handlePunchDelivered when the
-      // server's confirmation comes back.
+      // The durable outbox still receives the punch before GPS or network
+      // activity. If an online proof attempt was previously blocked, reuse
+      // its original ID and tap time; proof is verified before this enqueue.
       const outbox = await ensureOutbox();
       const punch = await outbox.enqueue({
+        id: intent.punchId,
+        tappedAtMs: intent.tappedAtMs,
         type: "out",
         offlineAtTap,
         companyId: company.id,
@@ -808,16 +866,16 @@ export default function TimeClockPage() {
         lng: null,
         awaitingGps: true,
       });
-      clockedOutEntryIdRef.current = open.id;
-      setProofEntry(open);
-      // GPS captured at tap time rides along with the punch; it enriches
-      // the queued record when it settles and never gates the save (the
-      // server accepts a clock-out without coordinates).
-      getPosition()
-        .then((pos) => {
-          void outbox.attachGps(punch.id, pos);
-        })
-        .catch(() => {});
+      if (punch.status === "delivered" && punch.deliveredEntry) {
+        clearIntent(open.id);
+        await handlePunchDelivered(punch, punch.deliveredEntry);
+      } else {
+        clockedOutEntryIdRef.current = open.id;
+        setProofEntry(open);
+        getPosition()
+          .then((pos) => { void outbox.attachGps(punch.id, pos); })
+          .catch(() => {});
+      }
     } catch (e) {
       alert("Clock-out could not be saved on this phone: " + e.message);
     }
@@ -825,6 +883,18 @@ export default function TimeClockPage() {
   }
 
   async function finalizeProofUpload(entryId) {
+    // A proof upload can finish after an online clock-out attempt was blocked.
+    // Once every required item is verified, reuse the original durable intent;
+    // never replace its tap time with the upload/retry time.
+    const intent = intentFor(entryId);
+    if (intent && clockedOutEntryIdRef.current !== entryId) {
+      if (proofRef.current?.hasPendingUploads() || proofRef.current?.hasUnsavedRecording?.()) {
+        setProofNotice("Clock-out attempt saved. One or more recordings or photos are still uploading.");
+        return;
+      }
+      await clockOut();
+      return;
+    }
     // A video may upload before the worker clocks out. Do not mark the
     // timesheet finished just because one proof file was saved.
     if (clockedOutEntryIdRef.current !== entryId) return;
@@ -1086,6 +1156,8 @@ export default function TimeClockPage() {
             enableBook={proofFeatureEnabled(company, "book")}
             requireVideo={proofRequired(company, "walkthrough", evidenceLocation)}
             requireBook={proofRequired(company, "book", evidenceLocation)}
+            hasExistingVideoOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "walkthrough" && typeof o.reason === "string" && o.reason.trim())}
+            hasExistingBookOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "book" && typeof o.reason === "string" && o.reason.trim())}
           />
         </section>
       )}
