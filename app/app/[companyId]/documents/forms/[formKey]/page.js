@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useCompany } from "../../../../../../lib/company-context";
 import { categoryLabel } from "../../../../../../lib/documents/library";
 import { starterFormByKey } from "../../../../../../lib/documents/starters";
+import { starterPrintCss, starterPrintValue } from "../../../../../../lib/documents/starter-print.mjs";
 
 // One built-in starter form: fill it in on screen, then print it or
 // save it as a PDF from the browser. Entries are NOT stored in the app
@@ -14,8 +15,12 @@ import { starterFormByKey } from "../../../../../../lib/documents/starters";
 // mistakes a filled form for a saved one.
 export default function StarterFormPage() {
   const params = useParams();
-  const { company, loading } = useCompany();
-  const form = starterFormByKey(params.formKey);
+  const { company, member, loading } = useCompany();
+  if (loading || !company || !member || company.id !== params.companyId) return <p role="status">Loading starter form…</p>;
+  return <ScopedStarterForm key={JSON.stringify([company.id, member.id, params.formKey])} company={company} form={starterFormByKey(params.formKey)} />;
+}
+
+function ScopedStarterForm({ company, form }) {
   const [values, setValues] = useState({});
 
   if (!form) {
@@ -37,7 +42,8 @@ export default function StarterFormPage() {
   const set = (name, value) => setValues((v) => ({ ...v, [name]: value }));
 
   return (
-    <main className="site-shell">
+    <div>
+      <style>{starterPrintCss}</style>
       <section className="panel" style={{ padding: 24 }}>
         {company && (
           <Link href={`/app/${company.id}/documents`} className="back-link">
@@ -102,11 +108,21 @@ export default function StarterFormPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-          <button className="btn-primary" style={{ padding: "8px 18px" }} onClick={() => window.print()} disabled={loading}>
+          <button className="btn-primary" style={{ padding: "8px 18px" }} onClick={() => window.print()}>
             Print / Save as PDF
           </button>
         </div>
       </section>
-    </main>
+      <article className="starter-print-sheet" aria-hidden="true">
+        <h1>{form.title}</h1>
+        <p>{company.name} · {categoryLabel(form.category)}</p>
+        {form.fields.map(field => (
+          <section key={field.name}>
+            <h2>{field.label}</h2>
+            <div className="starter-print-value">{starterPrintValue(field, values)}</div>
+          </section>
+        ))}
+      </article>
+    </div>
   );
 }
