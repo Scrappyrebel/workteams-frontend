@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
@@ -71,6 +71,12 @@ function cardPriceLabel(b) {
 }
 
 export default function BidsPage() {
+  const {company,member}=useCompany();
+  return <CompanyBids key={[company?.id,member?.id,member?.role].join("/")}/>;
+}
+function CompanyBids(){
+  const version=useRef(0);
+  const [listState,setListState]=useState("loading");
   const { company, member, loading } = useCompany();
   const [bids, setBids] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -91,14 +97,25 @@ export default function BidsPage() {
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "bidding", member?.role);
 
-  async function load() {
+  async function load(){
+    const current=++version.current;
+    setListState("loading");
+    try {
+      await readBids(current);
+      if(current===version.current)setListState("ready");
+    } catch {
+      if(current===version.current)setListState("failed");
+    }
+  }
+  async function readBids(current) {
     const sb = supabase();
-    const { data } = await sb
+    const { data,error } = await sb
       .from("bids")
       .select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")
       .eq("company_id", company.id)
       .order("created_at", { ascending: false });
-    const rows = data || [];
+    if(error||!Array.isArray(data))throw Error("Bids unavailable");
+    const rows=data;
     // Totals in one batch (line-item mode only; hourly/sqft compute directly).
     const lineIds = rows.filter((r) => (r.pricing_mode || "line_items") === "line_items").map((r) => r.id);
     let totals = {};
@@ -108,18 +125,36 @@ export default function BidsPage() {
     // $0.00 read as a real price.
     let itemCounts = {};
     if (lineIds.length > 0) {
-      const { data: items } = await sb.from("bid_items").select("bid_id, quantity, unit_price").in("bid_id", lineIds);
+      const items=[];
+      for(let start=0;start<lineIds.length;start+=50){
+        let offset=0;
+        for(;;){
+          const part=await sb.from("bid_items").select("bid_id, quantity, unit_price")
+            .in("bid_id",lineIds.slice(start,start+50)).order("id").range(Math.max(0,offset-1),offset+499);
+          if(part.error||!Array.isArray(part.data))throw Error("Line items unavailable");
+          // Overlap one row so the final request stays inside the result range.
+          const fresh=offset?part.data.slice(1):part.data;
+          if(!fresh.length)break;
+          items.push(...fresh);
+          offset+=fresh.length;
+        }
+      }
       const stats = bidItemStats(items || []);
       for (const it of items || []) {
         totals[it.bid_id] = (totals[it.bid_id] || 0) + Number(it.quantity) * Number(it.unit_price);
       }
       for (const id of Object.keys(stats)) itemCounts[id] = stats[id].count;
     }
+    if(current!==version.current)return;
     setBids(rows.map((r) => ({ ...r, total: (r.pricing_mode || "line_items") === "line_items" ? (totals[r.id] || 0) : modeTotal(r), item_count: (r.pricing_mode || "line_items") === "line_items" ? (itemCounts[r.id] || 0) : null })));
-    const { data: locs } = await sb.from("locations").select("id, name, address, rate_area_id").eq("company_id", company.id).order("name");
-    setLocations(locs || []);
-    const { data: ra } = await sb.from("rate_areas").select("*").eq("company_id", company.id).order("name");
-    setRateAreas(ra || []);
+    const { data: locs,error:locationError } = await sb.from("locations").select("id, name, address, rate_area_id").eq("company_id", company.id).order("name");
+    if(current!==version.current)return;
+    if(locationError||!Array.isArray(locs))throw Error("Locations unavailable");
+    setLocations(locs);
+    const { data: ra,error:areaError } = await sb.from("rate_areas").select("*").eq("company_id", company.id).order("name");
+    if(current!==version.current)return;
+    if(areaError||!Array.isArray(ra))throw Error("Rate areas unavailable");
+    setRateAreas(ra);
   }
 
   useEffect(() => {
@@ -287,6 +322,8 @@ export default function BidsPage() {
     );
   }
 
+  if(listState==="loading")return <p role="status">Loading bids and checking totals…</p>;
+  if(listState==="failed")return <p role="alert">The bid list, prices or supporting records could not load completely. <button onClick={load}>Retry</button></p>;
   const shown = filter === "all" ? bids : bids.filter((b) => b.status === filter);
 
   // List depth (D-WT-25): everything below derives from the rows
