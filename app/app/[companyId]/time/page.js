@@ -829,8 +829,11 @@ export default function TimeClockPage() {
 
     if (!offlineAtTap) {
       const missing = [];
-      if (proofRequired(company, "walkthrough", site) && !proofRef.current?.hasVerifiedVideo?.()) missing.push("walkthrough video");
-      if (proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()) missing.push("Communication Book photo");
+      const persistedOverrides = overridesByEntry[open.id] || [];
+      const hasPersistedVideoOverride = persistedOverrides.some((o) => o.proof_kind === "walkthrough" && typeof o.reason === "string" && o.reason.trim());
+      const hasPersistedBookOverride = persistedOverrides.some((o) => o.proof_kind === "book" && typeof o.reason === "string" && o.reason.trim());
+      if (proofRequired(company, "walkthrough", site) && !hasPersistedVideoOverride && !proofRef.current?.hasVerifiedVideo?.()) missing.push("walkthrough video");
+      if (proofRequired(company, "book", site) && !hasPersistedBookOverride && !proofRef.current?.hasVerifiedPhoto?.()) missing.push("Communication Book photo");
       if (missing.length) {
         try {
           saveClockOutIntent(intentStorage(), intent);
@@ -1156,6 +1159,8 @@ export default function TimeClockPage() {
             enableBook={proofFeatureEnabled(company, "book")}
             requireVideo={proofRequired(company, "walkthrough", evidenceLocation)}
             requireBook={proofRequired(company, "book", evidenceLocation)}
+            hasExistingVideoOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "walkthrough" && typeof o.reason === "string" && o.reason.trim())}
+            hasExistingBookOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "book" && typeof o.reason === "string" && o.reason.trim())}
           />
         </section>
       )}
@@ -1198,134 +1203,3 @@ export default function TimeClockPage() {
                   )}
                 </div>
               ))}
-            </div>
-          )}
-          {isManager && teamOffClock.length > 0 && (
-            <div style={{ marginTop: 16 }}>
-              <h4 style={{ margin: "0 0 8px", fontSize: "0.95rem", color: "var(--muted)" }}>Off the clock</h4>
-              <div style={{ display: "grid", gap: 8 }}>
-                {teamOffClock.map((m) => (
-                  <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ color: "var(--muted)", fontSize: "1.2rem" }}>⚪</span>
-                    <div style={{ flex: 1 }}>
-                      <strong>{m.display_name || "Unknown"}</strong>
-                      <span style={{ marginLeft: 8, fontSize: "0.72rem", fontWeight: 800, letterSpacing: "0.04em", background: "#eef1f4", color: "#5f6b7a", border: "1px solid var(--line)", borderRadius: 999, padding: "2px 8px", verticalAlign: "middle" }}>OFF THE CLOCK</span>
-                    </div>
-                    <button onClick={() => managerClock(m.id, "in")}
-                      disabled={busy}
-                      style={{ border: "1px solid #a8dab5", background: "#e6f4ea", color: "#137333", borderRadius: 999, padding: "6px 14px", fontWeight: 700, cursor: "pointer", fontSize: "0.85rem" }}>
-                      Clock in
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-        <h3 style={{ margin: 0 }}>Recent entries</h3>
-        {canViewTeam && (
-          <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-            <button onClick={() => setFilter("mine")} style={filterBtn(filter === "mine")}>Mine</button>
-            <button onClick={() => setFilter("everyone")} style={filterBtn(filter === "everyone")}>Everyone</button>
-          </span>
-        )}
-      </div>
-
-      <div style={{ display: "grid", gap: 8 }}>
-        {entries.length === 0 && <p style={{ color: "var(--muted)" }}>No entries yet.</p>}
-        {entryGroups.map((g) => {
-          const isToday = g.key === todayEntryKey;
-          const open = isToday || openEntryDays.has(g.key);
-          const dayLabel = new Date(g.items[0].clock_in).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-          return (
-            <div key={g.key} style={{ display: "grid", gap: 8 }}>
-              {!isToday && (
-                <button type="button"
-                  onClick={() => setOpenEntryDays((prev) => { const next = new Set(prev); if (next.has(g.key)) next.delete(g.key); else next.add(g.key); return next; })}
-                  style={{ border: "1px solid var(--line)", background: "#fff", borderRadius: 12, padding: "10px 14px", fontWeight: 700, cursor: "pointer", textAlign: "left", fontSize: "0.92rem" }}>
-                  {open ? "▾" : "▸"} {dayLabel} — {g.items.length} {g.items.length === 1 ? "entry" : "entries"}
-                </button>
-              )}
-              {open && g.items.map((e) => {
-          const hrs = e.clock_out
-            ? ((new Date(e.clock_out) - new Date(e.clock_in)) / 3600000).toFixed(2)
-            : null;
-          return (
-            <div key={e.id} className="portal-card" style={{ minHeight: 0, padding: "12px 16px" }}>
-              <span className="card-kicker">
-                {new Date(e.clock_in).toLocaleDateString()} • {e.locations?.name || "No location"}
-                {e.company_members ? ` • ${e.company_members.display_name}` : ""}
-                {e.clock_in_role ? ` • ${e.clock_in_role === "manager" ? "Manager" : "Cleaner"}` : ""}
-              </span>
-              <p style={{ margin: "6px 0 0" }}>
-                {new Date(e.clock_in).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })} →{" "}
-                {e.clock_out
-                  ? new Date(e.clock_out).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })
-                  : <strong>open</strong>}{" "}
-                {hrs && <span style={{ color: "var(--muted)" }}>({hrs} h)</span>}
-              </p>
-              {isManager && timestampReviews.filter(review => review.entry_id === e.id).map(review => (
-                <details key={review.id}>
-                  <summary>Clock-out timestamp review — {new Date(review.reviewed_at).toLocaleString()}</summary>
-                  <p>Original device timestamp: {review.original_device_timestamp}. Approved finish: {review.approved_clock_out}.</p>
-                  <p>Reviewer: {review.actor_member_id}. Reason: {review.reason}. Punch ID: {review.punch_id}.</p>
-                </details>
-              ))}
-              {(overridesByEntry[e.id]?.length > 0 || e.proof_override_used) && (
-                <div style={{ marginTop: 8, padding: "8px 10px", background: "#fff4e5", border: "1px solid #e0a458", borderRadius: 8 }}>
-                  <strong style={{ fontSize: "0.9rem" }}>⚠ Proof override used — not real proof</strong>
-                  {(overridesByEntry[e.id] || []).map((o) => (
-                    <p key={o.id} style={{ margin: "4px 0 0", fontSize: "0.88rem" }}>
-                      {o.proof_kind === "walkthrough" ? "📹 Walkthrough video" : "📷 Book photo"}
-                      {" — “"}{o.reason}{"” · "}
-                      {new Date(o.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                    </p>
-                  ))}
-                  {!overridesByEntry[e.id]?.length && (
-                    <p style={{ margin: "4px 0 0", fontSize: "0.88rem" }}>See Shift Videos / Communication Book for the reason.</p>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-const input = {
-  padding: "11px 13px",
-  borderRadius: 12,
-  border: "1px solid var(--line)",
-  fontSize: "1rem",
-  width: "100%",
-};
-
-const bigButton = {
-  padding: "16px 54px",
-  borderRadius: 999,
-  border: "none",
-  background: "var(--brand)",
-  color: "#fff",
-  fontWeight: 800,
-  fontSize: "1.15rem",
-  cursor: "pointer",
-};
-
-const filterBtn = (active) => ({
-  border: "1px solid var(--line)",
-  background: active ? "var(--brand)" : "#fff",
-  color: active ? "#fff" : "var(--ink)",
-  borderRadius: 999,
-  padding: "6px 14px",
-  fontWeight: 700,
-  cursor: "pointer",
-  fontSize: "0.85rem",
-});
