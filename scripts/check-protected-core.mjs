@@ -18,7 +18,7 @@ const protectedPaths = [
   "middleware.js",
   "supabase/**"
 ];
-const enforcementPaths = [".github/CODEOWNERS",".github/workflows/protected-core.yml","scripts/check-protected-core.mjs","docs/PROTECTED_CORE_INVENTORY.md"];
+const enforcementPaths = [".github/CODEOWNERS",".github/workflows/protected-core.yml",".github/workflows/protected-core-enforcement.yml","scripts/check-protected-core.mjs","docs/PROTECTED_CORE_INVENTORY.md"];
 
 function matches(pattern,file) {
   if (pattern.endsWith("/**")) {
