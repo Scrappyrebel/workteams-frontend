@@ -778,8 +778,11 @@ export default function TimeClockPage() {
     if (!offlineAtTap) {
       const site = locations.find(location => location.id === open.location_id);
       const missing = [];
-      if (proofRequired(company, "walkthrough", site) && !proofRef.current?.hasVerifiedVideo?.()) missing.push("walkthrough video");
-      if (proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()) missing.push("Communication Book photo");
+      // A persisted "can't upload" reason and a saved no-book report are
+      // auditable proof alternatives. Do not strand a worker after the
+      // server has already accepted one of those protected exceptions.
+      if (proofRequired(company, "walkthrough", site) && !proofRef.current?.hasAcceptedVideoProof?.()) missing.push("walkthrough video");
+      if (proofRequired(company, "book", site) && !proofRef.current?.hasAcceptedBookProof?.()) missing.push("Communication Book photo");
       if (missing.length) {
         setProofNotice(`Upload the required ${missing.join(" and ")} before clocking out online.`);
         document.getElementById("end-shift-proof")?.scrollIntoView({ behavior: "smooth" });

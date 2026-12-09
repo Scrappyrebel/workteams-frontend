@@ -226,6 +226,19 @@ check("migration 052 defaults + override table + existing companies on", MIG, (s
   s.includes("set require_walkthrough_video = true") &&
   s.includes("grant select, insert, update, delete on public.shift_proof_overrides to authenticated"));
 
+// A saved, auditable proof alternative must satisfy the online gate. This
+// protects the exact Dec 8 failure where the book override was persisted but
+// the Clock Out button still demanded a successfully uploaded photo.
+check("proof component exposes persisted alternatives", C, (s) =>
+  s.includes("hasAcceptedVideoProof()") &&
+  s.includes("videoOverrideSavedRef.current") &&
+  s.includes("hasAcceptedBookProof()") &&
+  s.includes("noBookSavedRef.current || bookOverrideSavedRef.current"));
+check("online clock-out honors persisted proof alternatives", T, (s) =>
+  s.includes("hasAcceptedVideoProof") &&
+  s.includes("hasAcceptedBookProof") &&
+  !s.includes('proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()'));
+
 if (failures.length) {
   console.error("\nREGRESSION FAILURES:");
   failures.forEach((f) => console.error("  x " + f));
