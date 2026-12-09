@@ -226,6 +226,14 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     hasVerifiedPhoto() {
       return photoSavedRef.current;
     },
+    // Online clock-out accepts only verified proof or a persisted, auditable
+    // alternative. The exception remains visibly flagged for manager review.
+    hasAcceptedVideoProof() {
+      return (videoSavedRef.current && !integrityWarningRef.current) || videoOverrideSavedRef.current;
+    },
+    hasAcceptedBookProof() {
+      return photoSavedRef.current || noBookSavedRef.current || bookOverrideSavedRef.current;
+    },
     hasStartedVideo() {
       return recState !== "idle" || !!recordingRef.current;
     },
