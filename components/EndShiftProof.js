@@ -43,7 +43,7 @@ function extForMime(mime) {
 //   time entry for manager review.
 // Exposes via ref: hasPendingUploads(), waitForUploads().
 const EndShiftProof = forwardRef(function EndShiftProof(
-  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded, hasExistingBookOverride = false, hasExistingVideoOverride = false },
+  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded },
   ref
 ) {
   // The parent keys this panel by shift. Persistent recovery uses the entry vault.
@@ -203,19 +203,6 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     }
   }
 
-  // Rehydrate persisted audited exceptions after refresh/reopen. The
-  // exception is scoped to this entry and never becomes proof for another shift.
-  useEffect(() => {
-    if (hasExistingBookOverride) {
-      bookOverrideSavedRef.current = true;
-      setBookOverrideStatus("saved");
-    }
-    if (hasExistingVideoOverride) {
-      videoOverrideSavedRef.current = true;
-      setVideoOverrideStatus("saved");
-    }
-  }, [entryId, hasExistingBookOverride, hasExistingVideoOverride]);
-
   function hasPendingUploads() {
     // A FAILED upload needs an explicit Retry; never wait forever on it.
     // A SAVED override satisfies its kind, so it is never "pending".
@@ -237,7 +224,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       return videoSavedRef.current && !integrityWarningRef.current;
     },
     hasVerifiedPhoto() {
-      return photoSavedRef.current || noBookSavedRef.current || bookOverrideSavedRef.current;
+      return photoSavedRef.current;
     },
     hasStartedVideo() {
       return recState !== "idle" || !!recordingRef.current;
@@ -1194,3 +1181,4 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 });
 
 export default EndShiftProof;
+
