@@ -8,6 +8,8 @@ import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { buildIdentityPayload, identityValuesEntered, isMissingIdentityColumnError, identityLineParts, supplyItemMatchesSearch } from "../../../../lib/supply-item-identity";
 
+import { readSupplyRows, missingSupplyReadColumn } from "../../../../lib/supply-register-read.mjs";
+
 const emptyForm = {
   name: "",
   category: "",
@@ -53,7 +55,20 @@ function fmtWhen(value) {
 }
 
 export default function SuppliesPage() {
+  const { company, member } = useCompany();
+  return <CompanySupplies key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])} />;
+}
+
+function CompanySupplies() {
   const { company, member, loading } = useCompany();
+  const readVersion = useRef(0);
+  const inventoryVersion = useRef(0);
+  const historyVersion = useRef(0);
+  const locationVersion = useRef(0);
+  const [locationsState, setLocationsState] = useState("loading");
+  const [historyState, setHistoryState] = useState("loading");
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [readState, setReadState] = useState("loading");
   const { clockedIn } = useClockedIn();
   const [items, setItems] = useState([]);
   // Item identity (migration 087): where the stock is kept, plus the
@@ -102,54 +117,60 @@ export default function SuppliesPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "supplies", member?.role);
 
   async function load() {
-    const { data } = await supabase()
-      .from("supplies")
-      .select("*")
-      .eq("company_id", company.id)
-      .order("name");
-    setItems(data || []);
-  }
-
-  // Member view loads the same list WITHOUT the cost column: who can see
-  // costs does not widen with this upgrade.
-  async function loadMemberItems() {
-    const baseCols = "id, company_id, name, category, quantity_on_hand, unit, reorder_level, notes, condition";
-    let { data, error } = await supabase()
-      .from("supplies")
-      .select(`${baseCols}, vendor, sku, location_id`)
-      .eq("company_id", company.id)
-      .order("name");
-    if (error) {
-      ({ data, error } = await supabase()
-        .from("supplies")
-        .select(baseCols)
-        .eq("company_id", company.id)
-        .order("name"));
-    }
-    if (error) {
-      ({ data } = await supabase()
-        .from("supplies")
-        .select("id, company_id, name, category, quantity_on_hand, unit, reorder_level, notes")
-        .eq("company_id", company.id)
-        .order("name"));
-    }
-    setItems(data || []);
-  }
-
-  // Locations for the item's "stocked at" association (migration 087).
-  // The locations table has existed since 001; any failure just leaves
-  // the picker empty and names unresolved — the list is unchanged.
-  async function loadLocations() {
+    if (!isManager) return loadMemberItems();
+    const current = ++readVersion.current;
+    setReadState("loading");
     try {
-      const { data } = await supabase()
-        .from("locations")
-        .select("id, name")
+      const { data, error } = await readSupplyRows(() => supabase()
+        .from("supplies")
+        .select("*", { count: "exact" })
         .eq("company_id", company.id)
-        .order("name");
-      if (data) setLocations(data);
+        .order("name").order("id"));
+      if (error || !Array.isArray(data)) throw new Error("Inventory unavailable");
+      if (current !== readVersion.current) return;
+      setItems(data);
+      setReadState("ready");
     } catch {
-      /* locations stay empty; stocked-at names simply do not render */
+      if (current === readVersion.current) setReadState("failed");
     }
+  }
+
+  // Member view loads the same list WITHOUT the cost column. Only a
+  // missing schema column triggers the backwards-compatible fallback.
+  async function loadMemberItems() {
+    const current = ++readVersion.current;
+    setReadState("loading");
+    try {
+      const baseCols = "id, company_id, name, category, quantity_on_hand, unit, reorder_level, notes, condition";
+      const read = columns => readSupplyRows(() => supabase()
+        .from("supplies").select(columns, { count: "exact" })
+        .eq("company_id", company.id).order("name").order("id"));
+      let { data, error } = await read(`${baseCols}, vendor, sku, location_id`);
+      if (missingSupplyReadColumn(error, ["vendor", "sku", "location_id", "condition"])) {
+        ({ data, error } = await read(baseCols));
+      }
+      if (missingSupplyReadColumn(error, ["condition"])) {
+        ({ data, error } = await read("id, company_id, name, category, quantity_on_hand, unit, reorder_level, notes"));
+      }
+      if (error || !Array.isArray(data)) throw new Error("Inventory unavailable");
+      if (current !== readVersion.current) return;
+      setItems(data);
+      setReadState("ready");
+    } catch {
+      if (current === readVersion.current) setReadState("failed");
+    }
+  }
+
+  // Unresolved locations must not masquerade as an empty picker.
+  async function loadLocations() {
+    const current = ++locationVersion.current;
+    setLocationsState("loading");
+    const { data, error } = await readSupplyRows(() => supabase()
+      .from("locations").select("id, name", { count: "exact" })
+      .eq("company_id", company.id).order("name").order("id"));
+    if (current !== locationVersion.current) return;
+    setLocations(error ? [] : data);
+    setLocationsState(error ? "failed" : "ready");
   }
 
   // Probe for the migration-087 identity columns. Fail-soft both ways:
@@ -177,32 +198,38 @@ export default function SuppliesPage() {
   // Probes + loads for the inventory-control tables. Any failure leaves
   // invReady false and the new sections simply stay off.
   async function loadInventory() {
+    const current = ++inventoryVersion.current;
+    setInventoryLoading(true);
     try {
       const [rosterRes, assignRes, requestRes] = await Promise.all([
-        supabase().from("team_directory").select("id, display_name, role").eq("company_id", company.id),
-        supabase()
-          .from("supply_assignments")
-          .select("*")
+        readSupplyRows(() => supabase().from("team_directory").select("id, display_name, role", { count: "exact" }).eq("company_id", company.id).order("id")),
+        readSupplyRows(() => supabase()
+          .from("supply_assignments").select("*", { count: "exact" })
           .eq("company_id", company.id)
-          .order("checked_out_at", { ascending: false })
-          .limit(200),
-        supabase()
-          .from("supply_restock_requests")
-          .select("*")
+          .order("checked_out_at", { ascending: false }).order("id")),
+        readSupplyRows(() => supabase()
+          .from("supply_restock_requests").select("*", { count: "exact" })
           .eq("company_id", company.id)
-          .order("created_at", { ascending: false })
-          .limit(200),
+          .order("created_at", { ascending: false }).order("id")),
       ]);
-      if (rosterRes.data) setRoster(rosterRes.data);
-      if (assignRes.error || requestRes.error) {
-        setInvReady(false);
-        return;
+      if (current !== inventoryVersion.current) return;
+      if (rosterRes.error || assignRes.error || requestRes.error ||
+          ![rosterRes.data, assignRes.data, requestRes.data].every(Array.isArray)) {
+        throw new Error("Inventory supporting records unavailable");
       }
+      setRoster(rosterRes.data);
       setAssignments(assignRes.data || []);
       setRequests(requestRes.data || []);
       setInvReady(true);
     } catch {
-      setInvReady(false);
+      if (current === inventoryVersion.current) {
+        setInvReady(false);
+        setRoster([]);
+        setAssignments([]);
+        setRequests([]);
+      }
+    } finally {
+      if (current === inventoryVersion.current) setInventoryLoading(false);
     }
   }
 
@@ -214,8 +241,9 @@ export default function SuppliesPage() {
       loadLocations();
       probeIdentity();
     }
+    return () => { readVersion.current++; inventoryVersion.current++; historyVersion.current++; locationVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed]);
 
   function nameOf(memberId, fallbackName) {
     if (fallbackName) return fallbackName;
@@ -359,40 +387,33 @@ export default function SuppliesPage() {
 
   async function toggleHistory(item) {
     if (historyFor === item.id) {
+      historyVersion.current++;
       setHistoryFor(null);
       return;
     }
     setHistoryFor(item.id);
+    await loadHistory(item);
+  }
+
+  async function loadHistory(item) {
+    const current = ++historyVersion.current;
+    setHistoryState("loading");
     setHistory({ movements: [], events: [], assignments: [] });
-    try {
-      const [mv, ev, asg] = await Promise.all([
-        supabase()
-          .from("supply_movements")
-          .select("*")
-          .eq("supply_id", item.id)
-          .order("created_at", { ascending: false })
-          .limit(100),
-        supabase()
-          .from("supply_condition_events")
-          .select("*")
-          .eq("supply_id", item.id)
-          .order("created_at", { ascending: false })
-          .limit(100),
-        supabase()
-          .from("supply_assignments")
-          .select("*")
-          .eq("supply_id", item.id)
-          .order("checked_out_at", { ascending: false })
-          .limit(100),
-      ]);
-      setHistory({
-        movements: mv.data || [],
-        events: ev.data || [],
-        assignments: asg.data || [],
-      });
-    } catch {
-      /* history turns on when migration 078 runs */
+    const read = (table, date) => readSupplyRows(() => supabase().from(table)
+      .select("*", { count: "exact" }).eq("supply_id", item.id)
+      .eq("company_id", company.id).order(date, { ascending: false }).order("id"));
+    const [mv, ev, asg] = await Promise.all([
+      read("supply_movements", "created_at"),
+      read("supply_condition_events", "created_at"),
+      read("supply_assignments", "checked_out_at"),
+    ]);
+    if (current !== historyVersion.current) return;
+    if (mv.error || ev.error || asg.error) {
+      setHistoryState("failed");
+      return;
     }
+    setHistory({ movements: mv.data, events: ev.data, assignments: asg.data });
+    setHistoryState("ready");
   }
 
   async function setCondition(item, next) {
@@ -729,7 +750,10 @@ export default function SuppliesPage() {
       return (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>Restock requests</h3>
-          <p style={{ color: "var(--muted)" }}>Restock requests turn on with the latest WorkTeams update.</p>
+          {inventoryLoading ? <p role="status">Loading assignments and requests…</p> : <>
+            <p role="status">Inventory assignments and requests are currently unavailable. Check your connection or ask a manager to verify setup.</p>
+            <button type="button" onClick={loadInventory}>Retry assignments and requests</button>
+          </>}
         </section>
       );
     }
@@ -855,6 +879,12 @@ export default function SuppliesPage() {
     );
   }
 
+  if (readState === "loading") return <p role="status">Loading inventory…</p>;
+  if (readState === "failed") return <div role="alert">Inventory could not load. <button type="button" onClick={isManager ? load : loadMemberItems}>Retry inventory</button></div>;
+
+  const locationReadNotice = locationsState !== "ready" && (locationsState === "loading"
+    ? <p role="status">Loading stocked-at locations…</p>
+    : <p role="alert">Stocked-at locations could not be verified. Location names and location search may be incomplete. <button type="button" onClick={loadLocations}>Retry locations</button></p>);
   const lowStock = items.filter((i) => Number(i.quantity_on_hand) <= Number(i.reorder_level));
   // Search is purely additive: an empty search shows the list exactly
   // as it has always been, and every count above still uses all items.
@@ -868,6 +898,7 @@ export default function SuppliesPage() {
       <div>
         <p className="eyebrow">SUPPLIES</p>
         <h2 style={{ fontSize: "1.8rem" }}>Inventory</h2>
+        {locationReadNotice}
         {lowStock.length > 0 && (
           <p style={{ color: "#b3261e", fontWeight: 700 }}>
             ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
@@ -948,6 +979,7 @@ export default function SuppliesPage() {
     <div>
       <p className="eyebrow">SUPPLIES</p>
       <h2 style={{ fontSize: "1.8rem" }}>Inventory</h2>
+        {locationReadNotice}
       {lowStock.length > 0 && (
         <p style={{ color: "#b3261e", fontWeight: 700 }}>
           ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
@@ -1001,6 +1033,7 @@ export default function SuppliesPage() {
             Stocked at (optional)
             <select
               value={form.location_id}
+              disabled={locationsState !== "ready"}
               onChange={(e) => setForm({ ...form, location_id: e.target.value })}
               style={{ ...input, marginTop: 6 }}
             >
@@ -1307,7 +1340,9 @@ export default function SuppliesPage() {
                 </div>
               )}
 
-              {invReady && historyFor === i.id && (
+              {invReady && historyFor === i.id && historyState === "loading" && <p role="status">Loading item history…</p>}
+              {invReady && historyFor === i.id && historyState === "failed" && <p role="alert">Item history could not be verified. <button type="button" onClick={() => loadHistory(i)}>Retry item history</button></p>}
+              {invReady && historyFor === i.id && historyState === "ready" && (
                 <div style={{ marginTop: 12, fontSize: "0.9rem", display: "grid", gap: 12 }}>
                   <div>
                     <strong>Stock movements</strong>

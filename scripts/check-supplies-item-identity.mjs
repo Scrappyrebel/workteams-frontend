@@ -99,7 +99,7 @@ test("supplies page wires the identity fields tolerantly, form and both card vie
     "identityReady",
     "Vendor, SKU and stocked-at turn on with the latest WorkTeams update.",
     "could not be saved yet: the vendor, SKU and stocked-at fields turn on with the latest WorkTeams update",
-    ".select(\"id, name\")",
+    '.select("id, name", { count: "exact" })',
     "identityLineParts(i, locationNameOf(i))",
     "supplyItemMatchesSearch(i, locationNameOf(i), search)",
     "No supplies match",
@@ -134,4 +134,96 @@ test("member view never loads or renders a cost, before or after 087", () => {
   assert.ok(memberView.length > 0, "member view exists");
   assert.ok(!memberView.includes("cost_per_unit"), "member view renders no cost");
   assert.ok(memberView.includes("identityLineParts(i, locationNameOf(i))"), "member cards show the identity line");
+});
+
+test("inventory reads handle failures, legacy columns, and role-safe retry", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { isMissingIdentityColumnError } = await import("../lib/supply-item-identity.js");
+  const { readSupplyRows, missingSupplyReadColumn } = await import("../lib/supply-register-read.mjs");
+  const page = read(PAGE);
+  const body = page.slice(page.indexOf("  async function load()"), page.indexOf("  // Unresolved locations"));
+  function harness(results, isManager) {
+    const calls = [], state = {}, readVersion = {current:0};
+    const context = {isManager, readVersion, company:{id:"c1"}, isMissingIdentityColumnError, readSupplyRows, missingSupplyReadColumn,
+      setReadState:value=>state.status=value, setItems:value=>state.items=value,
+      supabase:()=>({from(table){
+        assert.equal(table,"supplies");
+        const query={select(columns){calls.push(columns);return query},eq(key,value){assert.equal(key,"company_id");assert.equal(value,"c1");return query},order(){return query},range(){return query},
+          then(resolve,reject){return Promise.resolve().then(()=>{if(!results.length)throw Error("Unexpected query");const v=results.shift();if(v instanceof Error)throw v;return v}).then(resolve,reject)}};
+        return query;
+      }})
+    };
+    const load=runInNewContext("(function(){"+body+";return {load,loadMemberItems};})()",context);
+    return {...load,calls,state,readVersion};
+  }
+  const ok=data=>({data,error:null,count:Array.isArray(data)?data.length:null});
+  for(const manager of [true,false]){
+    for(const bad of [{data:null,error:{code:"503"}},new Error("offline"),ok(null)]){
+      const h=harness([bad,ok([])],manager);
+      await h.load();assert.equal(h.state.status,"failed");assert.equal(h.state.items,undefined);
+      assert.equal(h.calls.length,1,"no schema fallback on connectivity error");
+      await h.load();assert.equal(h.state.status,"ready");assert.deepEqual(h.state.items,[]);
+      if(!manager)assert.ok(h.calls.every(c=>c!=="*"&&!c.includes("cost_per_unit")));
+    }
+  }
+  const missing={error:{code:"42703",message:"column vendor does not exist"},data:null};
+  const missingCondition={error:{code:"42703",message:"column condition does not exist"},data:null};
+  const h=harness([missing,missingCondition,ok([{id:"s1"}])],false);
+  await h.loadMemberItems();assert.equal(h.calls.length,3);assert.equal(h.state.status,"ready");
+  assert.ok(h.calls.every(c=>c!=="*"&&!c.includes("cost_per_unit")));
+  const stale=harness([ok([{id:"s1"}])],true);
+  const pending=stale.load();stale.readVersion.current++;await pending;
+  assert.equal(stale.state.items,undefined);
+  assert.match(page,/key=\{JSON\.stringify\(\[/);
+  assert.match(page,/onClick=\{isManager \? load : loadMemberItems\}>Retry inventory/);
+});
+
+test("verified stock reader follows actual row caps and fails closed", async () => {
+  const { readSupplyRows, missingSupplyReadColumn } = await import("../lib/supply-register-read.mjs");
+  const items = Array.from({length:1501}, (_,i) => ({id:String(i)}));
+  const capped = rows => () => ({ range: async (start,end) => ({
+    data:rows.slice(start, Math.min(end+1,start+100)), count: rows.length, error:null,
+  }) });
+  assert.equal((await readSupplyRows(capped(items))).data.length,1501);
+  assert.deepEqual((await readSupplyRows(capped([]))).data,[]);
+  assert.ok((await readSupplyRows(capped([items[0],items[0]]))).error);
+  for (const result of [
+    {data:[],count:1,error:null},{data:[],count:null,error:null},
+    {data:[],count:10001,error:null},{data:null,count:null,error:{code:"42501"}},
+  ]) assert.equal((await readSupplyRows(()=>({range:async()=>result}))).data,null);
+  assert.equal((await readSupplyRows(()=>({range:async start=>({data:[items[start]],count:start?3:2,error:null})}))).data,null);
+  assert.equal(missingSupplyReadColumn({code:"42703",message:"column vendor does not exist"},["vendor"]),true);
+  assert.equal(missingSupplyReadColumn({code:"42703",message:"column unrelated does not exist"},["vendor"]),false);
+  assert.equal(missingSupplyReadColumn({code:"42501",message:"vendor denied"},["vendor"]),false);
+});
+
+test("item history does not report empty records after failures or out-of-order responses", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { readSupplyRows } = await import("../lib/supply-register-read.mjs");
+  const page=read(PAGE);
+  const body=page.slice(page.indexOf("  async function loadHistory"),page.indexOf("  async function setCondition"));
+  const pending=[], state={}, historyVersion={current:0};
+  const context={historyVersion,company:{id:"c1"},readSupplyRows,
+    setHistoryState:status=>state.status=status,setHistory:history=>state.history=history,
+    supabase:()=>({from(table){
+      const q={select:()=>q,eq:()=>q,order:()=>q,range:()=>new Promise(resolve=>pending.push({table,resolve}))};
+      return q;
+    }})
+  };
+  const fn=runInNewContext("(function(){"+body+";return loadHistory;})()",context);
+  const a=fn({id:"a"}),b=fn({id:"b"});
+  assert.equal(state.status,"loading");
+  for(const p of pending.slice(3))p.resolve({data:[{id:"b"}],count:1,error:null});
+  await b;
+  assert.equal(state.status,"ready");assert.equal(state.history.movements[0].id,"b");
+  for(const p of pending.slice(0,3))p.resolve({data:[{id:"a"}],count:1,error:null});
+  await a;assert.equal(state.history.movements[0].id,"b");
+  const c=fn({id:"c"});
+  pending[6].resolve({data:null,count:null,error:{code:"42501"}});
+  for(const p of pending.slice(7))p.resolve({data:[],count:0,error:null});
+  await c;assert.equal(state.status,"failed");
+  assert.ok(page.includes('historyState === "ready"'));
+  assert.ok(page.includes("Retry item history"));
+  assert.ok(page.includes("Retry locations"));
+  assert.ok(!page.includes(".limit(200)")&&!page.includes(".limit(100)"));
 });
