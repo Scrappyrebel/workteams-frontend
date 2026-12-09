@@ -232,6 +232,11 @@ check("override requires a persisted reason", OV, (s) =>
 check("completion accepts a persisted override per kind", CC, (s) =>
   s.includes("shift_proof_overrides") && s.includes('overrideKinds.has("walkthrough")') &&
   s.includes('overrideKinds.has("book")') && s.includes("proof_override_used"));
+check("override survives validate-only preflight", CC, (s) =>
+  s.includes("verified.walkthrough = videoStored || overrideKinds.has(\"walkthrough\")") &&
+  s.includes("verified.book = bookStored || overrideKinds.has(\"book\")") &&
+  s.includes("!overrideKinds.has(\"book\")") &&
+  s.includes("if (!overrideError) overrideKinds = new Set"));
 check("employee override control with required reason", C, (s) =>
   s.includes("I can't upload this") && s.includes("Save override reason") &&
   s.includes('"/api/time/clock-out/override"') && s.includes("renderProofOverride"));
