@@ -34,16 +34,16 @@ with c as (select id as cid from public.training_courses where slug = 'operation
 insert into public.training_steps (course_id, step_number, step_key, title, description)
 select * from (
 select cid, 1, 'reading', 'Reading: running the daily operation', 'Scheduling, time clock discipline, locations, supplies, and the manager routine.' from c
-union all select cid, 2, 'visual', 'Visual guide: the weekly schedule', 'How a well-built week looks on the schedule.'
-union all select cid, 3, 'worked_example', 'Worked example: a Monday from hell, handled', 'Call-offs, a new hire, and a client complaint — one day, solved.'
-union all select cid, 4, 'guided_practice', 'Guided practice: build a week', 'Schedule a sample week with constraints, then check your work.'
-union all select cid, 5, 'simulator', 'Simulator: the 5 PM call-off', 'Your cleaner calls off 2 hours before the shift. What do you do?'
-union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.'
-union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.'
-union all select cid, 8, 'practical_final', 'Practical final: run a supervised week', 'Run one week of scheduling under supervision.'
-union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your supervised week.'
-union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.'
-union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.'
+union all select cid, 2, 'visual', 'Visual guide: the weekly schedule', 'How a well-built week looks on the schedule.' from c
+union all select cid, 3, 'worked_example', 'Worked example: a Monday from hell, handled', 'Call-offs, a new hire, and a client complaint — one day, solved.' from c
+union all select cid, 4, 'guided_practice', 'Guided practice: build a week', 'Schedule a sample week with constraints, then check your work.' from c
+union all select cid, 5, 'simulator', 'Simulator: the 5 PM call-off', 'Your cleaner calls off 2 hours before the shift. What do you do?' from c
+union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.' from c
+union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.' from c
+union all select cid, 8, 'practical_final', 'Practical final: run a supervised week', 'Run one week of scheduling under supervision.' from c
+union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your supervised week.' from c
+union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.' from c
+union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.' from c
 ) s
 on conflict (course_id, step_number) do update set step_key = excluded.step_key,
   title = excluded.title, description = excluded.description;

@@ -107,3 +107,5 @@ test("outline lib is pure and mirrors the page's own precedence", () => {
     { total: 3, completed: 3, percent: 100 }
   );
 });
+
+await import("./check-training-seed-execution.mjs");
