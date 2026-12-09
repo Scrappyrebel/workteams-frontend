@@ -4,26 +4,35 @@ import { useContext, useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { CompanyContext } from "../../../../lib/company-context";
 
+function playbookKey(companyId, memberId, id) {
+  if (!companyId || !memberId) return null;
+  return "temp-playbook:v2:" + JSON.stringify([companyId, memberId, id]);
+}
+
 function useChecklist(id, count) {
-  const key = `temp-playbook:${id}`;
+  const { company, member } = useContext(CompanyContext) || {};
+  const key = playbookKey(company?.id, member?.id, id);
   const [checked, setChecked] = useState({});
   useEffect(() => {
     try {
-      setChecked(JSON.parse(localStorage.getItem(key) || "{}"));
-    } catch {}
-  }, [key]);
+      const stored = key ? JSON.parse(localStorage.getItem(key) || "{}") : {};
+      const safe = {};
+      for (let i = 0; i < count; i++) if (stored?.[i] === true) safe[i] = true;
+      setChecked(safe);
+    } catch { setChecked({}); }
+  }, [key, count]);
   const toggle = (i) =>
     setChecked((c) => {
       const n = { ...c, [i]: !c[i] };
       try {
-        localStorage.setItem(key, JSON.stringify(n));
+        if (key) localStorage.setItem(key, JSON.stringify(n));
       } catch {}
       return n;
     });
   const reset = () => {
     setChecked({});
     try {
-      localStorage.removeItem(key);
+      if (key) localStorage.removeItem(key);
     } catch {}
   };
   const done = Object.values(checked).filter(Boolean).length;
@@ -137,56 +146,56 @@ const DEPARTMENTS = [
     icon: "📞",
     title: "Sales — Getting Clients",
     intro:
-      "How we find companies that need cleaners, walk their site, and close the deal. The site walk is the most important part — never quote blind.",
+      "How to find clients for cleaning, office, manufacturing, hospitality and general labor staffing. Confirm the worksite and written scope before quoting.",
     steps: [
       {
         title: "1. Know who to call",
         detail:
-          "Best targets: offices, medical/dental clinics, manufacturers, warehouses, property managers, general contractors, churches, schools, event venues. Anyone with a facility and no full-time cleaner — or a cleaner who's about to quit.",
+          "Identify companies with staffing gaps in the lanes your agency actually supports. Confirm the role, worksite, shift coverage and supervisor before making a proposal.",
         checklist: [
           "Build a target list: 20 companies in our service area to start",
           "Note the decision maker (office manager, plant manager, property manager)",
-          "Check if they currently have a cleaner — and what's wrong with them",
+          "Ask which roles need coverage, what skills are required and what gaps the client wants to solve",
         ],
       },
       {
         title: "2. Make the pitch",
         detail:
-          "Keep it short. The whole pitch is: one hourly rate, no hiring headache, and you can try the temp for 90 days before hiring them. Lead with their pain (short-staffed, turnover, unreliable cleaner).",
+          "Describe the services your agency actually offers, the agreed billing basis and any approved temp-to-hire terms. Never promise a conversion date, rate or availability that has not been confirmed.",
         checklist: [
-          "Introduce Lilly B's Temp Cleaning Staffing — temp cleaners on demand",
-          "Ask what they're doing for cleaning now and what's not working",
-          "Explain: one hourly rate covers pay, taxes, workers' comp — no HR",
-          "Mention temp-to-hire: try them 90 days, then hire them yourself",
+          "Introduce your staffing agency and the relevant service lane",
+          "Ask how the client currently covers the role and what needs to improve",
+          "Explain the written rate terms and what is included; escalate exceptions",
+          "Discuss temp-to-hire only if offered, using the approved agreement",
           "Ask for a 20-minute site walk — that's the goal of the call",
         ],
       },
       {
         title: "3. The site walk (never skip this)",
         detail:
-          "Walk every area the temp will clean. Measure or pace off square footage. This is where the quote comes from — and where you spot hazards before a temp does.",
+          "Review every work area the temp will enter, the actual assigned tasks, the expected output and any access restrictions. Use the walkthrough to identify gaps before quoting.",
         checklist: [
           "Meet the decision maker — get their cell number and email",
-          "Walk every room/area to be cleaned, with them if possible",
-          "Estimate square footage of each area",
-          "List the scope: restrooms, trash, dusting, mopping, windows, etc.",
+          "Walk the assigned work areas with the site contact",
+          "Measure square footage for cleaning where applicable; document task volume or coverage for other lanes",
+          "List specific duties, excluded tasks, expected output and who provides instructions",
           "Note hazards: chemicals, machinery, locked areas, ladders/heights",
           "Access: keys, door codes, alarm codes, parking, which entrance",
           "Supplies: who provides chemicals, paper products, equipment?",
           "Schedule: which days, what times, how often",
           "Take photos of each area (ask permission first)",
-          "Ask what they like/dislike about their current cleaning situation",
+          "Ask how the client evaluates successful coverage and work quality",
         ],
       },
       {
         title: "4. Build and send the quote",
         detail:
-          "Use the rate card in Agency Settings. Estimate hours from square footage (offices ~2,500–4,000 sq ft per labor-hour; homes much less). Quote per cleaner, per hour — never flat rate.",
+          "Use the approved agency rate card and actual staffing requirements. Estimate hours from the work scope and verified site conditions; distinguish estimates from confirmed prices.",
         checklist: [
           "Pick the rate for the job type from the rate card",
           "Estimate labor hours from square footage and scope",
           "Send the written quote within 24 hours of the walk",
-          "Include: rate, estimated hours, 4-hour minimum, what's included",
+          "Include the approved rate, estimated hours, minimums if applicable and written inclusions",
         ],
       },
       {
@@ -208,7 +217,7 @@ const DEPARTMENTS = [
     icon: "💬",
     title: "Customer Service — Keeping Clients",
     intro:
-      "Sales gets them in the door — service keeps them paying. The first two weeks decide whether a client stays.",
+      "Sales begins the relationship; customer service confirms expectations and follows up on assignment quality.",
     steps: [
       {
         title: "1. Welcome every new client",
@@ -224,11 +233,11 @@ const DEPARTMENTS = [
       {
         title: "2. Check in after the first shift",
         detail:
-          "Call the client the day after the first shift. This one call catches 90% of problems while they're small.",
+          "Follow up promptly after the first shift to identify issues and agree on next steps.",
         checklist: [
           "Call the client: how did the first shift go?",
           "Ask specifically: on time? right areas? anything missed?",
-          "Fix anything immediately — send someone back if needed",
+          "Escalate issues, confirm a safe and authorized correction, and follow up",
           "Log their feedback with the job record",
         ],
       },
@@ -249,16 +258,16 @@ const DEPARTMENTS = [
         checklist: [
           "Listen and write down exactly what went wrong",
           "Apologize and tell them what you'll do — today",
-          "Fix it: re-clean, replace the temp, or credit the hours",
+          "Agree on the appropriate correction; refer staffing or financial decisions to authorized managers",
           "Follow up within 48 hours to confirm it's resolved",
         ],
       },
       {
         title: "5. Temp-to-hire handoff",
         detail:
-          "At 90 days (6 months for long-term), remind the client they can hire their temp directly. Make it easy — that's the selling point.",
+          "Review the conversion date and conditions in the signed agreement before discussing direct hiring with the client.",
         checklist: [
-          "Flag temps approaching 90 days on a client site",
+          "Flag assignments approaching their approved conversion review date",
           "Ask the client: want to hire them on? Here's how it works",
           "Coordinate the last temp shift and the hire date",
           "Invoice any conversion fee per the agreement",
@@ -271,7 +280,7 @@ const DEPARTMENTS = [
     icon: "🧾",
     title: "Accounting — Money In, Money Out",
     intro:
-      "Every dollar is tracked per cleaner, per hour. Verify hours before anyone gets billed or paid.",
+      "Review assignment records, approved rates and supporting documents before billing or payroll.",
     steps: [
       {
         title: "1. Verify hours before billing",
@@ -306,11 +315,11 @@ const DEPARTMENTS = [
       {
         title: "4. Overtime",
         detail:
-          "Missouri: overtime over 40 hours/week at 1.5× the temp's pay. The client is billed 1.5× the bill rate for those hours.",
+          "Have the payroll specialist confirm applicable overtime rules for the work location and worker classification. Client billing follows the approved agreement; it is not automatically identical to worker pay.",
         checklist: [
-          "Watch for temps approaching 40 hours across all assignments",
-          "Bill OT hours at 1.5× the bill rate",
-          "Pay the temp 1.5× their hourly pay for OT hours",
+          "Review hours across assignments and flag possible overtime before payroll",
+          "Verify the approved client billing terms with accounting",
+          "Confirm the required worker pay with payroll and record the review",
         ],
       },
       {
@@ -356,13 +365,13 @@ const DEPARTMENTS = [
       {
         title: "3. Background check (do it right)",
         detail:
-          "Missouri has no ban-the-box law for private employers, but run checks after a conditional offer. FCRA order: standalone disclosure → written authorization → conditional offer → run the check.",
+          "Retain the required background-check step. Have HR verify the applicable screening rules, approved disclosure and authorization, timing, and required review process for the work location before ordering a check.",
         checklist: [
           "Give the standalone background-check disclosure (separate document)",
           "Get signed written authorization",
           "Make the conditional offer ('pending background check')",
           "Run the check through our screening provider",
-          "If something comes up: pre-adverse notice + copy of report + summary of rights, then waiting period before any final decision",
+          "If a concern appears, use the approved adverse-action workflow and obtain HR review before deciding",
         ],
       },
       {
@@ -370,10 +379,10 @@ const DEPARTMENTS = [
         detail:
           "No one works a shift until paperwork is done. No exceptions.",
         checklist: [
-          "Form I-9 with ID verification (Section 2 within 3 business days)",
-          "Federal W-4 and Missouri W-4",
+          "Complete the current employment-eligibility process using approved HR instructions",
+          "Complete applicable federal, state and local withholding forms",
           "Direct deposit authorization",
-          "Report the new hire to Missouri within 20 days",
+          "Confirm the applicable new-hire reporting jurisdiction and deadline with HR",
         ],
       },
       {
@@ -391,11 +400,11 @@ const DEPARTMENTS = [
       {
         title: "6. Letting a temp go",
         detail:
-          "Missouri is at-will. Document issues as they happen so terminations are never a surprise.",
+          "Record factual events and have HR review the approved separation process and local requirements before acting.",
         checklist: [
           "Document every incident: date, what happened, who saw it",
           "Verbal warning → written warning → removal from schedule",
-          "Final pay: Missouri requires immediate pay on termination",
+          "Confirm final-pay timing and any required notices with payroll and HR before separation",
           "Collect any keys, badges, or equipment",
         ],
       },
@@ -413,7 +422,7 @@ const DEPARTMENTS = [
         detail:
           "Match the right temp to the right job — skills, location, and reliability matter more than who's available first.",
         checklist: [
-          "Review today's jobs: site, start time, cleaners needed, scope",
+          "Review today's jobs: location, shift, required staffing, skills and scope",
           "Assign temps: consider experience, past performance, drive distance",
           "Confirm every temp the evening before (text: site, time, contact)",
           "Have 1–2 backup temps on standby for no-shows",
@@ -448,10 +457,23 @@ const DEPARTMENTS = [
           "Show up unannounced. Clients notice when we check our own work — and temps work better knowing we might.",
         checklist: [
           "Visit active sites unannounced at least weekly",
-          "Check the scope list: restrooms, trash, floors, dusting — all done?",
+          "Check the agreed scope and quality standard for the assigned service lane",
           "Take photos of the finished work",
           "Give the temp feedback on the spot — good and bad",
           "Log the visit: date, site, temp, result",
+        ],
+      },
+      {
+        title: "Assignment-specific equipment and preparation",
+        detail: "Review these starter prompts with the client and qualified site supervisor. Confirm actual duties, approved equipment, training, access and responsibility before assignment. This list is not authorization to operate equipment.",
+        checklist: [
+          "Cleaning / Janitorial: review room scope, approved products, cart, mop, vacuum, consumables and site-specific training",
+          "Office / Administrative: confirm authorized workstation, software access, confidentiality instructions, phone duties and handoff",
+          "Manufacturing / Industrial: confirm exact station, supervisor, approved tools, required qualifications and site-provided instruction",
+          "Hospitality / Events: confirm venue layout, assigned role, supplies, dress expectations, guest escalation contact and closeout",
+          "General Labor: confirm task boundaries, material handling plan, approved tools, qualified supervision and escalation instructions",
+          "For each assignment: identify what the client provides, what the agency provides and what remains missing",
+          "Pause assignment preparation if requirements or training are unclear; obtain supervisor confirmation",
         ],
       },
       {
@@ -481,21 +503,35 @@ const DEPARTMENTS = [
   {
     key: "compliance",
     icon: "⚖️",
-    title: "Compliance — Missouri Rules",
+    title: "Compliance — Work Location Review",
     intro:
-      "The non-negotiables. When in doubt, ask the attorney — this is a checklist, not legal advice.",
+      "Use this as a review checklist, not a legal determination. Requirements vary by work location and assignment. Verify current rules with qualified HR, payroll, insurance and legal advisers before launch or dispatch.",
     steps: [
       {
-        title: "Always",
+        title: "1. Location and employment review",
         checklist: [
-          "Missouri minimum wage: $15.00/hr (2026) — no temp earns less",
-          "Overtime: 1.5× pay over 40 hours/week, across all assignments",
-          "Workers' comp: required — notify the carrier about temp staffing work",
-          "New hires reported to Missouri within 20 days",
-          "Temps are W-2 employees — never 1099 a temp",
-          "Background checks follow FCRA: disclosure → authorization → offer → check",
-          "Final pay immediately on termination (Missouri law)",
-          "DBA filed with the Missouri Secretary of State for the temp name",
+          "Confirm the worksite state and locality, employer entity and approved service lane",
+          "Have HR verify current wage, overtime, break, timekeeping and worker classification requirements",
+          "Confirm employment eligibility, reporting deadlines and required notices using approved current instructions",
+          "Record the reviewer, date, jurisdiction and applicable policy source",
+        ],
+      },
+      {
+        title: "2. Client and worker readiness",
+        checklist: [
+          "Verify any required agency registrations and insurance coverage for the actual assignment",
+          "Confirm the written client agreement, role scope, rate terms and conversion conditions",
+          "Verify background-check disclosure, authorization, timing and decision procedures with HR",
+          "Confirm that worker credentials, training and site requirements are documented before approval",
+        ],
+      },
+      {
+        title: "3. Changes and incident escalation",
+        checklist: [
+          "Recheck requirements when adding a new state, service lane, worksite or client arrangement",
+          "Confirm reporting responsibilities and escalation contacts before work begins",
+          "Refer pay disputes, injuries, screening concerns and separation decisions to qualified staff",
+          "Use the current approved state and company procedures; do not rely on this checklist as authorization",
         ],
       },
     ],
@@ -503,6 +539,12 @@ const DEPARTMENTS = [
 ];
 
 export default function Playbook() {
+  const { company, member } = useContext(CompanyContext) || {};
+  if (!company?.id || !member?.id) return <p role="status">Loading playbook…</p>;
+  return <ScopedPlaybook key={JSON.stringify([company.id, member.id, member.role])} />;
+}
+
+function ScopedPlaybook() {
   const { company, member } = useContext(CompanyContext) || {};
   const [dept, setDept] = useState("sales");
   const [allowedDepts, setAllowedDepts] = useState(null); // null = all
@@ -544,7 +586,7 @@ export default function Playbook() {
       <h2 style={{ marginTop: 0 }}>📖 Operations Playbook</h2>
       <p style={{ color: "var(--muted)", fontSize: 14, marginTop: 0 }}>
         Step-by-step for every department. Tap a step to open its checklist —
-        check things off as you go. Your checkmarks save on this device.
+        check things off as you go. Your checkmarks save on this device for this company and member. They are not official training or dispatch records.
       </p>
       <div
         style={{
@@ -581,7 +623,7 @@ export default function Playbook() {
           <p style={{ color: "var(--muted)", fontSize: 14 }}>{active.intro}</p>
           <div style={{ marginTop: 16 }}>
             {active.steps.map((s) => (
-              <Step key={s.title} step={s} idPrefix={active.key} />
+              <Step key={JSON.stringify([active.key,s.title])} step={s} idPrefix={active.key} />
             ))}
           </div>
         </div>
