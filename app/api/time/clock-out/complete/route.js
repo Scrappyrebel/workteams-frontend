@@ -129,7 +129,7 @@ export async function POST(req) {
 
     const { data: entry } = await sb
       .from("time_entries")
-      .select("id, member_id, company_id, location_id, clock_out, upload_pending")
+      .select("id, member_id, company_id, location_id, clock_out, upload_pending, punch_channel")
       .eq("id", entryId)
       .maybeSingle();
     if (!entry || entry.company_id !== companyId || entry.member_id !== member.id) {
@@ -149,8 +149,11 @@ export async function POST(req) {
     if (!entry.clock_out && !validateOnly) return NextResponse.json({error:"Finishing time has not synchronized yet.",pending:"time"},{status:409});
     const {data: location,error: locationError} = await sb.from("locations").select("require_walkthrough_video,require_book_photo").eq("id",entry.location_id).eq("company_id",companyId).maybeSingle();
     if (locationError) throw locationError;
-    const requireVideo = proofRequired(company, "walkthrough", location);
-    const requirePhoto = proofRequired(company, "book", location);
+    // Historical/unknown rows remain proof-protected. Only the immutable
+    // server-stored desktop_web value can use the employer's desktop policy.
+    const channelRequiresProof = entry.punch_channel !== "desktop_web";
+    const requireVideo = channelRequiresProof && proofRequired(company, "walkthrough", location);
+    const requirePhoto = channelRequiresProof && proofRequired(company, "book", location);
 
     const verified = { walkthrough: !requireVideo, book: !requirePhoto };
 
@@ -239,7 +242,7 @@ export async function POST(req) {
 
     // Read-only validation is used by online clock-out and recovery. It
     // cannot close a shift, clear pending proof or create an exception.
-    if (validateOnly) return NextResponse.json({ ok: true, proofReady: verified.walkthrough && verified.book, verified, requireVideo, requirePhoto });
+    if (validateOnly) return NextResponse.json({ ok: true, proofReady: verified.walkthrough && verified.book, verified, requireVideo, requirePhoto, punchChannel: entry.punch_channel });
 
     // Finalize: clear pending and stamp the override flag from the persisted
     // override rows, so the entry is visibly flagged wherever managers

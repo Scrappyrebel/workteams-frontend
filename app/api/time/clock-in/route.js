@@ -5,6 +5,13 @@ import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { entitledTier, canUse } from "../../../../lib/tiers";
 import { chooseAssignedShift } from "../../../../lib/attendance-shifts.mjs";
 
+const MOBILE_APP_CHANNEL = "mobile_app";
+const DESKTOP_WEB_CHANNEL = "desktop_web";
+function locationAllowsPunchChannel(location, requested) {
+  const configured = location?.employee_clock_mode === DESKTOP_WEB_CHANNEL ? DESKTOP_WEB_CHANNEL : MOBILE_APP_CHANNEL;
+  return configured === requested;
+}
+
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -64,12 +71,15 @@ export async function POST(req) {
     const user = await authedUser(req);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-    const { companyId, locationId, lat, lng, clockInRole, punchId, tappedAt } = await req.json();
+    const { companyId, locationId, lat, lng, clockInRole, punchId, tappedAt, punchChannel = MOBILE_APP_CHANNEL } = await req.json();
     if (!companyId || !locationId) {
       return NextResponse.json({ error: "companyId and locationId are required" }, { status: 400 });
     }
     if (clockInRole && !["cleaner", "manager"].includes(clockInRole)) {
       return NextResponse.json({ error: "Invalid role selection." }, { status: 400 });
+    }
+    if (![MOBILE_APP_CHANNEL, DESKTOP_WEB_CHANNEL].includes(punchChannel)) {
+      return NextResponse.json({ error: "Invalid employee clock channel." }, { status: 400 });
     }
 
     let originalTime;
@@ -114,7 +124,7 @@ export async function POST(req) {
     // required (today's behavior).
     let locationRes = await sb
       .from("locations")
-      .select("id, company_id, name, lat, lng, geofence_radius_m, require_geofence")
+      .select("id, company_id, name, lat, lng, geofence_radius_m, require_geofence, employee_clock_mode")
       .eq("id", locationId)
       .maybeSingle();
     if (locationRes.error) {
@@ -127,6 +137,12 @@ export async function POST(req) {
     const { data: location } = locationRes;
     if (!location || location.company_id !== companyId) {
       return NextResponse.json({ error: "Location not found in this company" }, { status: 400 });
+    }
+    if (!locationAllowsPunchChannel(location, punchChannel)) {
+      const message = punchChannel === DESKTOP_WEB_CHANNEL
+        ? "This location is configured for phone-app clocking. Use the phone app so required video and photo proof remains attached to the shift."
+        : "This location is configured for the desktop time clock. Use the company computer clock-in page.";
+      return NextResponse.json({ error: message }, { status: 403 });
     }
 
     // SECURITY: a shift scheduled for Kristin (or anyone else) must NEVER
@@ -220,6 +236,7 @@ export async function POST(req) {
         clock_in_lng: Number.isFinite(Number(lng)) ? Number(lng) : null,
         clock_in_role: clockInRole || null,
         pay_rate_applied: payRateApplied,
+        punch_channel: punchChannel,
       })
       .select()
       .single();

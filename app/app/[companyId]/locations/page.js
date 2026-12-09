@@ -8,7 +8,7 @@ import { isManagerRole, isSupervisorRole } from "../../../../lib/roles";
 import { chicagoToday, chicagoDaysAgo } from "../../../../lib/dates";
 import { validateLocationGeofence } from "../../../../lib/location-geofence-validation.mjs";
 
-const emptyForm = { name: "", address: "", client_name: "", client_phone: "", notes: "", lat: "", lng: "", geofence_radius_m: 100, require_geofence: true, require_walkthrough_video: true, require_book_photo: true, rate_area_id: "" };
+const emptyForm = { name: "", address: "", client_name: "", client_phone: "", notes: "", lat: "", lng: "", geofence_radius_m: 100, require_geofence: true, require_walkthrough_video: true, require_book_photo: true, employee_clock_mode: "mobile_app", rate_area_id: "" };
 
 async function geocodeAddress(address) {
   const url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(address);
@@ -128,6 +128,7 @@ export default function LocationsPage() {
       require_geofence: form.require_geofence !== false,
       require_walkthrough_video: form.require_walkthrough_video !== false,
       require_book_photo: form.require_book_photo !== false,
+      employee_clock_mode: form.employee_clock_mode === "desktop_web" ? "desktop_web" : "mobile_app",
       rate_area_id: form.rate_area_id || null,
     };
     // Gate codes, alarm notes, client phone numbers stay out of the main
@@ -140,16 +141,16 @@ export default function LocationsPage() {
     let locId = editing;
     if (editing) {
       ({ error } = await sb.from("locations").update(payload).eq("id", editing));
-      if (error && /require_geofence/.test(error.message || "")) {
-        const { require_geofence: _drop, ...rest } = payload;
+      if (error && /require_geofence|employee_clock_mode/.test(error.message || "")) {
+        const { require_geofence: _drop, employee_clock_mode: _clockMode, ...rest } = payload;
         ({ error } = await sb.from("locations").update(rest).eq("id", editing));
       }
     } else {
       const { data, error: insErr } = await sb.from("locations").insert(payload).select("id").single();
       error = insErr;
       if (data) locId = data.id;
-      if (error && /require_geofence/.test(error.message || "")) {
-        const { require_geofence: _drop, ...rest } = payload;
+      if (error && /require_geofence|employee_clock_mode/.test(error.message || "")) {
+        const { require_geofence: _drop, employee_clock_mode: _clockMode, ...rest } = payload;
         const retry = await sb.from("locations").insert(rest).select("id").single();
         error = retry.error;
         if (retry.data) locId = retry.data.id;
@@ -268,6 +269,7 @@ export default function LocationsPage() {
       require_geofence: l.require_geofence !== false,
       require_walkthrough_video: l.require_walkthrough_video !== false,
       require_book_photo: l.require_book_photo !== false,
+      employee_clock_mode: l.employee_clock_mode === "desktop_web" ? "desktop_web" : "mobile_app",
       rate_area_id: l.rate_area_id || "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -325,6 +327,16 @@ export default function LocationsPage() {
             <input value={form.client_phone} onChange={(e) => setForm({ ...form, client_phone: e.target.value })} placeholder="Client phone" style={{ ...input, flex: 1 }} />
           </div>
           <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Notes (gate code, access details…)" style={input} />
+          <label style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+            Employee clock-in method
+            <select value={form.employee_clock_mode} onChange={(e) => setForm({ ...form, employee_clock_mode: e.target.value })} style={{ ...input, marginTop: 6 }}>
+              <option value="mobile_app">Phone app — configured video and book proof required</option>
+              <option value="desktop_web">Company computer — clock in/out only, no video or book photo</option>
+            </select>
+            <span style={{ display: "block", color: "var(--muted)", fontSize: "0.82rem", marginTop: 6 }}>
+              If you require walkthrough video or a Communication Book photo, keep this location on Phone app. Desktop employee punches never require those uploads.
+            </span>
+          </label>
           {ratesAllowed && (
             <label style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
               Rate area (for bid pricing reference)

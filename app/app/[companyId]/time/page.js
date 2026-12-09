@@ -14,6 +14,7 @@ import { createPunchOutbox, openBrowserPunchStorage } from "../../../../lib/punc
 import { browserOfflineStorage, loadOfflineContext, saveOfflineContext, clockInSnapshot, openEntrySnapshot } from "../../../../lib/offline-context.mjs";
 import { localShift } from "../../../../lib/local-shift.mjs";
 import { vaultCountFor } from "../../../../lib/media-vault.mjs";
+import { DESKTOP_WEB_CHANNEL, MOBILE_APP_CHANNEL } from "../../../../lib/punch-channel.mjs";
 
 function getPosition() {
   return new Promise((resolve) => {
@@ -102,6 +103,8 @@ function chooseRosterShift(entry, candidates, timeZone) {
 
 export default function TimeClockPage() {
   const { company, member, loading, offline: shellOffline } = useCompany();
+  const [desktopClock] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("clock") === "desktop");
+  const requestedPunchChannel = desktopClock ? DESKTOP_WEB_CHANNEL : MOBILE_APP_CHANNEL;
 
   const [serverOpen, setOpen] = useState(null);
   const [serverReadStartedAt, setServerReadStartedAt] = useState(0);
@@ -303,7 +306,7 @@ export default function TimeClockPage() {
       }
     } catch { /* overrides unavailable — entries still render */ }
 
-    let locsRes = await sb.from("locations").select("id, name, lat, lng, geofence_radius_m, require_geofence, require_walkthrough_video, require_book_photo").eq("company_id", company.id).order("name");
+    let locsRes = await sb.from("locations").select("id, name, lat, lng, geofence_radius_m, require_geofence, require_walkthrough_video, require_book_photo, employee_clock_mode").eq("company_id", company.id).order("name");
     if (locsRes.error) locsRes = await sb.from("locations").select("id, name, lat, lng, geofence_radius_m").eq("company_id", company.id).order("name");
     const { data: locs } = locsRes;
     if (locs) {
@@ -608,6 +611,7 @@ export default function TimeClockPage() {
         lat: punch.lat,
         lng: punch.lng,
         clockInRole: punch.clockInRole,
+        punchChannel: punch.punchChannel,
         punchId: punch.id,
         tappedAt: punch.tappedAt,
       });
@@ -762,7 +766,7 @@ export default function TimeClockPage() {
       const outbox = await ensureOutbox();
       const punch = await outbox.enqueue({
         type: "in", companyId: company.id, memberId: member.id, locationId,
-        clockInRole: hats.length > 1 ? clockInHat : null, awaitingGps: true,
+        clockInRole: hats.length > 1 ? clockInHat : null, punchChannel: requestedPunchChannel, awaitingGps: true,
       });
       // Authorization remains on the server; no GPS result can erase the tap.
       void getPosition().then(pos => outbox.attachGps(punch.id, pos)).catch(() => {});
@@ -775,7 +779,7 @@ export default function TimeClockPage() {
   async function clockOut() {
     if (!open) return;
     const offlineAtTap = navigator.onLine === false;
-    if (!offlineAtTap) {
+    if (!offlineAtTap && open.punch_channel !== "desktop_web") {
       const site = locations.find(location => location.id === open.location_id);
       const missing = [];
       // A persisted "can't upload" reason and a saved no-book report are
@@ -951,6 +955,12 @@ export default function TimeClockPage() {
       <p className="eyebrow">TIME CLOCK</p>
       <h2 style={{ fontSize: "1.8rem" }}>Clock in / out</h2>
 
+      {desktopClock && (
+        <p role="note" style={{ fontWeight: 800, padding: 14, border: "2px solid var(--brand-deep)", background: "#f5f7fa", borderRadius: 8 }}>
+          Company computer time clock: this screen records clock-in and clock-out only. No walkthrough video or Communication Book photo is required for a shift started here. If your employer requires video or photo proof, you must clock in with the phone app instead.
+        </p>
+      )}
+
       {vaultCount > 0 && (
         <p role="status" style={{ fontWeight: 700, padding: 12, border: "2px solid #d9a400", background: "#fff7e0", borderRadius: 8 }}>
           📴 {vaultCount} proof item{vaultCount === 1 ? "" : "s"} saved on this phone, waiting to upload. They send themselves when the shift's proof section opens with signal.
@@ -987,7 +997,7 @@ export default function TimeClockPage() {
               disabled={shiftLoading || !!shiftError || !myShifts.length}
               style={{ ...input, maxWidth: 420, marginBottom: 14 }}>
               <option value="">Choose your scheduled work location…</option>
-              {locations.filter((l) => myShifts.some((sh) => sh.location_id === l.id))
+              {locations.filter((l) => myShifts.some((sh) => sh.location_id === l.id) && (l.employee_clock_mode || MOBILE_APP_CHANNEL) === requestedPunchChannel)
                 .map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
             {shiftLoading && <p role="status">Checking your assigned shifts…</p>}
@@ -1067,7 +1077,7 @@ export default function TimeClockPage() {
 
       {proofNotice && <p role="status" style={{ fontWeight: 700, padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>{proofNotice}</p>}
 
-      {evidenceEntry && (
+      {evidenceEntry && evidenceEntry.punch_channel !== DESKTOP_WEB_CHANNEL && (
         <section id="end-shift-proof" className="panel" style={{ padding: 20, margin: "18px 0", scrollMarginTop: 90 }}>
           <h3 style={{ margin: "0 0 4px" }}>📋 End of shift</h3>
           <p style={{ color: "var(--muted)", fontSize: "0.88rem", margin: "0 0 14px" }}>

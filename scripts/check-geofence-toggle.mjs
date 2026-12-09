@@ -28,13 +28,13 @@ test("migration 102 adds the column defaulting to required", () => {
 test("locations form carries the tick and saves fail-soft", () => {
   const page = read("app/app/[companyId]/locations/page.js");
   for (const needle of [
-    "require_geofence: true, require_walkthrough_video: true, require_book_photo: true, rate_area_id",
+    "require_geofence: true, require_walkthrough_video: true, require_book_photo: true, employee_clock_mode: \"mobile_app\", rate_area_id",
     "require_geofence: form.require_geofence !== false,",
     "require_geofence: l.require_geofence !== false,",
     "Require the geofence to clock in",
     "Untick this for a place with no signal",
     "Geofence off — no location check to clock in",
-    "/require_geofence/.test(error.message || \"\")",
+    "/require_geofence|employee_clock_mode/.test(error.message || \"\")",
   ]) {
     assert.ok(page.includes(needle), `locations page keeps: ${needle}`);
   }
