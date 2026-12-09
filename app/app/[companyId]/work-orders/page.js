@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
@@ -42,7 +42,14 @@ const PRIORITY_LABELS = {
 };
 
 export default function WorkOrdersPage() {
+  const { company, member } = useCompany();
+  return <CompanyWorkOrders key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])} />;
+}
+
+function CompanyWorkOrders() {
   const { company, member, loading } = useCompany();
+  const request = useRef(0);
+  const [readState, setReadState] = useState("loading");
   const { clockedIn } = useClockedIn();
   const [orders, setOrders] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -57,35 +64,54 @@ export default function WorkOrdersPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "workorders", member?.role);
 
   async function load() {
-    const sb = supabase();
-    let q = sb
-      .from("work_orders")
-      .select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    // Employees only see their own assigned work orders.
-    if (!isManager) q = q.eq("assigned_to", member.id);
-    const { data } = await q;
-    const rows = data || [];
-    const ids = [...new Set(rows.map((r) => r.assigned_to).filter(Boolean))];
-    let names = {};
-    if (ids.length > 0) {
-      const { data: ms } = await sb.from("team_directory").select("id, display_name").in("id", ids);
-      for (const m of ms || []) names[m.id] = m.display_name;
-    }
-    setOrders(rows.map((r) => ({ ...r, assignee_name: names[r.assigned_to] || "Unassigned" })));
-    if (isManager) {
-      const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-      setLocations(locs || []);
-      const { data: ms } = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
-      setMembers(ms || []);
+    const current = ++request.current;
+    setReadState("loading");
+    try {
+      const sb = supabase();
+      let q = sb
+        .from("work_orders")
+        .select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")
+        .eq("company_id", company.id)
+        .order("created_at", { ascending: false });
+      // Employees only see their own assigned work orders.
+      if (!isManager) q = q.eq("assigned_to", member.id);
+      const { data, error } = await q;
+      if (error || !Array.isArray(data)) throw new Error("Work orders unavailable");
+      const rows = data;
+      const ids = [...new Set(rows.map((r) => r.assigned_to).filter(Boolean))];
+      let names = {};
+      if (ids.length > 0) {
+        const result = await sb.from("team_directory").select("id, display_name").in("id", ids);
+        if (result.error || !Array.isArray(result.data)) throw new Error("Assignees unavailable");
+        for (const m of result.data) names[m.id] = m.display_name;
+      }
+      let nextLocations = [], nextMembers = [];
+      if (isManager) {
+        const [locs, ms] = await Promise.all([
+          sb.from("locations").select("id, name").eq("company_id", company.id).order("name"),
+          sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name"),
+        ]);
+        if (locs.error || ms.error || !Array.isArray(locs.data) || !Array.isArray(ms.data)) {
+          throw new Error("Work order supporting records unavailable");
+        }
+        nextLocations = locs.data;
+        nextMembers = ms.data;
+      }
+      if (current !== request.current) return;
+      setOrders(rows.map((r) => ({ ...r, assignee_name: r.assigned_to ? names[r.assigned_to] || "Assigned team member" : "Unassigned" })));
+      setLocations(nextLocations);
+      setMembers(nextMembers);
+      setReadState("ready");
+    } catch {
+      if (current === request.current) setReadState("failed");
     }
   }
 
   useEffect(() => {
     if (!loading && company && allowed) load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed]);
 
   async function save(e) {
     e.preventDefault();
@@ -138,6 +164,9 @@ export default function WorkOrdersPage() {
       </div>
     );
   }
+
+  if (readState === "loading") return <p role="status">Loading work orders…</p>;
+  if (readState === "failed") return <div role="alert">Work orders or supporting records could not load. <button type="button" onClick={load}>Retry</button></div>;
 
   // Depth (D-WT-29): triage derived on the client from the rows the
   // load above already returned — no query, insert, or save changes.
