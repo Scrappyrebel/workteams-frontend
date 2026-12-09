@@ -229,14 +229,11 @@ check("proof policy tolerant read (absence = required)", PP, (s) =>
 check("override requires a persisted reason", OV, (s) =>
   s.includes("shift_proof_overrides") && s.includes("cleanReason") &&
   s.includes("proof_override_used: true"));
-check("completion accepts a persisted override per kind", CC, (s) =>
+check("completion accepts a persisted override only after finishing time", CC, (s) =>
   s.includes("shift_proof_overrides") && s.includes('overrideKinds.has("walkthrough")') &&
-  s.includes('overrideKinds.has("book")') && s.includes("proof_override_used"));
-check("override survives validate-only preflight", CC, (s) =>
-  s.includes("verified.walkthrough = videoStored || overrideKinds.has(\"walkthrough\")") &&
-  s.includes("verified.book = bookStored || overrideKinds.has(\"book\")") &&
-  s.includes("!overrideKinds.has(\"book\")") &&
-  s.includes("if (!overrideError) overrideKinds = new Set"));
+  s.includes('overrideKinds.has("book")') && s.includes("proof_override_used") &&
+  s.includes("if (!validateOnly && !overrideError)"));
+
 check("employee override control with required reason", C, (s) =>
   s.includes("I can't upload this") && s.includes("Save override reason") &&
   s.includes('"/api/time/clock-out/override"') && s.includes("renderProofOverride"));
@@ -276,3 +273,7 @@ console.log("\nAll end-of-shift proof guards passed.");
   assert.match(endShift, /const path = \`\$\{companyId\}\/\$\{entryId\}\/book-/, "book object path is entry-scoped and cannot carry into another shift");
   console.log("ok - failed book upload override preserves the original entry-scoped photo for retry");
 }
+
+
+
+
