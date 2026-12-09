@@ -23,6 +23,18 @@ const C = "components/EndShiftProof.js";
 const T = "app/app/[companyId]/time/page.js";
 const CO = "app/api/time/clock-out/route.js";
 const CC = "app/api/time/clock-out/complete/route.js";
+const OI = "lib/clockout-intent.mjs";
+
+// 0. A blocked online proof attempt preserves its original time and identity.
+check("durable clock-out intent module", OI, (s) =>
+  s.includes("createClockOutIntent") && s.includes("saveClockOutIntent") &&
+  s.includes("readClockOutIntent") && s.includes("clearClockOutIntent"));
+check("proof retry reuses original clock-out intent", T, (s) =>
+  s.includes("createClockOutIntent") && s.includes("intent.punchId") &&
+  s.includes("intent.tappedAtMs") && s.includes("saveClockOutIntent"));
+check("outbox accepts original ID/time for idempotent retry", "lib/punch-outbox.mjs", (s) =>
+  s.includes("intent.id || newPunchId()") && s.includes("intent.tappedAtMs") &&
+  s.includes("receipts.has(intent.id)"));
 
 // 1. MediaRecorder live capture exists.
 check("MediaRecorder live capture", C, (s) => s.includes("new MediaRecorder("));
