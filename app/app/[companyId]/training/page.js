@@ -15,11 +15,21 @@ import {
   progressSummary,
   searchCourses,
   summarizeMyTraining,
+  latestCertificationsByCourse,
+  readCatalogRows,
+  readCatalogBatches,
 } from "../../../../lib/training-index.mjs";
 
 const CATEGORY_LABELS = { cleaning: "Cleaning courses", business: "Business & management" };
 
 export default function TrainingCenterPage() {
+  const params=useParams();
+  const {company,member,loading}=useCompany();
+  if(loading||!company||!member||company.id!==params.companyId)return <p role="status">Loading training…</p>;
+  return <ScopedTrainingCenter key={JSON.stringify([company.id,member.id,member.role])}/>;
+}
+
+function ScopedTrainingCenter() {
   const params = useParams();
   const companyId = params.companyId;
   const { member } = useCompany();
@@ -34,7 +44,7 @@ export default function TrainingCenterPage() {
   const [pending, setPending] = useState(true);
   const [retry, setRetry] = useState(0);
   const [scope, setScope] = useState("");
-  const currentScope = JSON.stringify([companyId, member?.id]);
+  const currentScope = JSON.stringify([companyId, member?.id, member?.role]);
   useEffect(() => {
     let active = true;
     setPending(true);
@@ -43,20 +53,17 @@ export default function TrainingCenterPage() {
     if (!member) return;
     (async () => {
       const sb = supabase();
-      const [catalog, certificates, registrations] = await Promise.all([
-        sb.from("training_courses").select("*").eq("is_active", true).order("category").order("sort_order"),
-        sb.from("training_certifications").select("course_id, issued_at, expires_at").eq("company_id", companyId).eq("member_id", member.id),
-        sb.from("training_enrollments").select("id, course_id, status, current_step, started_at, completed_at").eq("company_id", companyId).eq("member_id", member.id).order("started_at", { ascending: false }),
+      const [catalog, certificates, rows] = await Promise.all([
+        readCatalogRows(()=>sb.from("training_courses").select("*",{count:"exact"}).eq("is_active", true).order("category").order("sort_order").order("id")),
+        readCatalogRows(()=>sb.from("training_certifications").select("id, course_id, issued_at, expires_at",{count:"exact"}).eq("company_id", companyId).eq("member_id", member.id).order("id")),
+        readCatalogRows(()=>sb.from("training_enrollments").select("id, course_id, status, current_step, started_at, completed_at",{count:"exact"}).eq("company_id", companyId).eq("member_id", member.id).order("started_at", { ascending: false }).order("id")),
       ]);
-      if (catalog.error || certificates.error || registrations.error) throw new Error("Training read failed");
-      const rows = registrations.data || [];
-      const steps = rows.length ? await sb.from("training_step_progress").select("enrollment_id, status").in("enrollment_id", rows.map(row => row.id)) : {data: []};
-      if (steps.error) throw steps.error;
+      const steps=await readCatalogBatches(rows.map(row=>row.id),batch=>sb.from("training_step_progress").select("id, enrollment_id, status",{count:"exact"}).in("enrollment_id",batch).order("id"));
       if (!active) return;
-      setCourses(catalog.data || []);
-      setCerts(certificates.data || []);
+      setCourses(catalog);
+      setCerts(certificates);
       setEnrollments(rows);
-      setStepCounts(countStepsByEnrollment(steps.data || []));
+      setStepCounts(countStepsByEnrollment(steps));
       setMyLoaded(true);
       setScope(currentScope);
     })().catch(() => { if (active) setLoadError(true); })
@@ -68,8 +75,7 @@ export default function TrainingCenterPage() {
   if (pending || scope !== currentScope) return <p>Loading training…</p>;
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
-  const certByCourse = {};
-  for (const c of certs) certByCourse[c.course_id] = c;
+  const certByCourse = latestCertificationsByCourse(certs);
   const enrByCourse = enrollmentByCourse(enrollments);
   const courseById = {};
   for (const c of courses) courseById[c.id] = c;
