@@ -126,9 +126,9 @@ test("triage depth: filters, ageing, stored facts, show-more", () => {
     "📍 {a.location_name}",
     "Responded by {names[a.acknowledged_by]}",
     "const [limit, setLimit] = useState(50);",
-    ".limit(limit)",
+    "readEmergencyLogWindow",
     "Show more alerts",
-    "alerts.length === limit",
+    "alerts.length < totalAlerts",
   ]) {
     assert.ok(page.includes(needle), `triage depth present: ${needle}`);
   }
@@ -149,7 +149,7 @@ test("assignment + resolution record alongside, never gating acknowledge", () =>
     "Resolution note (optional — what was done)",
     "Mark resolved",
     "✅ Resolved ",
-    "eventsOk && canAck && !resolvedEvent",
+    "eventsOk && !loadError && canAck && !resolvedEvent",
     '.from("team_directory")',
     '["owner", "admin", "supervisor"].includes(m.role)',
   ]) {
@@ -213,3 +213,5 @@ test("lib helpers: status, ageing, filtering behave as specified", () => {
   ];
   assert.equal(latestEventByAlert(evs, "assigned").get("1").assignee_member_id, "m2");
 });
+
+await import("./check-emergency-log-read.mjs");
