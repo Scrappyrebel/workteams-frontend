@@ -256,7 +256,7 @@ console.log("\nAll end-of-shift proof guards passed.");
 // The override is an audit exception, not permission to delete or replace
 // the failed photo, and the vault must never be reusable by another shift.
 {
-  const endShift = readFileSync(new URL("../components/EndShiftProof.js", import.meta.url), "utf8");
+  const endShift = fs.readFileSync(new URL("../components/EndShiftProof.js", import.meta.url), "utf8");
   const overrideStart = endShift.indexOf("async function saveProofOverride");
   const overrideEnd = endShift.indexOf("function renderProofOverride", overrideStart);
   assert.ok(overrideStart >= 0 && overrideEnd > overrideStart, "per-kind proof override function is present");
