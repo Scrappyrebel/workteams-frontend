@@ -18,6 +18,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createPunchOutbox, createMemoryStorage } from "../lib/punch-outbox.mjs";
+import { createClockOutIntent, readClockOutIntent, saveClockOutIntent, clearClockOutIntent } from "../lib/clockout-intent.mjs";
 
 const TAPPED = Date.parse("2026-11-11T15:00:00Z");
 const baseIntent = {
@@ -223,6 +224,48 @@ function makeOutbox(storage, server, extra = {}) {
   assert.ok(lib.includes("indexedDB"), "durable storage is IndexedDB-backed");
   assert.ok(lib.includes("storage.put"), "the outbox persists through its storage adapter");
   console.log("ok - time page is wired through the outbox");
+}
+
+// 8. A blocked online proof attempt keeps its original timestamp and ID
+// outside the server clock-out record, then the same durable punch is sent
+// after proof succeeds. A page kill before cleanup must not duplicate it.
+{
+  const local = new Map();
+  const browserStorage = {
+    getItem: (key) => local.get(key) ?? null,
+    setItem: (key, value) => local.set(key, String(value)),
+    removeItem: (key) => local.delete(key),
+  };
+  const intent = createClockOutIntent({
+    companyId: "company-1", memberId: "member-1", entryId: "entry-1",
+    punchId: "original-online-attempt", tappedAtMs: TAPPED,
+  });
+  saveClockOutIntent(browserStorage, intent);
+  assert.deepEqual(readClockOutIntent(browserStorage, "company-1", "member-1", "entry-1"), intent);
+
+  const storage = createMemoryStorage();
+  const server = fakeClockOutServer();
+  const { outbox, delivered } = makeOutbox(storage, server);
+  const punch = await outbox.enqueue({
+    ...baseIntent, id: intent.punchId, tappedAtMs: intent.tappedAtMs,
+  });
+  assert.equal(punch.id, intent.punchId);
+  assert.equal(punch.tappedAtMs, TAPPED);
+  await outbox.drainOnce();
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].punch.id, intent.punchId);
+  assert.equal(delivered[0].punch.tappedAtMs, TAPPED);
+  assert.equal(server.state.closes, 1);
+  // Replaying the same intent after a page kill reconciles the saved receipt.
+  const replay = makeOutbox(storage, server).outbox;
+  await replay.load();
+  const same = await replay.enqueue({ ...baseIntent, id: intent.punchId, tappedAtMs: TAPPED });
+  assert.equal(same.status, "delivered");
+  assert.equal(server.state.closes, 1);
+  clearClockOutIntent(browserStorage, "company-1", "member-1", "entry-1");
+  assert.equal(readClockOutIntent(browserStorage, "company-1", "member-1", "entry-1"), null);
+  outbox.stop(); replay.stop();
+  console.log("ok - blocked online attempt preserves original ID/time and replays exactly once");
 }
 
 console.log("\nPunch outbox drill passed: stored first, delivered exactly once, never wedged, never silent.");
