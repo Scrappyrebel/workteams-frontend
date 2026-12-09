@@ -205,8 +205,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 
   // Rehydrate the audited recovery status after refresh/reopen. This only
   // restores the manager-visible status; it never marks a missing online
-  // photo or video as verified proof. The original capture remains in the
-  // entry-scoped vault until a verified storage receipt succeeds.
+  // photo or video as verified proof. The original capture remains in the entry-scoped vault until a verified storage receipt succeeds.
   useEffect(() => {
     if (hasExistingBookOverride) {
       bookOverrideSavedRef.current = true;
