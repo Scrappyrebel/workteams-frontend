@@ -15,6 +15,10 @@ The following paths and their direct dependencies require owner authorization be
 
 ## Evidence, location, routing, and security
 
+- components/EndShiftProof.js — separate video/book state, failed-upload recovery, overrides, and timers.
+- lib/media-vault.mjs — entry-scoped durable media queue for pending video and book captures.
+- lib/clockout-intent.mjs — entry-scoped original finishing-attempt identity and timestamp.
+
 - app/app/[companyId]/comm-book/**
 - lib/no-book-proof.js
 - app/api/locations/geofence-check/route.js
