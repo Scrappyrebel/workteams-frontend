@@ -229,3 +229,21 @@ test("rolling two-month window, chunked loads, honest failure", () => {
   // error instead of reading data alone.
   assert.ok(!page.includes("const { data } = await sb\n      .from(\"shifts\")"), "no silent data-only load remains");
 });
+
+
+// W7 first-navigation zero-flash regression (2026-11-30).
+test("first window must settle before counts render; failed reads never show zero", () => {
+  const page = read(PAGE);
+  const gate = page.indexOf("if (!windowEnd && !loadError)");
+  assert.ok(gate > -1 && gate < page.indexOf("const seriesMap = new Map()"));
+  assert.match(page.slice(gate, gate + 180), /Loading…/);
+  assert.match(page, /const \[windowEnd, setWindowEnd\] = useState\(null\)/);
+  assert.equal(page.split("setWindowEnd(end)").length - 1, 1);
+  assert.match(page, /if \(!windowEnd\) setLoadError\(null\)/);
+  assert.match(page, /await loadWindow\(upto, base\)/);
+  assert.match(page, /catch \{\s*setLoadError\("The load failed\. Please try again\."\)/);
+  assert.ok(page.includes('On repeat{loadError ? "" : ` (${seriesList.length})`}'));
+  assert.ok(page.includes('One-time shifts{loadError ? "" : ` (${oneOffs.length})`}'));
+  assert.match(page, /loadError \? null : <p[^>]*>Nothing repeating right now\./);
+  assert.match(page, /loadError \? null : <p[^>]*>No one-time shifts scheduled\./);
+});
