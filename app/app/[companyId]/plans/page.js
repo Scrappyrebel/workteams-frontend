@@ -48,6 +48,11 @@ export default function PlansPage() {
   // Stripe subscription ID is never sent to the browser.
   const hasSubscription = !!billing?.subscription_status && billing.subscription_status !== "none";
   const status = billing?.subscription_status || "none";
+  // Owner exemption (Wendy, 2026-11-16): a complimentary company — the
+  // product owner's own — is on the owner plan (Pro Plus). It has no
+  // subscription to manage, cancel, or pay for, whatever an old
+  // trial's leftover subscription_status says.
+  const isComplimentary = !!(billing?.is_complimentary ?? company?.is_complimentary);
 
   // A tier picked on the home page / signup is remembered on this
   // device; when this company's owner has no subscription yet, arm
@@ -74,7 +79,7 @@ export default function PlansPage() {
     if (!company?.id) return;
     supabase()
       .from("companies")
-      .select("tier,subscription_status")
+      .select("tier,subscription_status,is_complimentary")
       .eq("id", company.id)
       .single()
       .then(({ data }) => setBilling(data));
@@ -204,11 +209,13 @@ export default function PlansPage() {
       <p className="eyebrow">PLANS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Choose your tier</h2>
       <p style={{ color: "var(--muted)" }}>
-        {hasSubscription
-          ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
-          : "Pick a tier to subscribe — your trial starts right here on this page, and your card is added here too."}
+        {isComplimentary
+          ? "Your company is on the owner plan — Pro Plus. Everything is included, and there is no subscription or card to manage."
+          : hasSubscription
+            ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
+            : "Pick a tier to subscribe — your trial starts right here on this page, and your card is added here too."}
       </p>
-      {!hasSubscription && (
+      {!isComplimentary && !hasSubscription && (
         <p style={{
           background: "var(--primary-bg)",
           border: "1px solid var(--primary)",
@@ -222,7 +229,7 @@ export default function PlansPage() {
           See our <Link href="/terms">Terms</Link> for details.
         </p>
       )}
-      {isOwner && hasSubscription && (
+      {isOwner && !isComplimentary && hasSubscription && (
         <section className="panel" style={{ padding: 20, marginTop: 16, textAlign: "center" }}>
           <h3 style={{ margin: "0 0 8px" }}>Billing</h3>
           {billingNotice && <p role="status" style={{ fontWeight: 700 }}>{billingNotice}</p>}
@@ -263,7 +270,7 @@ export default function PlansPage() {
           )}
         </section>
       )}
-      {isOwner && hasSubscription && status === "active" && (
+      {isOwner && !isComplimentary && hasSubscription && status === "active" && (
         cancelInfo?.cancelAtPeriodEnd ? (
           <p style={{ color: "var(--muted)", marginTop: 12 }}>
             Subscription ends {periodEndDate()}. You keep full access until then.
@@ -286,7 +293,7 @@ export default function PlansPage() {
         )
       )}
 
-      {homePick && !hasSubscription && TIERS[homePick] && (
+      {!isComplimentary && homePick && !hasSubscription && TIERS[homePick] && (
         <p role="status" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", marginTop: 16, fontSize: "0.92rem" }}>
           🎁 You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start your trial.
         </p>
@@ -295,12 +302,14 @@ export default function PlansPage() {
       <div className="portal-grid" style={{ marginTop: 20 }}>
         {Object.keys(TIERS).map((key) => {
           const t = TIERS[key];
-          const isCurrent = tier === key;
+          const isCurrent = isComplimentary ? key === "pro" : tier === key;
           // "Current" means actually paying for it. An unpaid company sits on
           // the default Starter tier without a subscription — show that
-          // honestly instead of "CURRENT".
-          const isPaidCurrent = hasSubscription && isCurrent;
-          const isDefaultTier = !hasSubscription && isCurrent;
+          // honestly instead of "CURRENT". A complimentary (owner) company
+          // is current on Pro — its owner plan, Pro Plus — by exemption,
+          // not by payment.
+          const isPaidCurrent = (hasSubscription || isComplimentary) && isCurrent;
+          const isDefaultTier = !isComplimentary && !hasSubscription && isCurrent;
           return (
             <div
               className="portal-card"
@@ -318,7 +327,13 @@ export default function PlansPage() {
                   <li key={f} style={{ marginBottom: 6 }}>{f}</li>
                 ))}
               </ul>
-              {isOwner ? (
+              {isComplimentary ? (
+                <p style={{ color: "var(--muted)", fontSize: "0.88rem" }}>
+                  {isCurrent
+                    ? "This is your plan — the owner plan (Pro Plus). Everything is included."
+                    : "Included in your owner plan — Pro Plus covers every tier."}
+                </p>
+              ) : isOwner ? (
                 hasSubscription ? (
                   isCurrent ? (
                     <p style={{ color: "var(--muted)", fontSize: "0.88rem" }}>This is your current plan.</p>
