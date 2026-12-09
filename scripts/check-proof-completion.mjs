@@ -125,10 +125,16 @@ function requestOut(offlineAtTap=false){return new Request('https://workteams.te
 }
 const page=readFileSync(new URL('../app/app/[companyId]/time/page.js',import.meta.url),'utf8');
 const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function finalizeProofUpload'));
-for(const [offline,video,photo,expected] of [[false,false,false,0],[false,true,false,0],[false,true,true,1],[true,false,false,1]]){
+for(const [offline,videoAccepted,bookAccepted,expected] of [
+ [false,false,false,0],
+ [false,true,false,0],
+ [false,true,true,1],
+ [false,true,'saved-book-override',1],
+ [true,false,false,1],
+]){
  const storage=createMemoryStorage();const box=createPunchOutbox({storage,canSend:()=>false,send:async()=>{},drainIntervalMs:0,now:()=>Date.parse('2026-11-24T14:00:00.000Z')});
  const invoke=new Function('open','company','member','locations','proofRef','navigator','proofRequired','setProofNotice','document','setBusy','setLastShiftLength','ensureOutbox','clockedOutEntryIdRef','setProofEntry','getPosition','alert',clickSource+';return clockOut')(
- {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasVerifiedVideo:()=>video,hasVerifiedPhoto:()=>photo}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},()=>{},async()=>null,error=>{throw Error(error)});
+ {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasAcceptedVideoProof:()=>videoAccepted,hasAcceptedBookProof:()=>Boolean(bookAccepted)}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},()=>{},async()=>null,error=>{throw Error(error)});
  await invoke();assert.equal(box.snapshot().records.length,expected);if(expected)assert.equal(box.snapshot().records[0].offlineAtTap,offline);box.stop();
 }
 console.log('ok - actual online/offline click and server routes preserve durable punches, reject missing/override proof, inspect partial uploads read-only and replay once');
