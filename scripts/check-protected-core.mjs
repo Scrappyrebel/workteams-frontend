@@ -33,17 +33,18 @@ function matches(pattern,file) {
 function isProtected(file) {
   return protectedPaths.some((pattern)=>matches(pattern,file)) || enforcementPaths.some((pattern)=>matches(pattern,file));
 }
-function hasOwnerApproval(body="") {
-  return /^PROTECTED_CORE_APPROVAL:\s*OWNER-REVIEWED\s*$/m.test(body);
+function hasOwnerApproval(body="",author="") {
+  return author === "Scrappyrebel" && /^PROTECTED_CORE_APPROVAL:\s*OWNER-REVIEWED\s*$/m.test(body);
 }
-export function evaluateProtectedChanges(changedFiles,body="",bootstrapFiles=[]) {
+export function evaluateProtectedChanges(changedFiles,body="",bootstrapFiles=[],author="") {
   const protectedChanges = changedFiles.filter((file)=>isProtected(file) && !bootstrapFiles.includes(file));
-  return {allowed:protectedChanges.length===0 || hasOwnerApproval(body),protectedChanges};
+  return {allowed:protectedChanges.length===0 || hasOwnerApproval(body,author),protectedChanges};
 }
 function selfTest() {
   if (!evaluateProtectedChanges(["app/company/new-department/page.tsx"]).allowed) throw new Error("Unrelated expansion was incorrectly blocked.");
   if (evaluateProtectedChanges(["app/api/time/**"]).allowed) throw new Error("Unauthorized protected change was incorrectly allowed.");
-  if (!evaluateProtectedChanges(["app/api/time/**"],"PROTECTED_CORE_APPROVAL: OWNER-REVIEWED").allowed) throw new Error("Owner-reviewed protected change was incorrectly blocked.");
+  if (evaluateProtectedChanges(["app/api/time/**"],"PROTECTED_CORE_APPROVAL: OWNER-REVIEWED").allowed) throw new Error("Unattributed approval marker was incorrectly accepted.");
+  if (!evaluateProtectedChanges(["app/api/time/**"],"PROTECTED_CORE_APPROVAL: OWNER-REVIEWED",[],"Scrappyrebel").allowed) throw new Error("Owner-reviewed protected change was incorrectly blocked.");
   if (evaluateProtectedChanges(["scripts/check-protected-core.mjs"]).allowed) throw new Error("Enforcement change bypass was incorrectly allowed.");
   if (!evaluateProtectedChanges(["scripts/check-protected-core.mjs"],"",["scripts/check-protected-core.mjs"]).allowed) throw new Error("Bootstrap file was incorrectly blocked.");
   console.log("workteams-frontend protected-core policy self-test passed.");
@@ -65,7 +66,7 @@ if(args.has("--self-test")) selfTest();
 if(args.has("--base")) {
   const index=process.argv.indexOf("--base"); const base=process.argv[index+1];
   if(!base) throw new Error("--base requires a commit SHA.");
-  const diff=changedFiles(base); const result=evaluateProtectedChanges(diff.files,process.env.PR_BODY||"",diff.bootstrapFiles);
+  const diff=changedFiles(base); const result=evaluateProtectedChanges(diff.files,process.env.PR_BODY||"",diff.bootstrapFiles,process.env.PR_AUTHOR||"");
   if(!result.allowed) {
     console.error("Protected core change rejected.");
     for(const file of result.protectedChanges) console.error("- "+file);
