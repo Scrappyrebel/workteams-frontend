@@ -21,7 +21,25 @@ const protectedPaths = [
   "middleware.js",
   "supabase/**"
 ];
-const enforcementPaths = [".github/CODEOWNERS",".github/workflows/protected-core.yml",".github/workflows/protected-core-enforcement.yml","scripts/check-protected-core.mjs","docs/PROTECTED_CORE_INVENTORY.md"];
+const enforcementPaths = [
+  ".github/CODEOWNERS",".github/workflows/protected-core.yml",".github/workflows/protected-core-enforcement.yml",
+  "scripts/check-protected-core.mjs","docs/PROTECTED_CORE_INVENTORY.md",
+  "scripts/check-protected-clock.mjs",
+  "scripts/check-protected-video.mjs",
+  "scripts/check-end-shift-proof.js",
+  "scripts/check-proof-completion.mjs",
+  "scripts/check-workteams-proof-receipt.mjs",
+  "scripts/check-punch-outbox.mjs",
+  "scripts/check-punch-recovery.mjs",
+  "scripts/check-offline-shift-repair.mjs",
+  "scripts/check-timestamp-review.mjs",
+  "scripts/check-time-evidence-policy.mjs",
+  "scripts/check-offline-clock.mjs",
+  "scripts/check-geofence-location.mjs",
+  "scripts/check-geofence-toggle.mjs",
+  "scripts/check-ios-video-integrity.mjs",
+  "scripts/check-workteams-comm-book-photo.mjs"
+];
 
 function matches(pattern,file) {
   if (pattern.endsWith("/**")) {
