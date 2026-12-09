@@ -8,6 +8,7 @@
 // matches, the page says so and points to the Training Center and to a
 // manager — never a dead end, never a silent empty list.
 
+import FieldPractice from "../../../../components/FieldPractice";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -81,6 +82,7 @@ export default function AskQuestionPage() {
     <div>
       <p className="eyebrow">ASK A QUESTION</p>
       <h2 style={{ fontSize: "1.8rem" }}>Find an answer in your training</h2>
+      <FieldPractice initial="training" question={asked} />
       <p style={{ color: "var(--muted)" }}>
         Type your question. The app searches the training lessons already in
         WorkTeams and takes you straight to the answer — nothing is sent to an

@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -81,6 +82,7 @@ export default function TrainingCenterPage() {
     <div>
       <p className="eyebrow">TRAINING CENTER</p>
       <h2 style={{ fontSize: "1.8rem" }}>Training Academy</h2>
+      <FieldPractice initial="training" />
       <p style={{ color: "var(--muted)" }}>
         Every course follows the full 11-step path: reading, visuals, worked examples,
         practice exercises, scenario exercises, exams, practical, evidence, and manager approval.

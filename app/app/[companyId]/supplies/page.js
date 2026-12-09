@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -873,6 +874,7 @@ export default function SuppliesPage() {
             ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
           </p>
         )}
+        <FieldPractice initial="stock" />
         {invReady && mine.length > 0 && (
           <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
             <h3 style={{ marginTop: 0 }}>Checked out to you</h3>
@@ -953,6 +955,7 @@ export default function SuppliesPage() {
           ⚠️ {lowStock.length} item{lowStock.length === 1 ? "" : "s"} at or below reorder level
         </p>
       )}
+      <FieldPractice initial="stock" />
       {invReady && needsAttention.length > 0 && (
         <p style={{ color: "#9a6a00", fontWeight: 700 }}>
           🔧 {needsAttention.length} item{needsAttention.length === 1 ? "" : "s"} need{needsAttention.length === 1 ? "s" : ""} repair or {needsAttention.length === 1 ? "is" : "are"} broken
