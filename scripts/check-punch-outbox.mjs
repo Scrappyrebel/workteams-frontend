@@ -1,3 +1,4 @@
+Owner-authorized St. Joseph incident coverage is required on every protected run.
 // Build-blocking drill for the clock-punch delivery guarantee.
 //
 // The Protected Core Baseline guards used to check only the SHAPE of the
