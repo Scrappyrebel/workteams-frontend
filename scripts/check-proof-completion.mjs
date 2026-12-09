@@ -63,6 +63,15 @@ function multipart(t){const path=normalPath+'.parts.json',base=normalPath,bytes=
 {
  const t=setup(),{path,index}=multipart(t);index.mimeType='video/mp4';t.objects.set(path,{bytes:new TextEncoder().encode(JSON.stringify(index))});await check(t,409,'declared container must match stored video');
 }
+// Cross-type proof substitution must never pass: a valid book photo
+// cannot satisfy walkthrough video, and a valid video cannot satisfy book.
+{
+ const t=setup({video:true,book:true});t.tables.shift_videos=[];book(t);await check(t,409,"book photo cannot satisfy walkthrough video");
+}
+{
+ const t=setup({video:true,book:true});t.tables.comm_book.push({id:"wrong-kind",company_id:"company",member_id:"worker",time_entry_id:"entry",photo_url:null});await check(t,409,"video cannot satisfy Communication Book photo");
+}
+
 function book(t,bytes=Uint8Array.from([0xff,0xd8,0xff,1,2])){t.tables.comm_book.push({id:'book',company_id:'company',member_id:'worker',time_entry_id:'entry',photo_url:photoPath});t.objects.set(photoPath,{bytes});}
 {
  const t=setup({video:false,book:true});book(t);await check(t,200,'saved image is scoped and readable');
