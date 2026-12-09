@@ -1156,6 +1156,8 @@ export default function TimeClockPage() {
             enableBook={proofFeatureEnabled(company, "book")}
             requireVideo={proofRequired(company, "walkthrough", evidenceLocation)}
             requireBook={proofRequired(company, "book", evidenceLocation)}
+            hasExistingVideoOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "walkthrough" && typeof o.reason === "string" && o.reason.trim())}
+            hasExistingBookOverride={(overridesByEntry[evidenceEntry.id] || []).some((o) => o.proof_kind === "book" && typeof o.reason === "string" && o.reason.trim())}
           />
         </section>
       )}
