@@ -237,6 +237,11 @@ check("completion accepts a persisted override only after finishing time", CC, (
 check("employee override control with required reason", C, (s) =>
   s.includes("I can't upload this") && s.includes("Save override reason") &&
   s.includes('"/api/time/clock-out/override"') && s.includes("renderProofOverride"));
+check("audited override rehydrates without becoming online proof", C, (s) =>
+  s.includes("hasExistingBookOverride") &&
+  s.includes("setBookOverrideStatus(\"saved\")") &&
+  s.includes("The original capture remains in the entry-scoped vault") &&
+  s.includes("return photoSavedRef.current;"));
 check("migration 052 defaults + override table + existing companies on", MIG, (s) =>
   s.includes("alter column require_walkthrough_video set default true") &&
   s.includes("alter column require_book_photo set default true") &&
@@ -273,6 +278,10 @@ console.log("\nAll end-of-shift proof guards passed.");
   assert.match(endShift, /const path = \`\$\{companyId\}\/\$\{entryId\}\/book-/, "book object path is entry-scoped and cannot carry into another shift");
   console.log("ok - failed book upload override preserves the original entry-scoped photo for retry");
 }
+
+
+
+
 
 
 
