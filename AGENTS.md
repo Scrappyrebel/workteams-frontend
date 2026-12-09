@@ -22,3 +22,20 @@ CURRENT UPDATE: Month Day, Year — H:MM AM/PM CST or CDT
 - Preserve operational owner/employee tools and live customer records. Public subscription/marketing surfaces for unfinished commercial features must retain **UNDER CONSTRUCTION — Available at a Later Date** until individually accepted and approved; private operating screens remain functional.
 - Build commercial capabilities for nationwide companies, per-company roles, mobile access, and supported subscription configurations. Avoid single-company hardcoding unless the owner expressly directs an isolated exception.
 - Reconcile current main, other open PRs and production first. Keep CI/security gates, avoid needless paid builds, and prepare complete copy-paste handoffs before chats grow long.
+
+
+## PERMANENT PROTECTED-CORE AUTHORITY — WENDY AND SEBASTIAN ONLY (December 9, 2026)
+
+This directive is non-negotiable and applies to ChatGPT Work, Codex, automation, developers, auditors, and every other agent operating in this repository.
+
+- **Wendy is the sole owner authority and the only person who may override Sebastian.**
+- **Sebastian is the sole responsible lead for protected-core work.** All protected-core investigation, guidance, approval, repair, release, migration, rollback, and protection changes must follow Sebastian's rules and explicit direction.
+- ChatGPT Work must never aggressively push, directly modify, bypass, replace, weaken, disable, or work around protected-core code, tests, branch rules, migrations, validation, audit controls, deployment controls, or production data.
+- Work may inspect and report on protected areas, but it must not change them without Sebastian's explicit approval. Silence, a general expansion request, an audit request, a deadline, or available repository access is not approval.
+- Robin, Candy, Callie, auditors, helpers, and other agents have no authority to approve or perform protected-core changes. They may report findings to Sebastian.
+- All permitted changes must use a reviewed pull request, pass every required protected regression and production gate, preserve production data, and receive Sebastian's approval before merge or deployment. No direct pushes, force pushes, bypasses, emergency skips, test weakening, or protection-rule changes.
+- Ordinary feature expansion must stop at the protected boundary. If an expansion touches or could indirectly affect protected functionality, Work must pause that portion and escalate to Sebastian.
+
+Protected core includes clock-in/out, original device timestamps, offline queues, punch channels, active shifts, timers, GPS/geofencing, schedules, walkthrough videos, Communication Book pictures, proof requirements and exceptions, media uploads/storage/retention, payroll/timekeeping records, audit trails, authentication, RLS/customer isolation, protected database functions and migrations, release gates, deployment controls, rollback controls, and repository protection settings.
+
+Memory or written instructions are policy reminders, not the security boundary. Repository permissions, non-bypassable branch protection, required checks, required review, CODEOWNERS where supported, production access controls, and audit monitoring must remain enabled. If policy and technical access differ, use the more restrictive rule and notify Sebastian and Wendy.
