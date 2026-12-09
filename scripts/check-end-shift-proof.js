@@ -246,3 +246,24 @@ if (failures.length) {
 console.log("\nAll end-of-shift proof guards passed.");
 
 
+
+
+// St. Joseph failed-book-upload recovery: selecting "I can't upload this
+// book photo" must preserve the original entry-scoped capture for retry.
+// The override is an audit exception, not permission to delete or replace
+// the failed photo, and the vault must never be reusable by another shift.
+{
+  const endShift = readFileSync(new URL("../components/EndShiftProof.js", import.meta.url), "utf8");
+  const overrideStart = endShift.indexOf("async function saveProofOverride");
+  const overrideEnd = endShift.indexOf("function renderProofOverride", overrideStart);
+  assert.ok(overrideStart >= 0 && overrideEnd > overrideStart, "per-kind proof override function is present");
+  const override = endShift.slice(overrideStart, overrideEnd);
+  assert.match(override, /kind, reason/, "override submits the proof kind and audited reason");
+  assert.match(override, /companyId, entryId/, "override is tied to the current shift");
+  assert.doesNotMatch(override, /vaultRemove|setPhotoFile\(null\)|clear.*photo/i, "book override does not delete or replace the queued capture");
+  assert.match(endShift, /vaultGet\(entryId, "photo"\)/, "failed book photo is recovered only for the current entry");
+  assert.match(endShift, /await uploadPhoto\(file\)/, "reconnection retries the original book file through the normal upload path");
+  assert.match(endShift, /vaultRemove\(entryId, "photo"\)/, "the queued photo is removed only after verified upload/receipt");
+  assert.match(endShift, /const path = \`\$\{companyId\}\/\$\{entryId\}\/book-/, "book object path is entry-scoped and cannot carry into another shift");
+  console.log("ok - failed book upload override preserves the original entry-scoped photo for retry");
+}
