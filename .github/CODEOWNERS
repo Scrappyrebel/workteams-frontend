@@ -20,3 +20,6 @@
 /.github/workflows/protected-core-enforcement.yml @Scrappyrebel
 /scripts/check-protected-core.mjs @Scrappyrebel
 /docs/PROTECTED_CORE_INVENTORY.md @Scrappyrebel
+/lib/clockout-intent.mjs @Scrappyrebel
+/components/EndShiftProof.js @Scrappyrebel
+/lib/media-vault.mjs @Scrappyrebel
