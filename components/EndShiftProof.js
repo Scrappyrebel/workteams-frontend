@@ -43,7 +43,7 @@ function extForMime(mime) {
 //   time entry for manager review.
 // Exposes via ref: hasPendingUploads(), waitForUploads().
 const EndShiftProof = forwardRef(function EndShiftProof(
-  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded },
+  { companyId, memberId, entryId, locationId, locationName, enableVideo = true, enableBook = true, requireVideo = false, requireBook = false, onProofUploaded, hasExistingBookOverride = false, hasExistingVideoOverride = false },
   ref
 ) {
   // The parent keys this panel by shift. Persistent recovery uses the entry vault.
@@ -203,6 +203,19 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     }
   }
 
+  // Rehydrate persisted audited exceptions after refresh/reopen. The
+  // exception is scoped to this entry and never becomes proof for another shift.
+  useEffect(() => {
+    if (hasExistingBookOverride) {
+      bookOverrideSavedRef.current = true;
+      setBookOverrideStatus("saved");
+    }
+    if (hasExistingVideoOverride) {
+      videoOverrideSavedRef.current = true;
+      setVideoOverrideStatus("saved");
+    }
+  }, [entryId, hasExistingBookOverride, hasExistingVideoOverride]);
+
   function hasPendingUploads() {
     // A FAILED upload needs an explicit Retry; never wait forever on it.
     // A SAVED override satisfies its kind, so it is never "pending".
@@ -224,7 +237,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
       return videoSavedRef.current && !integrityWarningRef.current;
     },
     hasVerifiedPhoto() {
-      return photoSavedRef.current;
+      return photoSavedRef.current || noBookSavedRef.current || bookOverrideSavedRef.current;
     },
     hasStartedVideo() {
       return recState !== "idle" || !!recordingRef.current;
@@ -1038,146 +1051,3 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           <div>
             <p style={{ margin: "0 0 6px", fontWeight: 700 }}>
               ⬆ Uploading walkthrough… {Math.round(uploadProgress * 100)}%
-            </p>
-            <div style={{ background: "var(--border)", borderRadius: 8, height: 14, overflow: "hidden" }}>
-              <div style={{ width: `${Math.round(uploadProgress * 100)}%`, height: "100%", background: "var(--primary)" }} />
-            </div>
-            <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-              Recording stopped automatically at 10 minutes, or when you pressed Finish. Keep this screen open until upload is verified. Offline finishing time can still be saved; online clock-out requires completed proof.
-            </p>
-          </div>
-        )}
-
-        {recState === "uploaded" && videoSaved && (
-          <div style={{ padding: "10px", background: videoIntegrityWarning ? "#fff4e5" : "#e6f4ea", borderRadius: 8, textAlign: "center" }}>
-            {videoIntegrityWarning ? "⚠️ Video stored but NOT approved as complete video proof." :
-              "✅ Walkthrough uploaded and verified in storage (playback still needs checking)."}
-            {locationName ? ` — ${locationName}` : ""}
-            {videoIntegrityWarning && <p role="alert" style={{ color: "#9b2d15", fontWeight: 700 }}>{videoIntegrityWarning}</p>}
-            <br />
-            <button onClick={discardRecording} style={{ marginTop: 8, fontSize: "0.88rem" }}>
-              Record another
-            </button>
-          </div>
-        )}
-
-        {videoError && recState !== "recorded" && (
-          <p style={{ color: "var(--danger)" }}>{videoError}</p>
-        )}
-        {requireVideo && !videoSaved && (recState === "idle" || recState === "recorded") &&
-          renderProofOverride("walkthrough")}
-        {locationName && recState === "idle" && (
-          <p style={{ color: "var(--muted)", fontSize: "0.82rem", margin: "6px 0 0", textAlign: "center" }}>
-            Tagged to {locationName} · up to 10 min
-          </p>
-        )}
-      </div>
-      </>
-      )}
-
-      {enableBook && (
-      <>
-      {/* ---- Communication Book proof ---- */}
-      <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-        <div style={{ fontWeight: 800, marginBottom: 4 }}>
-          📷 Communication book
-          {requireBook && (
-            <span style={{ marginLeft: 8, fontSize: "0.78rem", background: "#b3261e", color: "#fff", borderRadius: 999, padding: "2px 10px", verticalAlign: "middle" }}>
-              REQUIRED
-            </span>
-          )}
-        </div>
-        <p style={{ color: "var(--muted)", fontSize: "0.85rem", margin: "0 0 8px" }}>
-          If this location has a communication book, take its photo. If there is no book, report it instead — no photo is needed.
-        </p>
-        <label style={{ display: "flex", gap: 10, alignItems: "center", padding: "12px 10px", border: "1px solid var(--border)", borderRadius: 8, cursor: "pointer" }}>
-          <input
-            type="checkbox"
-            checked={noBookAtLocation}
-            onChange={(e) => handleNoBookChange(e.target.checked)}
-            disabled={photoState === "uploading" || photoSavedRef.current || noBookStatus === "saving" || noBookStatus === "saved"}
-            style={{ width: 22, height: 22, flexShrink: 0 }}
-          />
-          <strong>No communication book at this location — no photo required</strong>
-        </label>
-        {noBookAtLocation ? (
-          <div style={{ marginTop: 10 }}>
-            {noBookStatus === "saving" && (
-              <p role="status">Saving no-book report for management… You may still clock out.</p>
-            )}
-            {noBookStatus === "saved" && (
-              <p role="status" style={{ color: "var(--primary)", fontWeight: 700 }}>
-                ✓ No communication book reported and saved for this shift. Photo not required.
-              </p>
-            )}
-            {noBookStatus === "error" && (
-              <div role="alert">
-                <p style={{ color: "var(--danger)" }}>{noBookError}</p>
-                <button type="button" onClick={() => void saveNoBookReport()}>
-                  🔁 Retry no-book report
-                </button>
-                <p style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-                  Clock-out time is independent. The report must be saved to finish required proof.
-                </p>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div style={{ marginTop: 12 }}>
-            {photoError && <p style={{ color: "var(--danger)" }}>{photoError}</p>}
-            <input ref={photoRef} type="file" accept="image/*" capture="environment"
-              style={{ display: "none" }}
-              onChange={(e) => handlePhotoFile(e.target.files?.[0] || null)} />
-            {photoState === "idle" && (
-              <button type="button" onClick={() => photoRef.current?.click()}
-                style={{ width: "100%", padding: "14px", fontSize: "1rem", fontWeight: 700 }}>
-                📷 Take book photo
-              </button>
-            )}
-            {photoState === "ready" && (
-              <div>
-                <p style={{ fontWeight: 700 }}>✓ Book photo ready</p>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button type="button" onClick={() => void uploadPhoto()} style={{ flex: 1, padding: "12px", fontWeight: 700 }}>
-                    🔁 Retry upload
-                  </button>
-                  <button type="button" onClick={() => photoRef.current?.click()} style={{ padding: "12px" }}>
-                    Retake
-                  </button>
-                </div>
-              </div>
-            )}
-            {photoState === "uploading" && <p style={{ fontWeight: 700 }}>⬆ Uploading photo…</p>}
-            {photoState === "uploaded" && (
-              <div style={{ padding: "10px", background: "#e6f4ea", borderRadius: 8, textAlign: "center" }}>
-                ✅ Book photo uploaded
-                <div>
-                  <button type="button" onClick={() => { setPhotoFile(null); setPhotoState("idle"); }}
-                    style={{ marginTop: 8, fontSize: "0.88rem" }}>
-                    Take another
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {requireBook && photoState !== "uploaded" && !noBookAtLocation &&
-          renderProofOverride("book")}
-      </div>
-      </>
-      )}
-
-      {done && !hasPendingUploads() && (
-        <p style={{ color: "var(--muted)", fontSize: "0.85rem", marginTop: 10, textAlign: "center" }}>
-          {requireVideo && !videoSaved
-            ? "Walkthrough video still required. A book photo only counts toward the Communication Book."
-            : requireBook && photoState !== "uploaded"
-              ? "Check the Communication Book requirement before clocking out."
-              : "Upload saved. Check the requirements for this shift before clocking out."}
-        </p>
-      )}
-    </div>
-  );
-});
-
-export default EndShiftProof;
