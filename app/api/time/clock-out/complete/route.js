@@ -166,7 +166,7 @@ export async function POST(req) {
         .eq("company_id", companyId)
         .eq("member_id", member.id)
         .eq("time_entry_id", entryId);
-      if (!validateOnly && !overrideError) overrideKinds = new Set((rows || []).filter(r=>typeof r.reason==="string"&&r.reason.trim().length>0).map((r) => r.proof_kind));
+      if (!overrideError) overrideKinds = new Set((rows || []).filter(r=>typeof r.reason==="string"&&r.reason.trim().length>0).map((r) => r.proof_kind));
     }
 
     if (requireVideo) {
@@ -182,7 +182,7 @@ export async function POST(req) {
       if(vid?.video_url&&Number(vid.file_size_bytes)>0&&!String(vid.notes||"").startsWith("VIDEO PROOF NEEDS REVIEW:")){
         try{videoStored=await savedProofExists(sb,"walkthrough",vid.video_url,companyId,member.id,entryId,Number(vid.file_size_bytes));}catch{videoStored=false;}
       }
-      verified.walkthrough = videoStored;
+      verified.walkthrough = videoStored || overrideKinds.has("walkthrough");
       if (!videoStored && !overrideKinds.has("walkthrough") && !inspectOnly) {
         return NextResponse.json(
           { error: "Required walkthrough video has not finished uploading.", pending: "walkthrough" },
@@ -207,8 +207,8 @@ export async function POST(req) {
       if (bookError) throw bookError;
       let bookStored=false;
       if(book?.photo_url){try{bookStored=await savedProofExists(sb,"book",book.photo_url,companyId,member.id,entryId);}catch{bookStored=false;}}
-      verified.book = bookStored;
-      if (!bookStored && validateOnly && !inspectOnly) {
+      verified.book = bookStored || overrideKinds.has("book");
+      if (!bookStored && validateOnly && !inspectOnly && !overrideKinds.has("book")) {
         return NextResponse.json({ error: "Upload the required book photo before clocking out online.", pending: "book" }, { status: 409 });
       }
       if (!bookStored && !validateOnly) {
