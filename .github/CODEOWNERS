@@ -1,0 +1,22 @@
+# Protected operational code requires owner review.
+/app/api/time/** @Scrappyrebel
+/app/app/*/time/** @Scrappyrebel
+/lib/punch-outbox.mjs @Scrappyrebel
+/lib/offline-context.mjs @Scrappyrebel
+/lib/cold-clock-identity.mjs @Scrappyrebel
+/lib/cold-clock-client.mjs @Scrappyrebel
+/scripts/build-cold-clock.mjs @Scrappyrebel
+/public/sw.js @Scrappyrebel
+/app/app/*/comm-book/** @Scrappyrebel
+/lib/no-book-proof.js @Scrappyrebel
+/app/api/locations/geofence-check/route.js @Scrappyrebel
+/lib/location-geofence-validation.mjs @Scrappyrebel
+/lib/workteams-private-b2.mjs @Scrappyrebel
+/lib/workteams-internal-telegram-delivery.mjs @Scrappyrebel
+/middleware.js @Scrappyrebel
+/supabase/** @Scrappyrebel
+/.github/CODEOWNERS @Scrappyrebel
+/.github/workflows/protected-core.yml @Scrappyrebel
+/.github/workflows/protected-core-enforcement.yml @Scrappyrebel
+/scripts/check-protected-core.mjs @Scrappyrebel
+/docs/PROTECTED_CORE_INVENTORY.md @Scrappyrebel
