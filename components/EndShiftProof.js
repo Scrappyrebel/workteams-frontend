@@ -6,7 +6,7 @@ import {uploadWorkTeamsB2Video} from "../lib/workteams-b2-client";
 import { supabase } from "../lib/supabase";
 import { NO_COMMUNICATION_BOOK_NOTE } from "../lib/no-book-proof";
 import { chooseRecorderMimeType, inspectRecordedMp4 } from "../lib/recording-integrity.mjs";
-import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";
+import { vaultGet, vaultRemove } from "../lib/media-vault.mjs";
 
 const MAX_VIDEO_SECONDS = 10 * 60;
 const MAX_ACTIVE_VIDEO_MS = MAX_VIDEO_SECONDS * 1000;
@@ -332,19 +332,11 @@ const EndShiftProof = forwardRef(function EndShiftProof(
             integrityWarningRef.current = warning;
             setVideoIntegrityWarning(warning);
           }
-          // Durable copy FIRST (offline fix, 2026-11-21): the recording
-          // is written to the on-phone vault before any upload attempt,
-          // so closing this page or losing signal can no longer lose it.
-          // Removed only when the verified upload below succeeds.
-          const stored = await vaultPut({
-            kind: "video", companyId, entryId, memberId,
-            locationId: locationId || null, locationName: locationName || null,
-            blob, mime: actualMime,
-            durationSeconds: Math.min(MAX_VIDEO_SECONDS, Math.round(activeMsRef.current / 1000)),
-            integrityWarning: integrityWarningRef.current || "",
-          });
-          if (!stored) setVideoError("Device storage failed. This recording is only on this open page; keep it open and retry uploading.");
-          else if (!navigator.onLine) setVaultNote("📴 Saved on this phone — it will upload itself when you have signal.");
+          // Restored flow (2026-12-11): new captures are NOT written to
+          // the on-phone media vault — the vault is drained for legacy
+          // items only (see the drain effect below) and the store is
+          // never deleted. The recording lives in this page for Retry
+          // until its verified upload succeeds.
           // Always upload original immediately after inspection, including
           // damaged evidence, and preserve the Blob for Retry on failure.
           await uploadVideo(blob);
@@ -840,17 +832,10 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     if (!f.type.startsWith("image/")) { setPhotoError("Please choose a photo."); return; }
     setPhotoFile(f);
     setPhotoState("ready");
-    // Durable copy first (same offline rule as the video): the photo
-    // lives in the on-phone vault until its upload succeeds.
-    void vaultPut({
-      kind: "photo", companyId, entryId, memberId,
-      locationId: locationId || null, locationName: locationName || null,
-      blob: f, mime: f.type || "", fileName: f.name || "book-photo.jpg",
-    }).then((stored) => {
-      if (!stored) setPhotoError("Device storage failed. This photo is only on this open page; keep it open and retry uploading.");
-      else if (!navigator.onLine) setVaultNote("📴 Saved on this phone — it will upload itself when you have signal.");
-      return uploadPhoto(f);
-    });
+    // Restored flow (2026-12-11): new captures are not written to the
+    // media vault (legacy drain only); the file stays in this page for
+    // Retry until its verified upload succeeds.
+    void uploadPhoto(f);
   }
 
   async function uploadPhoto(f) {
