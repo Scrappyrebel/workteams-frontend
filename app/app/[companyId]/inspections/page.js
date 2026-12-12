@@ -1,5 +1,6 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -332,6 +333,7 @@ export default function InspectionsPage() {
 
   return (
     <div>
+      <FieldPractice initial="quality" />
       <p className="eyebrow">INSPECTIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Quality inspections</h2>
 
