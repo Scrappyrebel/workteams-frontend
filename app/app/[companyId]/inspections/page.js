@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
@@ -12,7 +12,9 @@ import { validatePhotoFile } from "../../../../lib/inspection-photos";
 import { INSPECTION_STARTERS, starterById } from "../../../../lib/inspection-starters";
 import InspectionChecklistDetails from "../../../../components/InspectionChecklistDetails";
 import { buildItemResultRows, saveItemResults } from "../../../../lib/inspection-item-results";
-import { loadChecklistTemplates, saveChecklistTemplate, deleteChecklistTemplate, loadInspectionResultCounts } from "../../../../lib/inspection-checklist-templates";
+import { normalizeChecklistTemplate, saveChecklistTemplate, deleteChecklistTemplate } from "../../../../lib/inspection-checklist-templates";
+
+import { readInspectionHistory } from "../../../../lib/inspection-read.mjs";
 
 const SCORE_LABELS = { 1: "1 — Poor", 2: "2 — Fair", 3: "3 — Good", 4: "4 — Very good", 5: "5 — Excellent" };
 const CHECKLIST = [
@@ -29,8 +31,17 @@ const emptySection = { name: "", score: "5", notes: "", photos: [], checks: [], 
 
 export default function InspectionsPage() {
   const { company, member, loading } = useCompany();
+  if (!company) return <p>Loading…</p>;
+  return <InspectionWorkspace key={JSON.stringify([company.id, member?.id, member?.role, company.effectiveTier || company.tier])} company={company} member={member} loading={loading} />;
+}
+
+function InspectionWorkspace({ company, member, loading }) {
   const { clockedIn } = useClockedIn();
   const [inspections, setInspections] = useState([]);
+  const [historyStatus, setHistoryStatus] = useState("loading");
+  const [templateStatus, setTemplateStatus] = useState("loading");
+  const [resultStatus, setResultStatus] = useState("loading");
+  const request = useRef(0);
   const [locations, setLocations] = useState([]);
   const [locationId, setLocationId] = useState("");
   const [inspDate, setInspDate] = useState(chicagoToday());
@@ -79,43 +90,29 @@ export default function InspectionsPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "inspections", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
-      .from("inspections")
-      .select("id, location_id, inspection_date, score, notes, inspector_id, locations(name)")
-      .eq("company_id", company.id)
-      .order("inspection_date", { ascending: false });
-    const rows = data || [];
-    const ids = [...new Set(rows.map((r) => r.inspector_id).filter(Boolean))];
-    let names = {};
-    if (ids.length > 0) {
-      const { data: members } = await sb.from("team_directory").select("id, display_name").in("id", ids);
-      for (const m of members || []) names[m.id] = m.display_name;
+    const id = ++request.current;
+    setHistoryStatus("loading");
+    try {
+      const result = await readInspectionHistory(supabase(), company.id);
+      if (id !== request.current) return;
+      setInspections(result.inspections);
+      setLocations(result.locations);
+      setTemplates(result.templates.rows.map(normalizeChecklistTemplate).filter(t => t && t.name));
+      setTemplatesAvailable(result.templates.status === "ready");
+      setTemplateStatus(result.templates.status);
+      setResultCounts(result.resultCounts);
+      setResultStatus(result.resultStatus);
+      setHistoryStatus("ready");
+    } catch {
+      if (id === request.current) setHistoryStatus("error");
     }
-    // Count sections per inspection.
-    const { data: items } = await sb.from("inspection_items").select("inspection_id");
-    const counts = {};
-    for (const it of items || []) counts[it.inspection_id] = (counts[it.inspection_id] || 0) + 1;
-    setInspections(rows.map((r) => ({
-      ...r,
-      inspector_name: names[r.inspector_id] || "Unknown inspector",
-      section_count: counts[r.id] || 0,
-    })));
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    setLocations(locs || []);
-    // Additive loads, both fail-soft: checklist templates (084) and
-    // the stored per-item result counts (076). Either failing leaves
-    // the page behaving exactly as it did before.
-    const tpl = await loadChecklistTemplates(sb, company.id);
-    setTemplates(tpl.templates);
-    setTemplatesAvailable(tpl.available);
-    setResultCounts(await loadInspectionResultCounts(sb, rows.map((r) => r.id)));
   }
 
   useEffect(() => {
-    if (!loading && company) load();
+    if (!loading && allowed) void load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company]);
+  }, [loading, allowed]);
 
   async function startInspection() {
     if (!requireClockedIn(clockedIn, "start an inspection")) return;
@@ -265,7 +262,7 @@ export default function InspectionsPage() {
     load();
   }
 
-  if (loading || !company) return <p>Loading…</p>;
+  if (loading) return <p>Loading…</p>;
   if (!allowed) {
     return (
       <div>
@@ -334,8 +331,23 @@ export default function InspectionsPage() {
     <div>
       <p className="eyebrow">INSPECTIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Quality inspections</h2>
+      {historyStatus !== "ready" && (
+        <section className="panel" style={{ padding: 18 }}>
+          {historyStatus === "loading" ? <p role="status">Loading inspection history and locations…</p> : <>
+            <p role="alert">Inspection history or locations could not be loaded. Incomplete counts are not displayed.</p>
+            <button type="button" onClick={load} style={secondaryBtn}>Retry loading</button>
+          </>}
+        </section>
+      )}
+      {historyStatus === "ready" && (templateStatus === "error" || resultStatus === "error") && (
+        <section className="panel" style={{ padding: 18 }}>
+          {templateStatus === "error" && <p role="alert">Checklist templates could not be loaded. Retry before starting a new inspection to avoid using the wrong checklist.</p>}
+          {resultStatus === "error" && <p role="alert">Stored checklist issue counts could not be loaded. Missing counts do not mean there are no issues.</p>}
+          <button type="button" onClick={load} style={secondaryBtn}>Retry loading</button>
+        </section>
+      )}
 
-      {canInspect && !activeId && (
+      {canInspect && !activeId && historyStatus === "ready" && templateStatus !== "error" && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>New inspection</h3>
           <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
@@ -424,7 +436,7 @@ export default function InspectionsPage() {
         </section>
       )}
 
-      {canInspect && !activeId && (
+      {canInspect && !activeId && historyStatus === "ready" && templateStatus !== "error" && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>Checklist templates</h3>
           <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
@@ -571,13 +583,14 @@ export default function InspectionsPage() {
         </section>
       )}
 
-      {inspections.length > 0 && (
+      {historyStatus === "ready" && inspections.length > 0 && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>Inspection history by site</h3>
           <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginTop: 0 }}>
             {inspections.length} inspection{inspections.length === 1 ? "" : "s"} recorded
+            {resultStatus === "unavailable" && <> • Stored checklist issue totals are not available on this database version.</>}
             {averageScore !== null && <> • Average recorded score {averageScore} / 5 across {scoredInspections.length} scored inspection{scoredInspections.length === 1 ? "" : "s"}</>}
-            {inspectionsWithIssues > 0 && <> • {inspectionsWithIssues} inspection{inspectionsWithIssues === 1 ? "" : "s"} with items marked Issue</>}
+            {resultStatus === "ready" && inspectionsWithIssues > 0 && <> • {inspectionsWithIssues} inspection{inspectionsWithIssues === 1 ? "" : "s"} with items marked Issue</>}
           </p>
           <div style={{ display: "grid", gap: 6 }}>
             {siteHistory.map((s) => (
@@ -594,7 +607,7 @@ export default function InspectionsPage() {
         </section>
       )}
 
-      {inspections.length > 0 && (
+      {historyStatus === "ready" && inspections.length > 0 && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <div style={{ display: "grid", gap: 10, maxWidth: 520 }}>
             <label style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
@@ -628,7 +641,7 @@ export default function InspectionsPage() {
         </section>
       )}
 
-      <div style={{ display: "grid", gap: 10 }}>
+      {historyStatus === "ready" && <div style={{ display: "grid", gap: 10 }}>
         {inspections.length === 0 && <p style={{ color: "var(--muted)" }}>No inspections yet.</p>}
         {inspections.length > 0 && visibleInspections.length === 0 && (
           <p style={{ color: "var(--muted)" }}>No inspections match your search or filters.</p>
@@ -644,7 +657,7 @@ export default function InspectionsPage() {
               {i.inspector_name}
               {i.notes ? ` — ${i.notes.slice(0, 80)}${i.notes.length > 80 ? "…" : ""}` : ""}
             </p>
-            {(resultCounts[i.id]?.issues || 0) > 0 && (
+            {resultStatus === "ready" && (resultCounts[i.id]?.issues || 0) > 0 && (
               <p style={{ margin: "6px 0 0", color: "#b3261e", fontSize: "0.9rem", fontWeight: 700 }}>
                 ⚠ {resultCounts[i.id].issues} checklist item{resultCounts[i.id].issues === 1 ? "" : "s"} marked Issue
               </p>
@@ -652,7 +665,7 @@ export default function InspectionsPage() {
             <span className="card-link">Open →</span>
           </Link>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }
