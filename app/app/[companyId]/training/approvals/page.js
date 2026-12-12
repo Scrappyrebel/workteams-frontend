@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
@@ -15,9 +15,19 @@ import {
   sortPriorDecisions,
   sortStepProgress,
   stepProgressSummary,
+  readApprovalRows,
+  readApprovalBatches,
 } from "../../../../../lib/training-approvals.mjs";
 
 export default function ApprovalsPage() {
+  const params=useParams();
+  const {company,member,loading}=useCompany();
+  if(loading||!company||!member||company.id!==params.companyId)return <p role="status">Loading…</p>;
+  if(member.role!=="owner"&&member.role!=="admin")return <p>Only owners and admins can review approvals.</p>;
+  return <ScopedApprovals key={JSON.stringify([company.id,member.id,member.role])}/>;
+}
+
+function ScopedApprovals() {
   const params = useParams();
   const companyId = params.companyId;
   const { member, loading } = useCompany();
@@ -26,71 +36,69 @@ export default function ApprovalsPage() {
   const [busy, setBusy] = useState(null);
   // Load honesty (W23): a failed read must say so on the page — it
   // must never render as "Nothing waiting for review."
-  const [loadError, setLoadError] = useState(false);
+  const [readState, setReadState] = useState("loading");
+  const [shown,setShown]=useState(50);
+  const request=useRef(0);
+  const active=useRef(false);
+  const deciding=useRef(false);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
 
   async function load() {
-    const sb = supabase();
-    const { data, error } = await sb
-      .from("training_enrollments")
-      .select(`
-        id, status, started_at,
-        training_courses!inner(title, slug, recert_months),
-        company_members!training_enrollments_member_id_fkey(id, display_name),
-        training_evidence(id, file_url, notes, submitted_at)
-      `)
-      .eq("company_id", companyId)
-      .eq("status", "pending_approval")
-      .order("started_at");
-    if (error) {
-      setLoadError(true);
-      return;
+    const generation=++request.current;
+    if(!active.current||!isManager)return;
+    setReadState("loading");
+    setShown(50);
+    try{
+      const sb=supabase();
+      const enrollments=await readApprovalRows(()=>sb.from("training_enrollments")
+        .select(`id, status, started_at,
+          training_courses!inner(title, slug, recert_months),
+          company_members!training_enrollments_member_id_fkey(id, display_name)`,{count:"exact"})
+        .eq("company_id", companyId)
+        .eq("status", "pending_approval").order("started_at").order("id"));
+      const ids=enrollments.map(e=>e.id);
+      // Evidence uses an independent verified read, rather than a
+      // nested expansion which can silently omit rows at the API cap.
+      const [stepRows,attemptRows,decisionRows,evidenceRows]=await Promise.all([
+        readApprovalBatches(ids,batch=>sb.from("training_step_progress")
+          .select("id, enrollment_id, status, score, attempts, completed_at, training_steps!inner(step_number, step_key, title)",{count:"exact"})
+          .in("enrollment_id",batch).order("id")),
+        readApprovalBatches(ids,batch=>sb.from("training_exam_attempts")
+          .select("id, enrollment_id, kind, variant, score, passed, started_at, completed_at",{count:"exact"})
+          .in("enrollment_id",batch).order("started_at",{ascending:false}).order("id")),
+        readApprovalBatches(ids,batch=>sb.from("training_approvals")
+          .select("id, enrollment_id, decision, notes, decided_at",{count:"exact"})
+          .in("enrollment_id",batch).order("decided_at",{ascending:false}).order("id")),
+        readApprovalBatches(ids,batch=>sb.from("training_evidence")
+          .select("id, enrollment_id, file_url, notes, submitted_at",{count:"exact"})
+          .in("enrollment_id",batch).order("submitted_at").order("id")),
+      ]);
+      if(!active.current||request.current!==generation)return;
+      const evidence=groupByEnrollment(evidenceRows);
+      setPending(enrollments.map(e=>({...e,training_evidence:evidence[e.id]||[]})));
+      setReview({
+        steps:groupByEnrollment(stepRows),
+        attempts:groupByEnrollment(attemptRows),
+        decisions:groupByEnrollment(decisionRows),
+      });
+      setReadState("ready");
+    }catch{
+      if(active.current&&request.current===generation)setReadState("error");
     }
-    setLoadError(false);
-    setPending(data || []);
-    // The stored training record behind each request (migration 021
-    // tables, stored since the academy launched — this page simply
-    // never read them): step progress with scores and attempt counts,
-    // graded exam attempts, and any earlier review decisions on the
-    // same enrollment. Display only — the decision flow below is
-    // unchanged. Fail-soft on purpose, the training records page's
-    // pattern: if any of these reads error, the queue renders exactly
-    // as it did before, with the evidence above each decision.
-    const enrollments = data || [];
-    const ids = enrollments.map((e) => e.id);
-    if (ids.length === 0) {
-      setReview({ steps: {}, attempts: {}, decisions: {} });
-      return;
-    }
-    const next = { steps: {}, attempts: {}, decisions: {} };
-    const { data: stepRows, error: stepError } = await sb
-      .from("training_step_progress")
-      .select("enrollment_id, status, score, attempts, completed_at, training_steps!inner(step_number, step_key, title)")
-      .in("enrollment_id", ids);
-    if (!stepError) next.steps = groupByEnrollment(stepRows);
-    const { data: attemptRows, error: attemptError } = await sb
-      .from("training_exam_attempts")
-      .select("id, enrollment_id, kind, variant, score, passed, started_at, completed_at")
-      .in("enrollment_id", ids)
-      .order("started_at", { ascending: false });
-    if (!attemptError) next.attempts = groupByEnrollment(attemptRows);
-    const { data: decisionRows, error: decisionError } = await sb
-      .from("training_approvals")
-      .select("id, enrollment_id, decision, notes, decided_at")
-      .in("enrollment_id", ids)
-      .order("decided_at", { ascending: false });
-    if (!decisionError) next.decisions = groupByEnrollment(decisionRows);
-    setReview(next);
   }
 
   useEffect(() => {
+    active.current=true;
     if (!loading && isManager) load();
-  }, [loading, isManager]);
+    return()=>{active.current=false;request.current++};
+  }, [loading, isManager, companyId, member.id]);
 
   async function decide(enrollment, approved) {
+    if(!active.current||!isManager||readState!=="ready"||deciding.current||!pending.some(e=>e.id===enrollment.id))return;
     const notes = approved ? null : prompt("What needs to be fixed? (sent to the employee)");
     if (!approved && notes === null) return;
+    deciding.current=true;
     setBusy(enrollment.id);
     const sb = supabase();
     // W23: every write below is checked. A failed write stops the
@@ -198,6 +206,7 @@ export default function ApprovalsPage() {
         " The list will reload — check the item before deciding again."
       );
     } finally {
+      deciding.current=false;
       setBusy(null);
       load();
     }
@@ -210,23 +219,24 @@ export default function ApprovalsPage() {
     <div>
       <Link href={`/app/${companyId}/training`} className="card-link">← Training Center</Link>
       <h2 style={{ fontSize: "1.8rem", marginTop: 12 }}>Approvals</h2>
-      {loadError && (
+      {readState==="loading"&&<p role="status">Verifying pending training approvals…</p>}
+      {readState==="error" && (
         <div>
-          <p style={{ color: "var(--muted)" }}>Couldn’t load approvals — check your connection and try again.</p>
+          <p style={{ color: "var(--muted)" }}>Couldn’t load approvals and verify related records. No decisions can be made from an incomplete list. Check your connection and try again.</p>
           <button onClick={load} style={{ minHeight: 44, padding: "8px 16px", borderRadius: 8, cursor: "pointer" }}>
             Try again
           </button>
         </div>
       )}
-      {pending.length === 0 && !loadError && (
+      {pending.length === 0 && readState==="ready" && (
         <p style={{ color: "var(--muted)" }}>Nothing waiting for review.</p>
       )}
-      {pending.length > 0 && (
+      {pending.length > 0 && readState==="ready" && (
         <p style={{ color: "var(--muted)" }}>
           {pending.length} waiting for review
         </p>
       )}
-      {pending.map((e) => (
+      {readState==="ready"&&pending.slice(0,shown).map((e) => (
         <div key={e.id} className="portal-card" style={{ marginBottom: 12 }}>
           <span className="card-kicker">{e.training_courses.title}</span>
           <h3 style={{ margin: "6px 0" }}>
@@ -252,14 +262,14 @@ export default function ApprovalsPage() {
           <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
             <button
               onClick={() => decide(e, true)}
-              disabled={busy === e.id}
+              disabled={busy !== null || readState!=="ready"}
               style={{ background: "green", color: "#fff", fontWeight: 800, padding: "10px 22px", borderRadius: 999, border: "none" }}
             >
               Approve
             </button>
             <button
               onClick={() => decide(e, false)}
-              disabled={busy === e.id}
+              disabled={busy !== null || readState!=="ready"}
               style={{ background: "#b91c1c", color: "#fff", fontWeight: 800, padding: "10px 22px", borderRadius: 999, border: "none" }}
             >
               Send back
@@ -267,6 +277,7 @@ export default function ApprovalsPage() {
           </div>
         </div>
       ))}
+      {readState==="ready"&&shown<pending.length&&<button onClick={()=>setShown(n=>n+50)} type="button">Show more approvals ({Math.min(shown,pending.length)} of {pending.length})</button>}
     </div>
   );
 }
@@ -373,19 +384,32 @@ function ReviewRecord({ enrollment, steps, attempts, decisions }) {
 
 function EvidenceImage({ path }) {
   const [url, setUrl] = useState(null);
+  const [imageError,setImageError]=useState(false);
+  const [retry,setRetry]=useState(0);
   useEffect(() => {
+    let active=true;
+    setUrl(null);
+    setImageError(false);
     (async () => {
-      const { data } = await supabase().storage
-        .from("training-evidence")
-        .createSignedUrl(path, 3600);
-      setUrl(data?.signedUrl || null);
+      try{
+        const { data,error } = await supabase().storage
+          .from("training-evidence")
+          .createSignedUrl(path, 3600);
+        if(active){
+          if(error||!data?.signedUrl)setImageError(true);
+          else setUrl(data.signedUrl);
+        }
+      }catch{if(active)setImageError(true)}
     })();
-  }, [path]);
-  if (!url) return null;
+    return()=>{active=false};
+  }, [path,retry]);
+  if(imageError)return <p role="alert">Evidence image unavailable. <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry image</button></p>;
+  if (!url) return <p role="status">Loading evidence image…</p>;
   return (
     <img
       src={url}
       alt="Evidence"
+      onError={()=>setImageError(true)}
       style={{ maxWidth: "100%", borderRadius: 10, marginTop: 6 }}
     />
   );

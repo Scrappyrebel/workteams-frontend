@@ -1,5 +1,7 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
@@ -307,6 +309,7 @@ export default function LocationMoneyPage() {
     <div>
       <p className="eyebrow">MONEY BY LOCATION</p>
       <h2 style={{ fontSize: "1.8rem" }}>Money by location</h2>
+      <FieldPractice initial="allocation" />
       <p style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
         Every location is a client. <strong>Estimated</strong> = accepted bids, valued the
         same way Profitability values them. <strong>Invoiced</strong> = issued invoices

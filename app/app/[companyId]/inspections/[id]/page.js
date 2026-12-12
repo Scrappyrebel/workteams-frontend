@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
@@ -10,6 +10,8 @@ import { canUseWithRole } from "../../../../../lib/tiers";
 import { storagePathFromUrl, validatePhotoFile, withSignedUrls } from "../../../../../lib/inspection-photos";
 import InspectionChecklistDetails from "../../../../../components/InspectionChecklistDetails";
 import { buildItemResultRows, saveItemResults, loadItemResultsBySection, ITEM_OUTCOME_LABELS } from "../../../../../lib/inspection-item-results";
+
+import { readInspectionRelatedRows, readInspectionNames } from "../../../../../lib/inspection-related-read.mjs";
 
 const SCORE_LABELS = { 1: "1 — Poor", 2: "2 — Fair", 3: "3 — Good", 4: "4 — Very good", 5: "5 — Excellent" };
 const CHECKLIST = [
@@ -24,6 +26,12 @@ const CHECKLIST = [
 ];
 
 export default function InspectionDetailPage() {
+  const params = useParams();
+  const { company, member } = useCompany();
+  return <InspectionDetail key={JSON.stringify([company?.id, params.id, member?.id, member?.role])} />;
+}
+
+function InspectionDetail() {
   const params = useParams();
   const router = useRouter();
   const { company, member, loading } = useCompany();
@@ -41,6 +49,9 @@ export default function InspectionDetailPage() {
   const [siteHistory, setSiteHistory] = useState([]);
   const [followUps, setFollowUps] = useState([]);
   const [teamMembers, setTeamMembers] = useState([]);
+  const [relatedStatus, setRelatedStatus] = useState({ history: "loading", orders: "loading", members: "loading" });
+  const relatedRequest = useRef(0);
+  const [recordError, setRecordError] = useState("");
   const [woTitle, setWoTitle] = useState("");
   const [woDescription, setWoDescription] = useState("");
   const [woPriority, setWoPriority] = useState("normal");
@@ -65,17 +76,21 @@ export default function InspectionDetailPage() {
   const [editingSec, setEditingSec] = useState(null);
 
   async function load() {
+    ++relatedRequest.current;
+    setRelatedStatus({ history: "loading", orders: "loading", members: "loading" });
     const sb = supabase();
-    const { data: insp } = await sb
+    const { data: insp, error: inspError } = await sb
       .from("inspections")
       .select("*, locations(name)")
       .eq("id", inspectionId)
       .eq("company_id", company.id)
       .single();
-    if (!insp) {
-      router.replace(`/app/${company.id}/inspections`);
+    if (inspError || !insp) {
+      setRecordError("Inspection could not be loaded or is no longer accessible. Retry, or return to your inspections.");
+      setInspection(null);
       return;
     }
+    setRecordError("");
     let inspectorName = "Unknown inspector";
     if (insp.inspector_id) {
       const { data: m } = await sb.from("team_directory").select("display_name").eq("id", insp.inspector_id).single();
@@ -115,59 +130,58 @@ export default function InspectionDetailPage() {
     const { data: ph } = await sb.from("inspection_photos").select("*")
       .eq("inspection_id", inspectionId).is("inspection_item_id", null).order("created_at");
     setPhotos(await withSignedUrls(sb, ph || []));
-    // Depth additions (D-WT-21): other inspections at this site, the
-    // follow-up work orders already created from this inspection, and
-    // the team list for the follow-up form. All fail-soft: any failure
-    // leaves the lists empty and the page renders as it did before.
-    try {
-      if (insp.location_id) {
-        const { data: hist } = await sb.from("inspections")
-          .select("id, inspection_date, score, inspector_id")
-          .eq("company_id", company.id)
-          .eq("location_id", insp.location_id)
-          .neq("id", inspectionId)
-          .order("inspection_date", { ascending: false })
-          .order("created_at", { ascending: false })
-          .limit(6);
-        const rows = hist || [];
-        const hIds = [...new Set(rows.map((r) => r.inspector_id).filter(Boolean))];
-        const hNames = {};
-        if (hIds.length > 0) {
-          const { data: ms } = await sb.from("team_directory").select("id, display_name").in("id", hIds);
-          for (const m of ms || []) hNames[m.id] = m.display_name;
-        }
-        setSiteHistory(rows.map((r) => ({ ...r, inspector_name: hNames[r.inspector_id] || null })));
-      } else {
-        setSiteHistory([]);
-      }
-    } catch { setSiteHistory([]); }
-    try {
-      // Follow-ups created from this page carry source "inspection"
-      // and this inspection's id inside their description text (the
-      // work_orders table has no inspection link column — the label
-      // in the record is the link, the same labelling approach the
-      // portal uses with source "portal").
-      const { data: wos } = await sb.from("work_orders")
-        .select("id, title, status, priority, due_date, assigned_to, created_at")
-        .eq("company_id", company.id)
-        .eq("source", "inspection")
-        .ilike("description", `%${inspectionId}%`)
-        .order("created_at", { ascending: false });
-      const rows = wos || [];
-      const aIds = [...new Set(rows.map((r) => r.assigned_to).filter(Boolean))];
-      const aNames = {};
-      if (aIds.length > 0) {
-        const { data: ms } = await sb.from("team_directory").select("id, display_name").in("id", aIds);
-        for (const m of ms || []) aNames[m.id] = m.display_name;
-      }
-      setFollowUps(rows.map((r) => ({ ...r, assignee_name: aNames[r.assigned_to] || "Unassigned" })));
-    } catch { setFollowUps([]); }
-    if (isManager) {
-      try {
-        const { data: ms } = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
-        setTeamMembers(ms || []);
-      } catch { setTeamMembers([]); }
-    }
+    await loadRelated(insp);
+  }
+
+  async function loadRelated(insp) {
+    const request = ++relatedRequest.current;
+    const sb = supabase();
+    setRelatedStatus({ history: "loading", orders: "loading", members: "loading" });
+    const finish = (part, status, setter, rows) => {
+      if (relatedRequest.current !== request) return;
+      setter(rows);
+      setRelatedStatus(previous => ({ ...previous, [part]: status }));
+    };
+    await Promise.all([
+      (async () => {
+        try {
+          if (!insp.location_id) { finish("history", "ready", setSiteHistory, []); return; }
+          const { data: hist, error } = await sb.from("inspections")
+            .select("id, inspection_date, score, inspector_id")
+            .eq("company_id", company.id)
+            .eq("location_id", insp.location_id)
+            .neq("id", inspectionId)
+            .order("inspection_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .order("id")
+            .limit(6);
+          if (error || !Array.isArray(hist)) throw new Error("History unavailable");
+          const names = await readInspectionNames(sb, company.id, hist.map(r => r.inspector_id));
+          finish("history", "ready", setSiteHistory, hist.map(r => ({ ...r, inspector_name: names[r.inspector_id] || null })));
+        } catch { finish("history", "error", setSiteHistory, []); }
+      })(),
+      (async () => {
+        try {
+          // Preserve the established inspection source/id label (no link column).
+          const rows = await readInspectionRelatedRows(() => sb.from("work_orders")
+            .select("id, title, status, priority, due_date, assigned_to, created_at", { count: "exact" })
+            .eq("company_id", company.id)
+            .eq("source", "inspection")
+            .ilike("description", `%${inspectionId}%`)
+            .order("created_at", { ascending: false }).order("id"));
+          const names = await readInspectionNames(sb, company.id, rows.map(r => r.assigned_to));
+          finish("orders", "ready", setFollowUps, rows.map(r => ({ ...r, assignee_name: r.assigned_to ? (names[r.assigned_to] || "Assigned — name unavailable") : "Unassigned" })));
+        } catch { finish("orders", "error", setFollowUps, []); }
+      })(),
+      (async () => {
+        if (!isManager) { finish("members", "ready", setTeamMembers, []); return; }
+        try {
+          const rows = await readInspectionRelatedRows(() => sb.from("team_directory")
+            .select("id, display_name", { count: "exact" }).eq("company_id", company.id).order("display_name").order("id"));
+          finish("members", "ready", setTeamMembers, rows);
+        } catch { finish("members", "error", setTeamMembers, []); }
+      })(),
+    ]);
   }
 
   useEffect(() => {
@@ -233,6 +247,8 @@ export default function InspectionDetailPage() {
   // manager step on the work order itself, exactly as today.
   async function createFollowUpWorkOrder(e) {
     e.preventDefault();
+    if (!isManager || relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" ||
+        (woAssignedTo && !teamMembers.some(m => m.id === woAssignedTo))) return;
     if (!requireClockedIn(clockedIn, "create a follow-up work order")) return;
     if (!woTitle.trim()) { setWoError("Give the follow-up work order a title."); return; }
     setWoBusy(true);
@@ -404,6 +420,10 @@ export default function InspectionDetailPage() {
       </div>
     );
   }
+  if (recordError) return <section className="panel" style={{ padding: 22 }}>
+    <p role="alert">{recordError}</p><button onClick={load} style={button}>Retry inspection</button>{" "}
+    <Link href={`/app/${company.id}/inspections`}>All inspections</Link>
+  </section>;
   if (!inspection) return <p>Loading…</p>;
 
   return (
@@ -463,7 +483,7 @@ export default function InspectionDetailPage() {
         </section>
       )}
 
-      {(deficiencies.length > 0 || followUps.length > 0 || isManager) && (
+      {(deficiencies.length > 0 || followUps.length > 0 || relatedStatus.orders !== "ready" || isManager) && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>Follow-up</h3>
           {deficiencies.length > 0 ? (
@@ -490,7 +510,10 @@ export default function InspectionDetailPage() {
           ) : (
             <p style={{ margin: "0 0 10px", color: "var(--muted)" }}>No item is marked Issue and no section is scored 1–2 of 5 in the stored results.</p>
           )}
-          {followUps.length > 0 && (
+          {relatedStatus.orders === "loading" && <p role="status">Checking linked work orders…</p>}
+          {relatedStatus.orders === "error" && <p role="alert">Linked follow-up work orders could not be verified. <button onClick={() => loadRelated(inspection)} style={button}>Retry related records</button></p>}
+          {relatedStatus.orders === "ready" && followUps.length === 0 && <p style={{ color: "var(--muted)" }}>No linked follow-up work orders found.</p>}
+          {relatedStatus.orders === "ready" && followUps.length > 0 && (
             <>
               <p style={{ fontWeight: 700, margin: "0 0 6px" }}>Follow-up work orders from this inspection</p>
               <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
@@ -513,6 +536,8 @@ export default function InspectionDetailPage() {
               <Link href={`/app/${company.id}/work-orders/${woCreatedId}`} style={{ color: "var(--brand-deep)" }}>Open it →</Link>
             </p>
           )}
+          {isManager && relatedStatus.members === "error" && <p role="alert">The assignment list could not be verified. <button onClick={() => loadRelated(inspection)} style={button}>Retry related records</button></p>}
+          {isManager && relatedStatus.members === "loading" && <p role="status">Loading assignment list…</p>}
           {isManager && (
             <form onSubmit={createFollowUpWorkOrder} style={{ display: "grid", gap: 10, maxWidth: 520, marginTop: 6 }}>
               <p style={{ fontWeight: 700, margin: 0 }}>Create a follow-up work order</p>
@@ -527,7 +552,7 @@ export default function InspectionDetailPage() {
                 </select>
                 <select value={woAssignedTo} onChange={(e) => setWoAssignedTo(e.target.value)} style={{ ...input, flex: 1 }}>
                   <option value="">Unassigned</option>
-                  {teamMembers.map((m) => (
+                  {(relatedStatus.members === "ready" ? teamMembers : []).map((m) => (
                     <option key={m.id} value={m.id}>{m.display_name}</option>
                   ))}
                 </select>
@@ -536,7 +561,7 @@ export default function InspectionDetailPage() {
                   <input type="date" value={woDueDate} onChange={(e) => setWoDueDate(e.target.value)} style={{ ...input, marginTop: 6 }} />
                 </label>
               </div>
-              <button type="submit" disabled={woBusy} style={button}>
+              <button type="submit" disabled={woBusy || relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" || (woAssignedTo && !teamMembers.some(m => m.id === woAssignedTo))} style={button}>
                 {woBusy ? "Creating…" : "Create follow-up work order"}
               </button>
               <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: 0 }}>
@@ -547,7 +572,10 @@ export default function InspectionDetailPage() {
         </section>
       )}
 
-      {siteHistory.length > 0 && (
+      {inspection.location_id && relatedStatus.history === "loading" && <p role="status">Loading recent site inspections…</p>}
+      {inspection.location_id && relatedStatus.history === "error" && <p role="alert">Site inspection history could not be verified. <button onClick={() => loadRelated(inspection)} style={button}>Retry related records</button></p>}
+      {inspection.location_id && relatedStatus.history === "ready" && siteHistory.length === 0 && <p style={{ color: "var(--muted)" }}>No other visible inspections at this site.</p>}
+      {relatedStatus.history === "ready" && siteHistory.length > 0 && (
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <h3 style={{ marginTop: 0 }}>Other inspections at this site</h3>
           <div style={{ display: "grid", gap: 8 }}>

@@ -1,5 +1,7 @@
 "use client";
 
+import FieldPractice from "../../../../components/FieldPractice";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -275,6 +277,7 @@ export default function InvoicesPage() {
       </p>
 
       <SendToBooksButton companyId={company.id} />
+      <FieldPractice initial="invoice" />
 
       {unavailable ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
