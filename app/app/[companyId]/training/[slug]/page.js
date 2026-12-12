@@ -53,7 +53,7 @@ function CourseDetails() {
           .select("step_id, status, score, attempts")
           .eq("enrollment_id", e.id);
         if (progressError) throw new Error("Could not load your training progress.");
-        if (d.steps.length > 0 && (p || []).length === 0) {
+        if (!Array.isArray(p) || p.length !== d.steps.length || new Set(p.map(row => row.step_id)).size !== d.steps.length || d.steps.some(step => !p.some(row => row.step_id === step.id))) {
           throw new Error("Your training progress is missing. Ask management to repair this enrollment.");
         }
         for (const row of p || []) map[row.step_id] = row;
@@ -75,15 +75,11 @@ function CourseDetails() {
   async function start() {
     setBusy(true);
     try {
-      const e = await enroll(companyId, member.id, data.course.id, data.steps);
-      setEnrollment(e);
-      const map = {};
-      for (const s of data.steps) {
-        map[s.id] = { status: s.step_number === 1 ? "available" : "locked", score: null, attempts: 0 };
-      }
-      setProgress(map);
+      await enroll(companyId, member.id, data.course.id, data.steps);
+      await load();
     } catch (err) {
       alert("Could not enroll: " + err.message);
+      await load();
     }
     setBusy(false);
   }
