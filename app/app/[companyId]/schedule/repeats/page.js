@@ -130,6 +130,16 @@ export default function RepeatsPage() {
   // page never pulls years of shifts at once. Any failure sets
   // loadError and keeps what was already on screen.
   async function load(upto, base) {
+    // Before the first successful window, a retry is loading, not empty.
+    if (!windowEnd) setLoadError(null);
+    try {
+      await loadWindow(upto, base);
+    } catch {
+      setLoadError("The load failed. Please try again.");
+    }
+  }
+
+  async function loadWindow(upto, base) {
     const sb = supabase();
     const today = chicagoToday(company?.timezone);
     const end = upto || addMonthsISO(today, 2);
@@ -340,6 +350,12 @@ export default function RepeatsPage() {
     return <div style={{ padding: 24 }}><p>Loading…</p></div>;
   }
 
+  // windowEnd is published only with a successful window load. Company
+  // context can already be ready on first navigation, before any rows arrive.
+  if (!windowEnd && !loadError) {
+    return <div style={{ padding: 24 }}><p role="status">Loading…</p></div>;
+  }
+
   // Group upcoming shifts by series; one-offs (no series_id) stay separate.
   const seriesMap = new Map();
   const oneOffs = [];
@@ -450,7 +466,7 @@ export default function RepeatsPage() {
         </p>
       )}
 
-      <h2 style={{ fontSize: "1.1rem", margin: "20px 0 8px" }}>On repeat ({seriesList.length})</h2>
+      <h2 style={{ fontSize: "1.1rem", margin: "20px 0 8px" }}>On repeat{loadError ? "" : ` (${seriesList.length})`}</h2>
       {seriesList.length === 0 ? (
         loadError ? null : <p style={{ color: "var(--muted)" }}>Nothing repeating right now.</p>
       ) : (
@@ -601,7 +617,7 @@ export default function RepeatsPage() {
         </div>
       )}
 
-      <h2 style={{ fontSize: "1.1rem", margin: "24px 0 8px" }}>One-time shifts ({oneOffs.length})</h2>
+      <h2 style={{ fontSize: "1.1rem", margin: "24px 0 8px" }}>One-time shifts{loadError ? "" : ` (${oneOffs.length})`}</h2>
       {oneOffs.length === 0 ? (
         loadError ? null : <p style={{ color: "var(--muted)" }}>No one-time shifts scheduled.</p>
       ) : (
