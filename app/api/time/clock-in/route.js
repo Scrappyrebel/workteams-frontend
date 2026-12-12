@@ -194,7 +194,7 @@ export async function POST(req) {
     if (geoEnforced) {
       const plat = Number(lat);
       const plng = Number(lng);
-      if (lat == null || lng == null || lat === "" || lng === "" || !Number.isFinite(plat) || !Number.isFinite(plng)) {
+      if (lat == null || lng == null || lat === "" || lng === "" || !Number.isFinite(plat) || !Number.isFinite(plng) || Math.abs(plat)>90 || Math.abs(plng)>180) {
         return NextResponse.json(
           { error: `Location sharing is required to clock in at ${location.name}.` },
           { status: 400 }
