@@ -60,6 +60,7 @@ export async function POST(req) {
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
     }
     if (entry.clock_out) {
+      if (punchId && Date.parse(entry.clock_out) !== Date.parse(tappedAt)) return NextResponse.json({error:"Original finishing time differs from the recorded time; management review required."},{status:409});
       // Idempotent: a retry after a successful clock-out returns success with
       // the SAME entry — never a second timestamp, never a failure that
       // forces the employee to start over.
@@ -99,7 +100,7 @@ export async function POST(req) {
     }
     if (updated) return NextResponse.json({ entry: updated });
     const {data: closed} = await sb.from("time_entries").select("*").eq("id",entryId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
-    if (closed?.clock_out) return NextResponse.json({entry:closed});
+    if (closed?.clock_out && (!punchId || Date.parse(closed.clock_out) === Date.parse(tappedAt))) return NextResponse.json({entry:closed});
     return NextResponse.json({error:"Clock-out could not be confirmed; original punch remains pending."},{status:503});
   } catch (e) {
     console.error("clock-out error", e);

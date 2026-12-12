@@ -99,7 +99,7 @@ export async function POST(req) {
 
     if (punchId) {
       const {data: prior} = await sb.from("time_entries").select("*").eq("id",punchId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
-      if (prior) return NextResponse.json({entry:prior});
+      if (prior) return Date.parse(prior.clock_in) === Date.parse(originalTime) && prior.location_id === locationId ? NextResponse.json({entry:prior}) : NextResponse.json({error:"Original clock-in conflicts with an existing record; contact management."},{status:409});
     }
 
     const { data: existing } = await sb
@@ -188,6 +188,9 @@ export async function POST(req) {
     // signal gets require_geofence = false and the fence is skipped.
     const geoEnforced =
       canUse(entitledTier(company), "geofencing") && location.lat != null && location.lng != null && location.require_geofence !== false;
+    if (canUse(entitledTier(company), "geofencing") && location.require_geofence !== false && (location.lat == null || location.lng == null)) {
+      return NextResponse.json({error:"Required geofence is not configured; contact management."},{status:403});
+    }
     if (geoEnforced) {
       const plat = Number(lat);
       const plng = Number(lng);
@@ -197,7 +200,7 @@ export async function POST(req) {
           { status: 400 }
         );
       }
-      const radius = parseInt(location.geofence_radius_m, 10) || 100;
+      const radius = parseInt(location.geofence_radius_m, 10) || 300;
       const dist = haversineMeters(plat, plng, parseFloat(location.lat), parseFloat(location.lng));
       if (dist > radius) {
         return NextResponse.json(

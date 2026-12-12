@@ -93,13 +93,17 @@ const entry = { id: "entry-1", clock_in: "2026-12-11T15:00:00.000Z", clock_out: 
   const apiStart = page.indexOf("async function api(path, body)");
   const apiSrc = page.slice(apiStart, page.indexOf("\n  }", apiStart));
   assert.ok(apiSrc.includes("AbortController") && apiSrc.includes("15000"), "api() is bounded by a 15s timeout");
-  const clockInSrc = page.slice(page.indexOf("async function clockIn()"), page.indexOf("async function clockOut()"));
-  assert.ok(!clockInSrc.includes("punchId:"), "direct clock-in sends no punchId (server receipt time)");
-  const clockOutSrc = page.slice(page.indexOf("async function clockOut()"), page.indexOf("async function retryFailedTap"));
-  assert.ok(!clockOutSrc.includes("punchId:"), "direct clock-out sends no punchId (server receipt time)");
+  const clockInSrc = page.slice(page.indexOf("async function clockIn("), page.indexOf("async function clockOut("));
+  assert.ok(clockInSrc.includes("id: tap.id, tappedAt: tap.at"), "new clock-in preserves original tap and stable id");
+  const clockOutSrc = page.slice(page.indexOf("async function clockOut("), page.indexOf("async function retryFailedTap"));
+  assert.ok(clockOutSrc.includes("id: tap.id, tappedAt: tap.at"), "new clock-out preserves original tap and stable id");
   assert.ok(page.includes("setFailedTap"), "failed taps are preserved on screen");
   assert.ok(page.includes("retryFailedTap"), "the preserved tap has a Try again path");
   console.log("ok - page wiring: direct POSTs, bounded api(), read-back settle, visible retryable failure");
 }
 
 console.log("\nDirect-punch drill passed: confirmed means read back; unknown means visible, never silent, never queued.");
+
+await assert.rejects(() => submitConfirmedPunch({send:async()=>entry,confirm:()=>new Promise(()=>{}),timeoutMs:10}), UnconfirmedPunchError);
+await assert.rejects(() => submitConfirmedPunch({send:()=>new Promise(()=>{}),confirm:()=>new Promise(()=>{}),timeoutMs:10}), UnconfirmedPunchError);
+console.log("ok - stuck send AND read-back cannot strand the punch");
