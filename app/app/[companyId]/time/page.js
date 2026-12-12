@@ -1223,6 +1223,14 @@ export default function TimeClockPage() {
                   <p>Added by: {addition.actor_member_id}. Reason: {addition.reason}.</p>
                 </details>
               ))}
+              {e.clock_out && e.upload_pending && (
+                <div style={{ marginTop: 8, padding: "8px 10px", background: "#fdecea", border: "1px solid #d66", borderRadius: 8 }}>
+                  <strong style={{ fontSize: "0.9rem" }}>⚠ Proof pending — this shift is not complete</strong>
+                  <p style={{ margin: "4px 0 0", fontSize: "0.88rem" }}>
+                    The clock-out time is saved and the hours count, but the required shift proof has not been verified yet. This entry stays pending until the proof uploads and is verified, or an override with a recorded reason closes it — it never clears on its own.
+                  </p>
+                </div>
+              )}
               {(overridesByEntry[e.id]?.length > 0 || e.proof_override_used) && (
                 <div style={{ marginTop: 8, padding: "8px 10px", background: "#fff4e5", border: "1px solid #e0a458", borderRadius: 8 }}>
                   <strong style={{ fontSize: "0.9rem" }}>⚠ Proof override used — not real proof</strong>
