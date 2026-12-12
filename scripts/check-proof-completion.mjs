@@ -106,13 +106,18 @@ for(const kind of ['walkthrough','book']){
  const t=setup({closed:false,validateOnly:true,video:kind==='walkthrough',book:kind==='book'});t.objects.clear();t.tables.shift_proof_overrides.push({company_id:'company',member_id:'worker',time_entry_id:'entry',proof_kind:kind,reason:'cannot upload'});await check(t,409,'online override cannot waive '+kind);assert.equal(t.writes(),0);
 }
 const outSource=readFileSync(new URL('../app/api/time/clock-out/route.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function POST','async function POST');
-function clockOutRoute(t){return new Function('verifyClockOutProof','devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp',outSource+';return POST')(t.handler,devicePunchTime,{json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>t.sb,()=>({ok:true}),()=>'');}
+assert.ok(!outSource.includes('validateOnly: true'),'restored clock-out route has no proof pre-verification gate');
+assert.ok(!outSource.includes('verifyClockOutProof('),'restored clock-out route never calls the completion verifier');
+function clockOutRoute(t){return new Function('devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp',outSource+';return POST')(devicePunchTime,{json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>t.sb,()=>({ok:true}),()=>'');}
 function requestOut(offlineAtTap=false){return new Request('https://workteams.test/api/time/clock-out',{method:'POST',headers:{Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({companyId:'company',entryId:'entry',punchId:'out-original',tappedAt:'2026-11-24T14:00:00.000Z',offlineAtTap})});}
+// STAMP FIRST (restored 2026-12-11): with NO proof stored at all, an
+// online clock-out stamps the entry and leaves upload_pending set —
+// proof can never hold the punch hostage again. The old Dec 2 gate
+// asserted 409 here; that behavior is removed on the owner's order.
 {
- const t=setup({closed:false,video:true,book:true});const post=clockOutRoute(t);
- assert.equal((await post(requestOut())).status,409);assert.equal(t.tables.time_entries[0].clock_out,null);assert.equal(t.writes(),0);
- book(t);const result=await post(requestOut());assert.equal(result.status,200);assert.equal(result.body.entry.clock_out,'2026-11-24T14:00:00.000Z');assert.equal(t.writes(),1);
- await post(requestOut());assert.equal(t.writes(),1);
+ const t=setup({closed:false,video:true,book:true});t.objects.clear();const post=clockOutRoute(t);
+ const result=await post(requestOut());assert.equal(result.status,200);assert.equal(result.body.entry.clock_out,'2026-11-24T14:00:00.000Z');assert.equal(t.tables.time_entries[0].upload_pending,true);assert.equal(t.writes(),1);
+ await post(requestOut());assert.equal(t.writes(),1,'idempotent replay writes once');
 }
 {
  const t=setup({closed:false,video:true,book:true});t.objects.clear();const result=await clockOutRoute(t)(requestOut(true));assert.equal(result.status,200);assert.equal(result.body.entry.clock_out,'2026-11-24T14:00:00.000Z');assert.equal(t.tables.time_entries[0].upload_pending,true);
@@ -123,21 +128,39 @@ function requestOut(offlineAtTap=false){return new Request('https://workteams.te
 {
  const t=setup({closed:false,video:true,book:true,outsider:true});assert.equal((await clockOutRoute(t)(requestOut(true))).status,404);assert.equal(t.writes(),0);
 }
+// Page click: stamp first, proof completion second, and an
+// unconfirmed tap stays on screen (setFailedTap) with the shift open.
 const page=readFileSync(new URL('../app/app/[companyId]/time/page.js',import.meta.url),'utf8');
-const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function finalizeProofUpload'));
-for(const [offline,videoAccepted,bookAccepted,expected] of [
- [false,false,false,0],
- [false,true,false,0],
- [false,true,true,1],
- [false,true,'saved-book-override',1],
- [true,false,false,1],
-]){
- const storage=createMemoryStorage();const box=createPunchOutbox({storage,canSend:()=>false,send:async()=>{},drainIntervalMs:0,now:()=>Date.parse('2026-11-24T14:00:00.000Z')});
- const invoke=new Function('open','company','member','locations','proofRef','navigator','proofRequired','setProofNotice','document','setBusy','setLastShiftLength','ensureOutbox','clockedOutEntryIdRef','setProofEntry','getPosition','alert',clickSource+';return clockOut')(
- {id:'entry',location_id:'site'},{id:'company',industry_key:'janitorial_cleaning',require_walkthrough_video:true,require_book_photo:true},{id:'worker'},[{id:'site'}],{current:{hasAcceptedVideoProof:()=>videoAccepted,hasAcceptedBookProof:()=>Boolean(bookAccepted)}},{onLine:!offline},proofRequired,()=>{},{getElementById:()=>null},()=>{},()=>{},async()=>box,{current:null},()=>{},async()=>null,error=>{throw Error(error)});
- await invoke();assert.equal(box.snapshot().records.length,expected);if(expected)assert.equal(box.snapshot().records[0].offlineAtTap,offline);box.stop();
+const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function retryFailedTap'));
+assert.ok(!clickSource.includes('hasAcceptedVideoProof')&&!clickSource.includes('hasAcceptedBookProof'),'page clock-out has no proof gate');
+assert.ok(clickSource.indexOf('submitConfirmedPunch({')<clickSource.indexOf('await api("/api/time/clock-out/complete"'),'the stamp is submitted before proof completion runs');
+{
+ const {submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
+ const calls=[];let failedTap=null;let opened='unset';
+ const entry={id:'entry',clock_in:'2026-11-24T12:00:00.000Z',clock_out:'2026-11-24T14:00:00.000Z'};
+ const invoke=new Function('open','company','member','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
+  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},()=>{},()=>{},(v)=>{failedTap=v},async()=>({lat:1,lng:2}),submitConfirmedPunch,
+  async(punch)=>{calls.push(['send',punch.type,punch.id||null]);return entry;},
+  async()=>entry,{current:null},(v)=>{opened=v},{current:{hasPendingUploads:()=>false,hasUnsavedRecording:()=>false,hasVerifiedVideo:()=>false}},()=>{},()=>{},
+  async(path)=>{calls.push(['api',path]);return {ok:true};},async()=>{});
+ await invoke();
+ assert.deepEqual(calls.map(c=>c[0]),['send','api'],'stamp first, completion after');
+ assert.equal(calls[0][2],null,'direct tap sends no punchId (server receipt time)');
+ assert.equal(opened,null,'confirmed clock-out clears the open shift');
+ assert.equal(failedTap,null);
 }
-console.log('ok - actual online/offline click and server routes preserve durable punches, reject missing/override proof, inspect partial uploads read-only and replay once');
+{
+ const {submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
+ let failedTap=null;let opened='unset';
+ const invoke=new Function('open','company','member','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
+  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},()=>{},()=>{},(v)=>{failedTap=v},async()=>null,submitConfirmedPunch,
+  async()=>{throw new Error('The connection timed out.');},
+  async()=>null,{current:null},(v)=>{opened=v},{current:null},()=>{},()=>{},async()=>({ok:true}),async()=>{});
+ await invoke();
+ assert.equal(failedTap?.type,'out','unconfirmed tap is preserved on screen for retry');
+ assert.equal(opened,'unset','an unconfirmed clock-out never clears the open shift');
+}
+console.log('ok - restored clock-out stamps first with no proof gate (route + page), completes proof afterward, and an unconfirmed tap stays visible with the shift open');
 
 {
  const t=setup({video:true,inspectOnly:'false'});t.objects.clear();await check(t,409,'string inspection flags cannot bypass proof requirements');assert.equal(t.writes(),0);

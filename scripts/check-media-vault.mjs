@@ -1,20 +1,16 @@
-// Media vault — offline proof capture (Wendy, 2026-11-18: the
-// walkthrough video and book picture must capture offline and upload
-// on reconnect, and the saved-offline state must be unmistakable).
-//
-// The design pinned here:
+// Media vault — LEGACY DRAIN ONLY since the 2026-12-11 pre-offline
+// restoration (owner decision). The design pinned here now:
 //   * lib/media-vault.mjs is a durable IndexedDB store (one item per
 //     entry per kind). It stores Blobs and uploads NOTHING itself.
-//   * EndShiftProof writes every capture to the vault BEFORE the
-//     first upload attempt (video after its integrity inspection,
-//     photo when chosen) and removes the item only after its own
-//     verified upload succeeds. The existing upload code — B2
-//     primary, TUS fallback, multipart manifest, read-back
-//     verification — is untouched; the vault drains through it.
-//   * On mount and on reconnect, EndShiftProof restores a vaulted
-//     item for its entry and runs it through that same upload path.
+//     The store is never deleted by the restored code.
+//   * EndShiftProof NO LONGER writes new captures to the vault. It
+//     still drains items the old app left behind — on mount and on
+//     reconnect, restoring the item for its entry and running it
+//     through the same verified upload path (B2 primary, TUS
+//     fallback, multipart manifest, read-back verification) — and
+//     removes an item only after that upload succeeds.
 //   * The time page shows a saved-on-this-phone banner with the
-//     waiting count, so vaulted proof is never invisible.
+//     waiting count, so legacy vaulted proof is never invisible.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
@@ -39,22 +35,19 @@ test("vault lib is a durable blob store that uploads nothing itself", async () =
   assert.equal(await lib.vaultCountFor({ companyId: "c1", memberId: "m1" }), 0);
 });
 
-test("EndShiftProof vaults captures before upload and removes them only on success", () => {
+test("EndShiftProof writes NO new captures to the vault but still removes drained items on success", () => {
   const src = read("components/EndShiftProof.js");
+  assert.ok(!src.includes("vaultPut"), "new captures are never vaulted after the restoration");
+  assert.ok(
+    src.includes('import { vaultGet, vaultRemove } from "../lib/media-vault.mjs";'),
+    "the drain keeps vaultGet/vaultRemove"
+  );
   for (const needle of [
-    'import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";',
-    'kind: "video", companyId, entryId, memberId,',
-    'kind: "photo", companyId, entryId, memberId,',
     'void vaultRemove(entryId, "video");',
     'await vaultRemove(entryId, "photo");',
-    "📴 Saved on this phone — it will upload itself when you have signal.",
   ]) {
     assert.ok(src.includes(needle), `EndShiftProof keeps: ${needle}`);
   }
-  // The vault-put for the video sits before the first upload attempt.
-  const putAt = src.indexOf('kind: "video", companyId, entryId, memberId,');
-  const uploadAt = src.indexOf("await uploadVideo(blob);");
-  assert.ok(putAt > -1 && uploadAt > putAt, "video is vaulted before uploadVideo runs");
 });
 
 test("EndShiftProof drains its entry's vault through the same upload path", () => {

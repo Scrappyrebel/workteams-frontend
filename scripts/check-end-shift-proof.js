@@ -100,7 +100,8 @@ check("clock-out isn't video receipt", T, (src) =>
   src.includes("No walkthrough video was saved for this shift") &&
   src.includes("Walkthrough video uploaded and verified"));
 check("clock-out keeps proof pending", T, (src) =>
-  src.includes("if (!awaitingProof)") &&
+  src.includes("awaitingProof") &&
+  src.includes("hasPendingUploads()") &&
   src.includes("clockedOutEntryIdRef.current !== entryId"));
 check("video listing errors visible", "app/app/[companyId]/shift-videos/page.js", (src) =>
   src.includes("Refresh videos") && src.includes("setListError") &&
@@ -156,13 +157,16 @@ check("browser native file share and download fallback", EX, src =>
   src.includes('link.download = filename') &&
   !src.includes('getPublicUrl('));
 
-// Cache name bumped v3 -> v4 by the offline-clock build (2026-11-21),
-// then v4 -> v5 for safe installs, v6 for cold clocks, v7 for embedded clocks:
-// the purge-on-activate behaviour this pin protects is unchanged, and
-// scripts/styles are still network-first with no-store below.
+// Cache history: v3 baseline, v4-v8 through the offline-clock era.
+// The 2026-12-11 restoration removes the embedded cold clock entirely
+// (v9): the purge-on-activate behaviour this pin protects is
+// unchanged, scripts/styles are still network-first with no-store,
+// and no offline clock HTML may ever come back into the worker.
 check("installed WorkTeams never keeps an old recorder script", "public/sw.js", src =>
-  src.includes("workteams-v8-cold-clock-20261125") &&
+  src.includes("workteams-v9-restored-20261211") &&
   src.includes('fetch(request, { cache: "no-store" })') &&
+  !src.includes("WORKTEAMS_OFFLINE_HTML") &&
+  !src.includes("Offline Time Clock") &&
   !src.includes("if (hit) return hit"));
 // Automatic ten-minute recording stop. The recorder must stop itself, not
 // merely display a countdown and wait for a manual tap.
@@ -226,18 +230,21 @@ check("migration 052 defaults + override table + existing companies on", MIG, (s
   s.includes("set require_walkthrough_video = true") &&
   s.includes("grant select, insert, update, delete on public.shift_proof_overrides to authenticated"));
 
-// A saved, auditable proof alternative must satisfy the online gate. This
-// protects the exact Dec 8 failure where the book override was persisted but
-// the Clock Out button still demanded a successfully uploaded photo.
+// The proof component still exposes its persisted alternatives (the
+// override and no-book paths are unchanged), but since the 2026-12-11
+// restoration the time page's clock-out must NOT consult them: the
+// Dec 2 proof-before-punch gate is removed and the stamp always goes
+// first. This check now pins the ABSENCE of the gate.
 check("proof component exposes persisted alternatives", C, (s) =>
   s.includes("hasAcceptedVideoProof()") &&
   s.includes("videoOverrideSavedRef.current") &&
   s.includes("hasAcceptedBookProof()") &&
   s.includes("noBookSavedRef.current || bookOverrideSavedRef.current"));
-check("online clock-out honors persisted proof alternatives", T, (s) =>
-  s.includes("hasAcceptedVideoProof") &&
-  s.includes("hasAcceptedBookProof") &&
-  !s.includes('proofRequired(company, "book", site) && !proofRef.current?.hasVerifiedPhoto?.()'));
+check("clock-out is never gated on proof (stamp first)", T, (s) =>
+  !s.includes("hasAcceptedVideoProof") &&
+  !s.includes("hasAcceptedBookProof") &&
+  !s.includes("before clocking out online") &&
+  s.includes("submitConfirmedPunch"));
 
 if (failures.length) {
   console.error("\nREGRESSION FAILURES:");

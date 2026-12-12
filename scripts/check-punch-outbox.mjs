@@ -207,22 +207,29 @@ function makeOutbox(storage, server, extra = {}) {
   console.log("ok - refused punch blocks visibly with its reason, retry is explicit");
 }
 
-// 7. Page wiring: the guarantee only counts if the time page actually
-//    routes Clock In / Clock Out through the outbox. Ripping the
-//    local-first write out of the page fails the build here.
+// 7. Wiring after the 2026-12-11 pre-offline restoration: the outbox
+//    engine's ONLY remaining consumer is the legacy drain. The time
+//    page's tap path must NOT route through it — taps are direct
+//    confirmed POSTs (scripts/check-direct-punch.mjs) — while the
+//    drain must keep using this engine so leftover punches deliver
+//    with the same exactly-once, read-back-confirmed discipline.
 {
   const page = readFileSync(new URL("../app/app/[companyId]/time/page.js", import.meta.url), "utf8");
+  const drain = readFileSync(new URL("../lib/legacy-punch-drain.mjs", import.meta.url), "utf8");
   const lib = readFileSync(new URL("../lib/punch-outbox.mjs", import.meta.url), "utf8");
-  assert.ok(page.includes("punch-outbox"), "time page imports the punch outbox");
-  assert.ok(page.includes("createPunchOutbox"), "time page creates the outbox");
-  assert.ok(page.includes(".enqueue("), "time page enqueues punches (local-first write)");
+  assert.ok(!page.includes("punch-outbox"), "time page tap path does NOT import the punch outbox");
+  assert.ok(!page.includes("createPunchOutbox"), "time page does not create an outbox");
+  assert.ok(!page.includes(".enqueue("), "time page never enqueues a tap");
+  assert.ok(page.includes("legacy-punch-drain"), "time page wires the legacy drain");
+  assert.ok(drain.includes("punch-outbox"), "legacy drain imports the punch outbox engine");
+  assert.ok(drain.includes("createPunchOutbox"), "legacy drain delivers through the outbox engine");
   assert.ok(
     page.includes('await api("/api/time/clock-out"'),
-    "clock-out delivery still goes through the page's api() sender"
+    "punch delivery still goes through the page's api() sender"
   );
   assert.ok(lib.includes("indexedDB"), "durable storage is IndexedDB-backed");
   assert.ok(lib.includes("storage.put"), "the outbox persists through its storage adapter");
-  console.log("ok - time page is wired through the outbox");
+  console.log("ok - outbox engine is drain-only; the tap path never touches it");
 }
 
 console.log("\nPunch outbox drill passed: stored first, delivered exactly once, never wedged, never silent.");
