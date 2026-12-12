@@ -65,7 +65,7 @@ export default function PayrollPage() {
       // same tolerant ladder as proof_override_used: if the API
       // cannot serve a column yet, retry without it rather than
       // blanking the payroll report.
-      const extra = level >= 2 ? ", proof_override_used, payroll_reviewed" : level === 1 ? ", proof_override_used" : "";
+      const extra = level >= 2 ? ", proof_override_used, payroll_reviewed, upload_pending" : level === 1 ? ", proof_override_used, upload_pending" : "";
       let q = sb
         .from("time_entries")
         .select("id, member_id, location_id, clock_in, clock_out, clock_in_role, pay_rate_applied" + extra)
@@ -93,7 +93,7 @@ export default function PayrollPage() {
     }
 
     const totals = {};
-    for (const m of members || []) totals[m.id] = { member: m, hours: 0, shifts: 0, cleanerHours: 0, managerHours: 0, estPay: 0, overrideShifts: 0, details: [], heldHours: 0, heldCount: 0, heldDetails: [] };
+    for (const m of members || []) totals[m.id] = { member: m, hours: 0, shifts: 0, cleanerHours: 0, managerHours: 0, estPay: 0, overrideShifts: 0, details: [], heldHours: 0, heldCount: 0, heldDetails: [], pendingCount: 0, pendingHours: 0 };
     for (const e of entries || []) {
       const t = totals[e.member_id];
       if (!t) continue;
@@ -110,8 +110,20 @@ export default function PayrollPage() {
         hat: e.clock_in_role === "manager" ? "manager" : "cleaner",
         locationId: e.location_id || null,
         override: !!e.proof_override_used,
+        pending: !!e.upload_pending,
         estPay: 0,
       };
+      // Proof-pending (upload_pending): the clock-out stamp is real paid
+      // time, so the hours count below — but the shift is NOT complete
+      // until the required proof is verified on the server or an
+      // override with a recorded reason closes it (the complete route
+      // is the only place upload_pending clears). Tally it separately
+      // so it is flagged everywhere this report is read or exported,
+      // never silently folded into the totals as a finished shift.
+      if (e.upload_pending) {
+        t.pendingCount += 1;
+        t.pendingHours += hrs;
+      }
       // Audit fix, 2026-11-15 (Sebastian §2): a single closed shift
       // longer than 16 hours is almost always a missed clock-out —
       // the watchdog's own auto-close cap is 16 hours. Such an
@@ -171,13 +183,13 @@ export default function PayrollPage() {
 
   function exportCsv() {
     const lines = isManager
-      ? ["name,email,total_hours,cleaner_hours,manager_hours,est_pay,shifts"]
-      : ["name,email,total_hours,shifts"];
+      ? ["name,email,total_hours,cleaner_hours,manager_hours,est_pay,shifts,proof_pending_shifts"]
+      : ["name,email,total_hours,shifts,proof_pending_shifts"];
     for (const r of rows) {
       const base = [`"${r.member.display_name}"`, r.member.email, r.hours.toFixed(2)];
       const tail = isManager
-        ? [r.cleanerHours.toFixed(2), r.managerHours.toFixed(2), r.estPay.toFixed(2), r.shifts]
-        : [r.shifts];
+        ? [r.cleanerHours.toFixed(2), r.managerHours.toFixed(2), r.estPay.toFixed(2), r.shifts, r.pendingCount]
+        : [r.shifts, r.pendingCount];
       lines.push(base.concat(tail).join(","));
     }
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
@@ -193,8 +205,8 @@ export default function PayrollPage() {
   // checked shift by shift. The summary CSV above is unchanged.
   function exportDetailCsv() {
     const lines = isManager
-      ? ["name,email,date,clock_in,clock_out,hours,worked_as,location,est_pay,proof_override"]
-      : ["name,email,date,clock_in,clock_out,hours,worked_as,location"];
+      ? ["name,email,date,clock_in,clock_out,hours,worked_as,location,est_pay,proof_override,proof_pending"]
+      : ["name,email,date,clock_in,clock_out,hours,worked_as,location,proof_pending"];
     for (const r of rows) {
       for (const d of r.details || []) {
         const base = [
@@ -207,7 +219,7 @@ export default function PayrollPage() {
           d.hat,
           `"${locationNames[d.locationId] || ""}"`,
         ];
-        const tail = isManager ? [d.estPay.toFixed(2), d.override ? "yes" : "no"] : [];
+        const tail = isManager ? [d.estPay.toFixed(2), d.override ? "yes" : "no", d.pending ? "yes" : "no"] : [d.pending ? "yes" : "no"];
         lines.push(base.concat(tail).join(","));
       }
     }
@@ -276,6 +288,11 @@ export default function PayrollPage() {
                 <span style={{ fontWeight: 800, color: "var(--brand-deep)" }}> • est. ${r.estPay.toFixed(2)}</span>
               </div>
             )}
+            {r.pendingCount > 0 && (
+              <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#9b2d15", marginTop: 6 }}>
+                ⚠ {r.pendingCount} shift{r.pendingCount === 1 ? "" : "s"} ({r.pendingHours.toFixed(2)} h) still waiting on required proof — the hours are counted above because the time was worked, but {r.pendingCount === 1 ? "that shift is" : "those shifts are"} NOT complete until the proof is verified or an override with a reason is recorded — see Time entries
+              </div>
+            )}
             {r.overrideShifts > 0 && (
               <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#9b2d15", marginTop: 6 }}>
                 ⚠ {r.overrideShifts} shift{r.overrideShifts === 1 ? "" : "s"} used a proof override (required proof not uploaded) — see Time entries for the reason{r.overrideShifts === 1 ? "" : "s"}
@@ -329,6 +346,7 @@ export default function PayrollPage() {
                       {isManager && <span>{d.hat}</span>}
                       {isManager && d.estPay > 0 && <span>est. ${d.estPay.toFixed(2)}</span>}
                       {d.override && <span style={{ fontWeight: 700, color: "#9b2d15" }}>proof override</span>}
+                      {d.pending && <span style={{ fontWeight: 700, color: "#9b2d15" }}>proof pending — not complete</span>}
                     </div>
                   ))}
                 </div>
@@ -344,6 +362,9 @@ export default function PayrollPage() {
           {rows.some((r) => r.estPay > 0) && <> • est. ${rows.reduce((s, r) => s + r.estPay, 0).toFixed(2)}</>}
           {rows.some((r) => r.heldCount > 0) && (
             <> • ⚠ {rows.reduce((s, r) => s + r.heldHours, 0).toFixed(2)} h held for review (not counted)</>
+          )}
+          {rows.some((r) => r.pendingCount > 0) && (
+            <> • ⚠ {rows.reduce((s, r) => s + r.pendingHours, 0).toFixed(2)} h on shifts still waiting on required proof (counted, but those shifts are not complete)</>
           )}
         </p>
       )}

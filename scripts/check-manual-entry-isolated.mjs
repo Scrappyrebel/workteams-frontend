@@ -1,0 +1,23 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const db = new PGlite();
+const c='11111111-1111-4111-8111-111111111111', a='22222222-2222-4222-8222-222222222222', user='33333333-3333-4333-8333-333333333333', e='44444444-4444-4444-8444-444444444444', eu='55555555-5555-4555-8555-555555555555';
+await db.exec(`
+create role anon; create role authenticated; create schema auth;
+create function auth.uid() returns uuid language sql as $$select nullif(current_setting('app.uid',true),'')::uuid$$;
+create table companies(id uuid primary key);
+create table company_members(id uuid primary key,company_id uuid,user_id uuid,role text,display_name text);
+create table locations(id uuid primary key,company_id uuid);
+create table time_entries(id uuid primary key default gen_random_uuid(),company_id uuid,member_id uuid,location_id uuid,clock_in timestamptz,clock_out timestamptz,upload_pending bool,notes text);
+insert into companies values ('${c}'); insert into company_members values ('${a}','${c}','${user}','manager','Manager'),('${e}','${c}','${eu}','employee','Employee');`);
+await db.exec(readFileSync(new URL('../supabase/migrations/20261211203000_audited_manual_time_entry.sql',import.meta.url),'utf8'));
+const login=async uid=>db.query("select set_config('app.uid',$1,false)",[uid]); 
+const call=(start='2026-12-11 16:44:00-06',end='2026-12-11 17:12:00-06')=>db.query('select * from add_manual_time_entry($1,$2,null,$3,$4,$5)',[c,e,start,end,'missed clock out']);
+await login(eu); await assert.rejects(()=>call(),/manager required/i); await login(user);
+await db.exec("create function reject_audit() returns trigger language plpgsql as $$begin raise exception 'audit test failure';end$$;create trigger reject_audit before insert on time_entry_additions for each row execute function reject_audit()");
+await assert.rejects(()=>call(),/audit test failure/); assert.equal(Number((await db.query('select count(*) from time_entries')).rows[0].count),0);
+await db.exec('drop trigger reject_audit on time_entry_additions');
+await call(); assert.equal(Number((await db.query('select count(*) from time_entry_additions')).rows[0].count),1);
+await assert.rejects(()=>call(),/overlap/i); console.log('WorkTeams migration: authorization, audit rollback, success and overlap PASS');
+await db.close();

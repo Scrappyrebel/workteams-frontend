@@ -1,18 +1,16 @@
-// Media vault — offline proof capture (Wendy, 2026-11-18: the
-// walkthrough video and book picture must capture offline and upload
-// on reconnect, and the saved-offline state must be unmistakable).
-//
-// The design pinned here:
+// Media vault — the durable recovery store for end-of-shift proof
+// media. The design pinned here now (Dec 12, 2026 correction of the
+// brief 2026-12-11 drain-only interlude, which left new recordings
+// existing only in page memory — lost on app close):
 //   * lib/media-vault.mjs is a durable IndexedDB store (one item per
 //     entry per kind). It stores Blobs and uploads NOTHING itself.
-//   * EndShiftProof writes every capture to the vault BEFORE the
-//     first upload attempt (video after its integrity inspection,
-//     photo when chosen) and removes the item only after its own
-//     verified upload succeeds. The existing upload code — B2
-//     primary, TUS fallback, multipart manifest, read-back
-//     verification — is untouched; the vault drains through it.
-//   * On mount and on reconnect, EndShiftProof restores a vaulted
-//     item for its entry and runs it through that same upload path.
+//     The store is never deleted by the restored code.
+//   * EndShiftProof writes every NEW capture to the vault at capture
+//     time, before any upload attempt, and drains stored items — its
+//     own and the old app's — on mount and on reconnect, running each
+//     through the same verified upload path (B2 primary, TUS
+//     fallback, multipart manifest, read-back verification), removing
+//     an item only after that upload succeeds.
 //   * The time page shows a saved-on-this-phone banner with the
 //     waiting count, so vaulted proof is never invisible.
 import { test } from "node:test";
@@ -39,22 +37,29 @@ test("vault lib is a durable blob store that uploads nothing itself", async () =
   assert.equal(await lib.vaultCountFor({ companyId: "c1", memberId: "m1" }), 0);
 });
 
-test("EndShiftProof vaults captures before upload and removes them only on success", () => {
+test("EndShiftProof writes new captures to the vault at capture time and removes items only on verified upload", () => {
   const src = read("components/EndShiftProof.js");
+  assert.ok(
+    src.includes('import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";'),
+    "EndShiftProof imports the vault write/read/remove trio"
+  );
+  // Video: the durable write precedes the upload attempt in the
+  // record-stop handler (capture-time persistence, Dec 12 correction).
+  const videoPut = src.indexOf('kind: "video", companyId, entryId, memberId,');
+  const videoUpload = src.indexOf("await uploadVideo(blob);");
+  assert.ok(videoPut > 0 && videoUpload > videoPut, "the video capture is vaulted before its upload is attempted");
+  // Photo: the durable write wraps the upload call in handlePhotoFile.
+  const photoPut = src.indexOf('kind: "photo", companyId, entryId, memberId,');
+  assert.ok(photoPut > 0 && src.indexOf("return uploadPhoto(f);", photoPut) > photoPut, "the photo capture is vaulted before its upload runs");
+  // A failed vault write is surfaced honestly, never claimed durable.
+  assert.ok(src.includes("Device storage failed. This recording is only on this open page"), "video vault failure is surfaced");
+  assert.ok(src.includes("Device storage failed. This photo is only on this open page"), "photo vault failure is surfaced");
   for (const needle of [
-    'import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";',
-    'kind: "video", companyId, entryId, memberId,',
-    'kind: "photo", companyId, entryId, memberId,',
     'void vaultRemove(entryId, "video");',
     'await vaultRemove(entryId, "photo");',
-    "📴 Saved on this phone — it will upload itself when you have signal.",
   ]) {
     assert.ok(src.includes(needle), `EndShiftProof keeps: ${needle}`);
   }
-  // The vault-put for the video sits before the first upload attempt.
-  const putAt = src.indexOf('kind: "video", companyId, entryId, memberId,');
-  const uploadAt = src.indexOf("await uploadVideo(blob);");
-  assert.ok(putAt > -1 && uploadAt > putAt, "video is vaulted before uploadVideo runs");
 });
 
 test("EndShiftProof drains its entry's vault through the same upload path", () => {

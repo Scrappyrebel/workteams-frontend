@@ -43,7 +43,7 @@ function fakeClockOutServer({ loseResponses = 0, down = false } = {}) {
     state.posts += 1;
     if (down) throw new Error("fetch failed: network unreachable");
     if (!state.entry.clock_out) {
-      state.entry = { ...state.entry, clock_out: "2026-11-11T15:15:00Z" };
+      state.entry = { ...state.entry, clock_out: "2026-11-11T15:00:00Z" };
       state.closes += 1;
     }
     if (loseResponses > 0) {
@@ -105,7 +105,7 @@ function makeOutbox(storage, server, extra = {}) {
   await outbox.drainOnce();
   assert.equal(server.state.closes, 1, "server wrote the timestamp exactly once");
   assert.equal(delivered.length, 1, "read-back confirmed the delivery");
-  assert.equal(delivered[0].entry.clock_out, "2026-11-11T15:15:00Z", "confirmed entry carries the recorded clock-out");
+  assert.equal(delivered[0].entry.clock_out, "2026-11-11T15:00:00Z", "confirmed entry carries the recorded clock-out");
   assert.equal((await storage.getAll()).length, 0, "delivered punch leaves the outbox");
   outbox.stop();
   console.log("ok - lost response reconciles by read-back, exactly one effect");
@@ -149,7 +149,7 @@ function makeOutbox(storage, server, extra = {}) {
   assert.equal(delivered.length, 1);
   // Simulate a stray duplicate delivery of the same intent afterwards:
   const dup = await server.send({ ...baseIntent, id: first.id });
-  assert.equal(dup.clock_out, "2026-11-11T15:15:00Z", "already-closed entry answers with its recorded state");
+  assert.equal(dup.clock_out, "2026-11-11T15:00:00Z", "already-closed entry answers with its recorded state");
   assert.equal(server.state.closes, 1, "duplicate delivery changed nothing");
   outbox.stop();
   console.log("ok - duplicates: one punch, one effect, recorded state on retry");
@@ -207,22 +207,41 @@ function makeOutbox(storage, server, extra = {}) {
   console.log("ok - refused punch blocks visibly with its reason, retry is explicit");
 }
 
-// 7. Page wiring: the guarantee only counts if the time page actually
-//    routes Clock In / Clock Out through the outbox. Ripping the
-//    local-first write out of the page fails the build here.
+// 7. Wiring after the 2026-12-11 pre-offline restoration: the outbox
+//    engine's ONLY remaining consumer is the legacy drain. The time
+//    page's tap path must NOT route through it — taps are direct
+//    confirmed POSTs (scripts/check-direct-punch.mjs) — while the
+//    drain must keep using this engine so leftover punches deliver
+//    with the same exactly-once, read-back-confirmed discipline.
 {
   const page = readFileSync(new URL("../app/app/[companyId]/time/page.js", import.meta.url), "utf8");
+  const drain = readFileSync(new URL("../lib/legacy-punch-drain.mjs", import.meta.url), "utf8");
   const lib = readFileSync(new URL("../lib/punch-outbox.mjs", import.meta.url), "utf8");
-  assert.ok(page.includes("punch-outbox"), "time page imports the punch outbox");
-  assert.ok(page.includes("createPunchOutbox"), "time page creates the outbox");
-  assert.ok(page.includes(".enqueue("), "time page enqueues punches (local-first write)");
+  assert.ok(!page.includes("punch-outbox"), "time page tap path does NOT import the punch outbox");
+  assert.ok(!page.includes("createPunchOutbox"), "time page does not create an outbox");
+  assert.ok(!page.includes(".enqueue("), "time page never enqueues a tap");
+  assert.ok(page.includes("legacy-punch-drain"), "time page wires the legacy drain");
+  assert.ok(drain.includes("punch-outbox"), "legacy drain imports the punch outbox engine");
+  assert.ok(drain.includes("createPunchOutbox"), "legacy drain delivers through the outbox engine");
   assert.ok(
     page.includes('await api("/api/time/clock-out"'),
-    "clock-out delivery still goes through the page's api() sender"
+    "punch delivery still goes through the page's api() sender"
   );
   assert.ok(lib.includes("indexedDB"), "durable storage is IndexedDB-backed");
   assert.ok(lib.includes("storage.put"), "the outbox persists through its storage adapter");
-  console.log("ok - time page is wired through the outbox");
+  console.log("ok - outbox engine is drain-only; the tap path never touches it");
 }
 
 console.log("\nPunch outbox drill passed: stored first, delivered exactly once, never wedged, never silent.");
+
+// Distinct timestamp: a successful-looking response must never discard the original tap.
+{
+ const storage=createMemoryStorage();
+ const wrong={id:"entry-1",clock_in:"2026-11-11T14:06:00Z",clock_out:"2026-11-11T15:15:00Z"};
+ const {outbox}=makeOutbox(storage,{send:async()=>wrong,confirm:async()=>wrong});
+ await outbox.enqueue(baseIntent);
+ await assert.rejects(()=>outbox.drainOnce(),/does not match the original entry/);
+ assert.equal((await storage.getAll()).length,1,"mismatched clock-out retains the original");
+ outbox.stop();
+ console.log("ok - a different recorded timestamp never discards a legacy punch");
+}

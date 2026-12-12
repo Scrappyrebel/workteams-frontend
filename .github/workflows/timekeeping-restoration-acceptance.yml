@@ -1,0 +1,35 @@
+name: Timekeeping restoration acceptance (build only)
+
+on:
+  push:
+    branches: ["repair/sebastian-timekeeping-dec12"]
+  pull_request:
+    branches: ["restore/pre-offline-timekeeping-dec11"]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ci_build_placeholder
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_build_placeholder
+      SUPABASE_SERVICE_ROLE_KEY: ci_build_placeholder_not_a_real_key
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.11.0"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run restoration safety drills
+        run: |
+          node scripts/check-direct-punch.mjs
+          node scripts/check-manual-entry-isolated.mjs
+      - name: Run full application build and existing regression safeguards
+        run: npm run build

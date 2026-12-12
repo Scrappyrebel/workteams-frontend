@@ -15,6 +15,15 @@ const MAX_ACTIVE_VIDEO_MS = MAX_VIDEO_SECONDS * 1000;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const VIDEO_PART_BYTES = 40 * 1024 * 1024;
 const TUS_CHUNK_BYTES = 6 * 1024 * 1024;
+// Upload stall budget (Dec 11, 2026 livelock class — the Workforce
+// clock-out stranded by a resumable upload that looped forever on a
+// dead connection): tus-js-client sets no per-request timeout, so a
+// connection that dies mid-chunk can leave the upload promise
+// unsettled forever. If no bytes move for this long, the upload is
+// aborted and fails VISIBLY; Retry resumes from the last
+// server-confirmed offset. Progress, not wall-clock, is the budget —
+// a slow but moving upload is never killed.
+const UPLOAD_STALL_MS = 30 * 1000;
 
 function fmtTime(sec) {
   const m = Math.floor(sec / 60);
@@ -332,10 +341,14 @@ const EndShiftProof = forwardRef(function EndShiftProof(
             integrityWarningRef.current = warning;
             setVideoIntegrityWarning(warning);
           }
-          // Durable copy FIRST (offline fix, 2026-11-21): the recording
-          // is written to the on-phone vault before any upload attempt,
-          // so closing this page or losing signal can no longer lose it.
-          // Removed only when the verified upload below succeeds.
+          // Durable copy FIRST (Dec 12, 2026 correction, restoring the
+          // 2026-11-21 rule the restoration had suspended): the
+          // recording is written to the on-phone vault before any
+          // upload attempt, so closing this page or losing signal can
+          // no longer lose it. Removed only when the verified upload
+          // below succeeds; the drain effect recovers it on the next
+          // mount or reconnect. This persists proof MEDIA only — no
+          // punch is ever queued.
           const stored = await vaultPut({
             kind: "video", companyId, entryId, memberId,
             locationId: locationId || null, locationName: locationName || null,
@@ -453,6 +466,15 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     // Per-object TUS resumable transfer; each part is < 50 MB.
     const endpoint = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/upload/resumable`;
     await new Promise(async (resolve, reject) => {
+      let lastProgressAt = Date.now();
+      let settled = false;
+      let watchdog = null;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (watchdog) clearInterval(watchdog);
+        fn(value);
+      };
       const upload = new tus.Upload(file, {
         endpoint,
         chunkSize: TUS_CHUNK_BYTES,
@@ -467,10 +489,20 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           authorization: `Bearer ${session.access_token}`,
           apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
         },
-        onError: reject,
-        onProgress: (up, total) => onPercent(total ? up / total : 0),
-        onSuccess: resolve,
+        onError: (err) => finish(reject, err),
+        onProgress: (up, total) => { lastProgressAt = Date.now(); onPercent(total ? up / total : 0); },
+        onSuccess: () => finish(resolve),
       });
+      // Stall watchdog: no-progress for UPLOAD_STALL_MS aborts the
+      // upload and rejects — the failure is visible and the recording
+      // stays on screen for Retry, which resumes from the last
+      // server-confirmed offset (tus keeps the fingerprint unless the
+      // upload succeeded). This promise can no longer hang forever.
+      watchdog = setInterval(() => {
+        if (Date.now() - lastProgressAt < UPLOAD_STALL_MS) return;
+        try { void upload.abort(true); } catch { /* already gone */ }
+        finish(reject, new Error("The upload stalled — no data moved for 30 seconds. Your recording is kept on this screen; tap Retry to resume where it stopped."));
+      }, 5000);
       tusUploadRef.current = upload;
       try {
         const previous = await upload.findPreviousUploads();
@@ -840,8 +872,9 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     if (!f.type.startsWith("image/")) { setPhotoError("Please choose a photo."); return; }
     setPhotoFile(f);
     setPhotoState("ready");
-    // Durable copy first (same offline rule as the video): the photo
-    // lives in the on-phone vault until its upload succeeds.
+    // Durable copy first (Dec 12, 2026 correction — same rule as the
+    // video): the photo lives in the on-phone vault until its verified
+    // upload succeeds, so an app close cannot lose it.
     void vaultPut({
       kind: "photo", companyId, entryId, memberId,
       locationId: locationId || null, locationName: locationName || null,

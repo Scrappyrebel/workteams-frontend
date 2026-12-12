@@ -1,4 +1,3 @@
-import { POST as verifyClockOutProof } from "./complete/route";
 import { devicePunchTime } from "../../../../lib/local-shift.mjs";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -61,21 +60,21 @@ export async function POST(req) {
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
     }
     if (entry.clock_out) {
+      if (punchId && Date.parse(entry.clock_out) !== Date.parse(tappedAt)) return NextResponse.json({error:"Original finishing time differs from the recorded time; management review required."},{status:409});
       // Idempotent: a retry after a successful clock-out returns success with
       // the SAME entry — never a second timestamp, never a failure that
       // forces the employee to start over.
       return NextResponse.json({ entry, alreadyClosed: true });
     }
 
-    // Only a durable punch captured by an offline client may defer proof.
-    // Every normal online request independently verifies stored evidence.
-    if (!(punchId && offlineAtTap === true)) {
-      const proof = await verifyClockOutProof(new Request(req.url, {
-        method: "POST", headers: req.headers,
-        body: JSON.stringify({ companyId, entryId, validateOnly: true }),
-      }));
-      if (!proof.ok) return proof;
-    }
+    // STAMP FIRST (restored pre-offline ordering, owner decision
+    // 2026-12-11): the clock-out timestamp is written now, with
+    // upload_pending: true, and proof is completed afterward through
+    // /api/time/clock-out/complete. The Dec 2, 2026 online proof gate
+    // (validateOnly pre-verification before the stamp) is REMOVED: no
+    // proof state can ever hold a clock-out hostage again. The
+    // offlineAtTap field is still accepted for legacy drained punches
+    // but no longer changes this route's behavior.
 
     let originalTime;
     try { originalTime = punchId ? devicePunchTime(tappedAt,Date.now(),entry.clock_in) : new Date().toISOString(); }
@@ -101,7 +100,7 @@ export async function POST(req) {
     }
     if (updated) return NextResponse.json({ entry: updated });
     const {data: closed} = await sb.from("time_entries").select("*").eq("id",entryId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
-    if (closed?.clock_out) return NextResponse.json({entry:closed});
+    if (closed?.clock_out && (!punchId || Date.parse(closed.clock_out) === Date.parse(tappedAt))) return NextResponse.json({entry:closed});
     return NextResponse.json({error:"Clock-out could not be confirmed; original punch remains pending."},{status:503});
   } catch (e) {
     console.error("clock-out error", e);
