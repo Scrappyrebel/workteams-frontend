@@ -700,9 +700,9 @@ export default function TimeClockPage() {
         proofRef.current?.hasUnsavedRecording?.();
       setProofEntry(open);
       if (awaitingProof) {
-        setProofNotice("✅ Clocked out — confirmed. The walkthrough is still uploading or needs Retry. Keep this screen open until it says uploaded.");
+        setProofNotice("Finishing time saved — confirmed, and it cannot be lost. ⚠ Your clock-out is NOT complete yet: the walkthrough is still uploading or needs Retry. Keep this screen open until it says uploaded.");
       } else {
-        setProofNotice("✅ Clocked out — confirmed. Checking shift proof…");
+        setProofNotice("Finishing time saved — confirmed. Checking shift proof…");
         try {
           await api("/api/time/clock-out/complete", {
             companyId: company.id,
@@ -714,7 +714,7 @@ export default function TimeClockPage() {
             ? "Clock-out saved. Walkthrough video uploaded and verified."
             : "Clock-out saved. No walkthrough video was saved for this shift.");
         } catch (err) {
-          setProofNotice(`Clocked out successfully. Shift proof is still pending: ${err.message}.`);
+          setProofNotice(`Finishing time saved — confirmed, and it cannot be lost. ⚠ Your clock-out is NOT complete yet: required shift proof is still pending — ${err.message}. Finish it in the End of shift section below; the shift stays flagged here until the proof verifies.`);
         }
       }
       await load();
@@ -742,7 +742,7 @@ export default function TimeClockPage() {
     // Video/photo can finish AFTER clock-out. Never mark the proof complete
     // while another recorded item still needs uploading or retrying.
     if (proofRef.current?.hasPendingUploads() || proofRef.current?.hasUnsavedRecording?.()) {
-      setProofNotice("Clock-out saved. One or more recordings or photos are still uploading.");
+      setProofNotice("Your finishing time is saved. One or more recordings or photos are still uploading — your clock-out is not complete until they land and verify.");
       return;
     }
     try {
@@ -758,7 +758,7 @@ export default function TimeClockPage() {
           : "Clock-out saved. No walkthrough video was saved for this shift.");
       }
     } catch (err) {
-      setProofNotice(`Clock-out saved, but shift proof still needs attention: ${err.message}`);
+      setProofNotice(`Your finishing time is saved, but your clock-out is NOT complete yet — shift proof still needs attention: ${err.message}`);
     }
   }
 

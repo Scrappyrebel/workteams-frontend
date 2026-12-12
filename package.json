@@ -13,7 +13,7 @@
     "check:workteams-b2-runtime": "node scripts/check-workteams-b2-failover-runtime.mjs",
     "check:comm-book-photo": "node scripts/check-workteams-comm-book-photo.mjs",
     "check:punch-outbox": "node scripts/check-punch-outbox.mjs && node scripts/check-punch-recovery.mjs && node scripts/check-timestamp-review.mjs && node scripts/check-time-evidence-policy.mjs",
-    "check:restoration": "node scripts/check-direct-punch.mjs && node scripts/check-legacy-punch-drain.mjs && node scripts/check-manual-entry.mjs && node scripts/check-proof-completion.mjs"
+    "check:restoration": "node scripts/check-direct-punch.mjs && node scripts/check-legacy-punch-drain.mjs && node scripts/check-manual-entry.mjs && node scripts/check-proof-completion.mjs && node scripts/check-clock-out-employee-state.mjs"
   },
   "dependencies": {
     "@stripe/stripe-js": "^10.3.0",
