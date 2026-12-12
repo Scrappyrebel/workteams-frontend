@@ -66,7 +66,8 @@ test("course page keeps its existing behaviour and performs no direct writes", (
   for (const needle of [
     "const d = await getCourse(slug);",
     "const e = await getEnrollment(companyId, member.id, d.course.id);",
-    "const e = await enroll(companyId, member.id, data.course.id, data.steps);",
+    "await enroll(companyId, member.id, data.course.id, data.steps);",
+    "await load();",
     '{busy ? "Enrolling…" : "Start this course"}',
     "`/app/${companyId}/training/${slug}/step/${s.step_number}`",
     "{def.label || s.title}",
