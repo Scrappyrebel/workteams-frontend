@@ -106,5 +106,42 @@ assert.ok(refusedRow && refusedRow.status === "blocked" && refusedRow.blockedRea
   "a refused legacy punch stays in the store, blocked with the server's reason");
 assert.equal(refused.delivered, 0);
 
+// Re-run idempotency (Dec 12, 2026, item 4): a second drain over the
+// same stores sends nothing for already-delivered records — the
+// receipt discipline drops them at load — and changes nothing else.
+{
+  let sends = 0;
+  const again = await drainLegacyPunches({
+    send: async () => { sends += 1; throw new Error("must not be called for delivered records"); },
+    confirm: async () => null,
+    canDeliver: (r) => r.companyId === COMPANY && r.memberId === MEMBER,
+  });
+  assert.equal(sends, 0, "a re-run never re-sends a delivered punch");
+  assert.equal(again.delivered, 0, "a re-run delivers nothing twice");
+  assert.deepEqual((await idb.getAll()).map((r) => r.id), [otherPunch.id, "55555555-5555-4555-8555-555555555555"],
+    "the re-run leaves other members' and refused records exactly as they were");
+}
+
+// Landed-but-response-lost (Dec 12, 2026, item 4): the punch reached
+// the server on an earlier attempt whose reply never came back. The
+// retry's send times out again, but the read-back finds the landed
+// row, so the record is removed as delivered — the server holds the
+// punch exactly once, with its original tap time.
+{
+  const landedPunch = { ...base, id: "66666666-6666-4666-8666-666666666666", type: "in",
+    tappedAt: "2026-12-10T13:00:00.000Z", tappedAtMs: Date.parse("2026-12-10T13:00:00.000Z"), createdSeq: 10 };
+  await idb.put(landedPunch);
+  const landedRow = { id: landedPunch.id, company_id: COMPANY, member_id: MEMBER, clock_in: landedPunch.tappedAt, clock_out: null, location_id: "site-a", punch_revision: 0 };
+  let sendCalls = 0;
+  const res = await drainLegacyPunches({
+    send: async () => { sendCalls += 1; const e = new Error("timed out"); e.code = "timeout"; throw e; },
+    confirm: async (punch) => (punch.id === landedPunch.id ? landedRow : null),
+    canDeliver: (r) => r.companyId === COMPANY && r.memberId === MEMBER,
+  });
+  assert.equal(sendCalls, 1, "one bounded retry attempt is made");
+  assert.equal(res.delivered, 1, "the read-back confirmation settles the landed punch as delivered");
+  assert.ok(!(await idb.getAll()).some((r) => r.id === landedPunch.id), "the confirmed record is removed — and only then");
+}
+
 console.log("ok - legacy punches deliver in order with original times, are removed only after read-back confirmation, and the stores are never deleted");
 console.log("\nLegacy drain drill passed.");

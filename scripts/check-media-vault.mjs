@@ -1,16 +1,18 @@
-// Media vault — LEGACY DRAIN ONLY since the 2026-12-11 pre-offline
-// restoration (owner decision). The design pinned here now:
+// Media vault — the durable recovery store for end-of-shift proof
+// media. The design pinned here now (Dec 12, 2026 correction of the
+// brief 2026-12-11 drain-only interlude, which left new recordings
+// existing only in page memory — lost on app close):
 //   * lib/media-vault.mjs is a durable IndexedDB store (one item per
 //     entry per kind). It stores Blobs and uploads NOTHING itself.
 //     The store is never deleted by the restored code.
-//   * EndShiftProof NO LONGER writes new captures to the vault. It
-//     still drains items the old app left behind — on mount and on
-//     reconnect, restoring the item for its entry and running it
+//   * EndShiftProof writes every NEW capture to the vault at capture
+//     time, before any upload attempt, and drains stored items — its
+//     own and the old app's — on mount and on reconnect, running each
 //     through the same verified upload path (B2 primary, TUS
-//     fallback, multipart manifest, read-back verification) — and
-//     removes an item only after that upload succeeds.
+//     fallback, multipart manifest, read-back verification), removing
+//     an item only after that upload succeeds.
 //   * The time page shows a saved-on-this-phone banner with the
-//     waiting count, so legacy vaulted proof is never invisible.
+//     waiting count, so vaulted proof is never invisible.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
@@ -35,13 +37,23 @@ test("vault lib is a durable blob store that uploads nothing itself", async () =
   assert.equal(await lib.vaultCountFor({ companyId: "c1", memberId: "m1" }), 0);
 });
 
-test("EndShiftProof writes NO new captures to the vault but still removes drained items on success", () => {
+test("EndShiftProof writes new captures to the vault at capture time and removes items only on verified upload", () => {
   const src = read("components/EndShiftProof.js");
-  assert.ok(!src.includes("vaultPut"), "new captures are never vaulted after the restoration");
   assert.ok(
-    src.includes('import { vaultGet, vaultRemove } from "../lib/media-vault.mjs";'),
-    "the drain keeps vaultGet/vaultRemove"
+    src.includes('import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";'),
+    "EndShiftProof imports the vault write/read/remove trio"
   );
+  // Video: the durable write precedes the upload attempt in the
+  // record-stop handler (capture-time persistence, Dec 12 correction).
+  const videoPut = src.indexOf('kind: "video", companyId, entryId, memberId,');
+  const videoUpload = src.indexOf("await uploadVideo(blob);");
+  assert.ok(videoPut > 0 && videoUpload > videoPut, "the video capture is vaulted before its upload is attempted");
+  // Photo: the durable write wraps the upload call in handlePhotoFile.
+  const photoPut = src.indexOf('kind: "photo", companyId, entryId, memberId,');
+  assert.ok(photoPut > 0 && src.indexOf("return uploadPhoto(f);", photoPut) > photoPut, "the photo capture is vaulted before its upload runs");
+  // A failed vault write is surfaced honestly, never claimed durable.
+  assert.ok(src.includes("Device storage failed. This recording is only on this open page"), "video vault failure is surfaced");
+  assert.ok(src.includes("Device storage failed. This photo is only on this open page"), "photo vault failure is surfaced");
   for (const needle of [
     'void vaultRemove(entryId, "video");',
     'await vaultRemove(entryId, "photo");',
