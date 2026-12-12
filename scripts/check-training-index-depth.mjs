@@ -12,6 +12,9 @@ import {
   progressSummary,
   searchCourses,
   summarizeMyTraining,
+  latestCertificationsByCourse,
+  readCatalogRows,
+  readCatalogBatches,
 } from "../lib/training-index.mjs";
 const read = (p) => readFileSync(p, "utf8");
 
@@ -34,8 +37,8 @@ const read = (p) => readFileSync(p, "utf8");
 //   ("Step X of 11", "N of M steps completed (P%)", progress bar) and
 //   certification dates with the records page's expired / expiring
 //   soon flags. Scope is byte-identical to the certification read:
-//   own member rows only. The reads are fail-soft — a failed read
-//   leaves the page exactly as it was.
+//   own member rows only. Failed or incomplete reads are reported,
+//   never displayed as an empty catalog or progress report.
 // * There is NO assignment model in WorkTeams training (no
 //   assigned_by, no due date, enrollment is self-started) — this
 //   guard pins that the page invents none: no due-date or assignment
@@ -130,7 +133,7 @@ test("index page reads own enrollments + step progress and renders progress, sea
     '.from("training_enrollments")',
     '.from("training_step_progress")',
     '"id, course_id, status, current_step, started_at, completed_at"',
-    '"course_id, issued_at, expires_at"',
+    '"id, course_id, issued_at, expires_at"',
     ">Your training</h3>",
     "You are not part-way through a course right now.",
     'type="search"',
@@ -174,4 +177,29 @@ test("prebuild chain runs this guard", () => {
     pkg.includes("node scripts/check-training-index-depth.mjs"),
     "package.json prebuild includes check-training-index-depth"
   );
+});
+
+test("current certification is the newest issued record; older renewals do not inflate expiry count",()=>{
+  const certificates=[
+    {id:"new",course_id:"c",issued_at:"2026-09-01",expires_at:"2027-09-01"},
+    {id:"old",course_id:"c",issued_at:"2025-09-01",expires_at:"2026-09-01"},
+  ];
+  assert.equal(latestCertificationsByCourse(certificates).c.id,"new");
+  assert.equal(latestCertificationsByCourse([...certificates].reverse()).c.id,"new");
+  const result=summarizeMyTraining([{id:"c"}],[],certificates,NOW);
+  assert.equal(result.certified,1);
+  assert.equal(result.expiredCerts,0);
+  assert.equal(result.expiringSoonCerts,0);
+});
+
+test("catalog and member progress verify full counts and exact scoped batches",async()=>{
+  const rows=Array.from({length:1251},(_,i)=>({id:String(i),enrollment_id:String(i%131)}));
+  const query=(data)=>({range:async(start,end)=>({data:data.slice(start,Math.min(end+1,start+100)),count:data.length})});
+  assert.deepEqual(await readCatalogRows(()=>query(rows)),rows);
+  const all=await readCatalogBatches(Array.from({length:131},(_,i)=>String(i)),batch=>query(rows.filter(r=>batch.includes(r.enrollment_id))));
+  assert.deepEqual(all.map(r=>r.id).sort(),rows.map(r=>r.id).sort());
+  for(const r of [{data:[],count:1},{data:[],count:10001},{data:[],count:null},{data:[rows[0],rows[0]],count:2},{error:{code:"42501"}}])await assert.rejects(readCatalogRows(()=>({range:async()=>r})));
+  await assert.rejects(readCatalogBatches(["foreign"],()=>query(rows)));
+  const page=read(PAGE);
+  for(const needle of ['company.id!==params.companyId','key={JSON.stringify([company.id,member.id,member.role])}','latestCertificationsByCourse(certs)','readCatalogBatches(rows.map(row=>row.id)','if (!active) return;'])assert.ok(page.includes(needle),needle);
 });

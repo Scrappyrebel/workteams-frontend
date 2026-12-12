@@ -12,6 +12,8 @@ import {
   sortPriorDecisions,
   sortStepProgress,
   stepProgressSummary,
+  readApprovalRows,
+  readApprovalBatches,
 } from "../lib/training-approvals.mjs";
 
 // Training approvals depth (Depth item D-WT-48) invariants:
@@ -36,8 +38,8 @@ import {
 //   training_certifications insert, enrollment status updates, the
 //   steps 10-11 completion on approve and the step-9 re-open on
 //   send-back) are pinned below, byte-for-byte in shape.
-// * The new reads are fail-soft (the records page's pattern): a
-//   failed read leaves the queue exactly as it was. The reads are
+// * The new reads fail visibly and block decisions until verified.
+//   The reads are
 //   scoped to the pending enrollments of THIS company (the pending
 //   query's company filter), never widened.
 // * Evidence handling is untouched: the page still only READS
@@ -53,7 +55,7 @@ test("approvals page reads the stored record behind each pending enrollment (021
   const page = read(PAGE);
   for (const needle of [
     '.from("training_step_progress")',
-    '"enrollment_id, status, score, attempts, completed_at, training_steps!inner(step_number, step_key, title)"',
+    '"id, enrollment_id, status, score, attempts, completed_at, training_steps!inner(step_number, step_key, title)"',
     '.from("training_exam_attempts")',
     '"id, enrollment_id, kind, variant, score, passed, started_at, completed_at"',
     '.from("training_approvals")',
@@ -69,15 +71,15 @@ test("approvals page reads the stored record behind each pending enrollment (021
   ]) assert.ok(page.includes(needle), `approvals page contains: ${needle}`);
 });
 
-test("new reads are fail-soft and scoped to the pending enrollments", () => {
+test("new reads fail visibly and remain scoped to pending enrollments", () => {
   const page = read(PAGE);
   for (const needle of [
-    "if (!stepError) next.steps = groupByEnrollment(stepRows);",
-    "if (!attemptError) next.attempts = groupByEnrollment(attemptRows);",
-    "if (!decisionError) next.decisions = groupByEnrollment(decisionRows);",
+    'steps:groupByEnrollment(stepRows)',
+    'attempts:groupByEnrollment(attemptRows)',
+    'decisions:groupByEnrollment(decisionRows)',
     '.eq("company_id", companyId)',
     '.eq("status", "pending_approval")',
-    '.in("enrollment_id", ids)',
+    '.in("enrollment_id",batch)',
   ]) assert.ok(page.includes(needle), `approvals page keeps: ${needle}`);
   // Exam answers and question ids are never selected for display —
   // answer material stays out of the review surface.
@@ -109,7 +111,8 @@ test("evidence display is read-only and no protected area is touched", () => {
   const page = read(PAGE);
   const lib = read(LIB);
   for (const needle of [
-    "training_evidence(id, file_url, notes, submitted_at)",
+    '.from("training_evidence")',
+    '"id, enrollment_id, file_url, notes, submitted_at"',
     '.from("training-evidence")',
     ".createSignedUrl(path, 3600)",
     "<EvidenceImage path={ev.file_url} />",
@@ -172,4 +175,30 @@ test("lib: prior decisions order newest-first and grouping never mixes enrollmen
   assert.equal(by.e1.length, 2);
   assert.equal(by.e2.length, 1);
   assert.deepEqual(groupByEnrollment([{ no_enrollment: true }]), {});
+});
+
+test("approval queue verifies complete rows and enrollment-linked records at a 100-row cap", async()=>{
+  const rows=Array.from({length:1251},(_,i)=>({id:String(i),enrollment_id:String(i%131)}));
+  const query=(data)=>({range:async(start,end)=>({data:data.slice(start,Math.min(end+1,start+100)),count:data.length})});
+  assert.deepEqual(await readApprovalRows(()=>query(rows)),rows);
+  const result=await readApprovalBatches(Array.from({length:131},(_,i)=>String(i)),batch=>query(rows.filter(r=>batch.includes(r.enrollment_id))));
+  assert.deepEqual(result.map(r=>r.id).sort(),rows.map(r=>r.id).sort());
+  await assert.rejects(readApprovalBatches(["foreign"],()=>query(rows)));
+  for(const x of [{data:[],count:1},{data:[],count:null},{data:[],count:10001},{data:[rows[0],rows[0]],count:2},{error:{code:"42501"}}]){
+    await assert.rejects(readApprovalRows(()=>({range:async()=>x})));
+  }
+});
+
+test("incomplete or stale approvals cannot be acted on, evidence errors are visible",()=>{
+  const page=read(PAGE);
+  for(const needle of [
+    'company.id!==params.companyId',
+    'key={JSON.stringify([company.id,member.id,member.role])}',
+    'request.current!==generation',
+    'if(!active.current||!isManager||readState!=="ready"||deciding.current',
+    'disabled={busy !== null || readState!=="ready"}',
+    'pending.slice(0,shown)',
+    'Evidence image unavailable.',
+    'readApprovalBatches(ids,batch=>sb.from("training_evidence")',
+  ]) assert.ok(page.includes(needle),needle);
 });

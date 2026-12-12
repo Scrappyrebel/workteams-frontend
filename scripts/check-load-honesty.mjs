@@ -47,9 +47,9 @@ test("W22+W23 training center: every loaded category renders; failures are named
 
 test("W23 approvals: load failures named; decide() checks every write", () => {
   const page = read(APPROVALS);
-  assert.ok(page.includes("setLoadError(true)"), "approvals load records failures");
+  assert.ok(page.includes('setReadState("error")'), "approvals load records failures");
   assert.ok(page.includes("Couldn’t load approvals"), "approvals failure is named on the page");
-  assert.ok(page.includes("pending.length === 0 && !loadError"), "the empty state is gated behind a successful load");
+  assert.ok(page.includes("pending.length === 0 && readState===\"ready\""), "the empty state is gated behind a successful load");
   assert.ok(page.includes("const must = (res, what)"), "decide() routes its writes through the error check");
   assert.ok(page.includes("Could not finish this decision."), "a failed decision tells the manager");
   assert.ok(page.includes("Nothing waiting for review."), "the true-empty wording is unchanged");

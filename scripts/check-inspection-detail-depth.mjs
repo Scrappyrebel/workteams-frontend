@@ -164,3 +164,5 @@ test("the depth additions touch no protected area and no photo storage path", ()
     "exactly the one pre-existing photo remove call",
   );
 });
+
+await import("./check-inspection-related-read.mjs");

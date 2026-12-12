@@ -8,3 +8,5 @@ for(const [input,expected] of [
  [["10","2","0","0.5"],null],[["10","2","0"],null]
 ])assert.equal(order(input),expected);
 console.log("10 materials cases passed");
+
+await import("./check-janitorial-planning-kits.mjs");

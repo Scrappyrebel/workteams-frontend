@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
@@ -31,9 +31,15 @@ const PRIORITY_LABELS = {
 
 export default function WorkOrderDetailPage() {
   const params = useParams();
+  const { company, member } = useCompany();
+  return <CompanyWorkOrder key={JSON.stringify([params.id, company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])} orderId={params.id} />;
+}
+
+function CompanyWorkOrder({ orderId }) {
   const router = useRouter();
-  const orderId = params.id;
   const { company, member, loading } = useCompany();
+  const request = useRef(0);
+  const [readState, setReadState] = useState("loading");
   const { clockedIn } = useClockedIn();
   const [order, setOrder] = useState(null);
   const [members, setMembers] = useState([]);
@@ -56,65 +62,75 @@ export default function WorkOrderDetailPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "workorders", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
-      .from("work_orders")
-      .select("*, locations(name)")
-      .eq("id", orderId)
-      .eq("company_id", company.id)
-      .single();
-    if (!data) {
-      router.replace(`/app/${company.id}/work-orders`);
-      return;
-    }
-    // Employees may only view their own assigned orders (RLS enforces too).
-    if (!isManager && data.assigned_to !== member.id) {
-      router.replace(`/app/${company.id}/work-orders`);
-      return;
-    }
-    setOrder(data);
-    // Load comments with author names.
-    const { data: cmts } = await sb
-      .from("work_order_comments")
-      .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
-      .eq("work_order_id", orderId)
-      .order("created_at", { ascending: true });
-    setComments(cmts || []);
-    // Depth (D-WT-30): resolve the assignee's name the same way the
-    // work orders list does, so every viewer who may see this order —
-    // including the assigned employee — sees who it is assigned to.
-    if (data.assigned_to) {
-      const { data: assignees } = await sb.from("team_directory").select("id, display_name").eq("id", data.assigned_to);
-      setAssigneeName(assignees && assignees[0] ? assignees[0].display_name || "" : "");
-    } else {
-      setAssigneeName("");
-    }
-    // Depth (D-WT-30): recorded events (status history + completion /
-    // cancellation records, migration 085). Fail-soft: before the
-    // migration runs this returns ok:false and the panels stay hidden,
-    // leaving the page exactly as it was.
-    const ev = await loadWorkOrderEvents(sb, orderId);
-    setEvents(ev.events);
-    setEventsOk(ev.ok);
-    if (ev.ok && ev.events.length > 0) {
-      const actorIds = [...new Set(ev.events.map((e) => e.actor_id).filter(Boolean))];
-      if (actorIds.length > 0) {
-        const { data: actors } = await sb.from("team_directory").select("id, display_name").in("id", actorIds);
-        const byId = {};
-        for (const a of actors || []) byId[a.id] = a.display_name;
-        setActorNames(byId);
+    const current = ++request.current;
+    setReadState("loading");
+    try {
+      const sb = supabase();
+      const { data, error } = await sb
+        .from("work_orders")
+        .select("*, locations(name)")
+        .eq("id", orderId)
+        .eq("company_id", company.id)
+        .maybeSingle();
+      if (current !== request.current) return;
+      if (error) throw new Error("Work order unavailable");
+      if (!data) {
+        router.replace(`/app/${company.id}/work-orders`);
+        return;
       }
-    }
-    if (isManager) {
-      const { data: ms } = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
-      setMembers(ms || []);
+      // Employees may only view their own assigned orders (RLS enforces too).
+      if (!isManager && data.assigned_to !== member.id) {
+        router.replace(`/app/${company.id}/work-orders`);
+        return;
+      }
+      const cmts = await sb
+        .from("work_order_comments")
+        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
+        .eq("work_order_id", orderId)
+        .order("created_at", { ascending: true });
+      if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
+      let name = "";
+      if (data.assigned_to) {
+        const result = await sb.from("team_directory").select("id, display_name").eq("id", data.assigned_to);
+        if (result.error || !Array.isArray(result.data)) throw new Error("Assignee unavailable");
+        name = result.data[0]?.display_name || "";
+      }
+      // Keep the optional migration-backed event history fail-soft.
+      const ev = await loadWorkOrderEvents(sb, orderId);
+      const byId = {};
+      if (ev.ok && ev.events.length > 0) {
+        const actorIds = [...new Set(ev.events.map((e) => e.actor_id).filter(Boolean))];
+        if (actorIds.length > 0) {
+          const result = await sb.from("team_directory").select("id, display_name").in("id", actorIds);
+          if (result.error || !Array.isArray(result.data)) throw new Error("History names unavailable");
+          for (const actor of result.data) byId[actor.id] = actor.display_name;
+        }
+      }
+      let nextMembers = [];
+      if (isManager) {
+        const result = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
+        if (result.error || !Array.isArray(result.data)) throw new Error("Team unavailable");
+        nextMembers = result.data;
+      }
+      if (current !== request.current) return;
+      setOrder(data);
+      setComments(cmts.data);
+      setAssigneeName(name);
+      setEvents(ev.events);
+      setEventsOk(ev.ok);
+      setActorNames(byId);
+      setMembers(nextMembers);
+      setReadState("ready");
+    } catch {
+      if (current === request.current) setReadState("failed");
     }
   }
 
   useEffect(() => {
     if (!loading && company && allowed) load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed, orderId]);
 
   async function update(patch) {
     if (!requireClockedIn(clockedIn, "update a work order")) return;
@@ -213,7 +229,8 @@ export default function WorkOrderDetailPage() {
       </div>
     );
   }
-  if (!order) return <p>Loading…</p>;
+  if (readState === "failed") return <div role="alert">The work order or its supporting records could not load. <button type="button" onClick={load}>Retry</button> <Link href={`/app/${company.id}/work-orders`}>All work orders</Link></div>;
+  if (readState === "loading" || !order) return <p role="status">Loading work order…</p>;
 
   const canEdit = isManager || order.assigned_to === member.id;
 
@@ -315,6 +332,7 @@ export default function WorkOrderDetailPage() {
                 </p>
               </div>
             )}
+            {!eventsOk && <p role="status">Recorded status history is currently unavailable. <button type="button" onClick={load}>Retry</button></p>}
             {eventsOk && events.length > 0 && (
               <div style={{ marginTop: 14 }}>
                 <p style={{ margin: "0 0 4px", fontWeight: 700 }}>Status history</p>

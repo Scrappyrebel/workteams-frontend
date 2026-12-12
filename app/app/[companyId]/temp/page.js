@@ -71,6 +71,22 @@ const STATUS_LABELS = {
 const TEMP_AGENCY_OPEN = false;
 
 export default function TempDashboard() {
+  // Hold every entry path, even when the selected company is not an
+  // agency or its agency-status lookup would fail. Do not mount the
+  // dashboard (and therefore do not load offers or enablement data).
+  if (!TEMP_AGENCY_OPEN) {
+    return (
+      <main className="site-shell">
+        <section className="panel" style={{ padding: 30 }}>
+          <TempAgencyConstructionNotice />
+        </section>
+      </main>
+    );
+  }
+  return <OpenTempDashboard />;
+}
+
+function OpenTempDashboard() {
   const { company, member } = useContext(CompanyContext) || {};
   const [tab, setTab] = useState("requests");
   const [isAgency, setIsAgency] = useState(null);
@@ -403,19 +419,6 @@ export default function TempDashboard() {
   if (isAgency === null) {
     return (
       <main className="site-shell"><section className="panel" style={{ padding: 30 }}>Loading…</section></main>
-    );
-  }
-  if (isAgency && !TEMP_AGENCY_OPEN) {
-    // Switched off (Wendy, 2026-11-30): the under-construction
-    // notice is the whole page. No module data was loaded, and
-    // neither the manager dashboard nor the temp offers view
-    // below can be reached while the agency is off.
-    return (
-      <main className="site-shell">
-        <section className="panel" style={{ padding: 30 }}>
-          <TempAgencyConstructionNotice />
-        </section>
-      </main>
     );
   }
   if (!isManager) {

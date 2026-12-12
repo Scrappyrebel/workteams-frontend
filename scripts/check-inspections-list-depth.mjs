@@ -139,3 +139,5 @@ test("no protected areas in any changed file", () => {
   const lib = read(LIB);
   assert.ok(!lib.includes("storage.from"), "template lib does not touch photo storage");
 });
+
+await import("./check-inspection-read-recovery.mjs");
