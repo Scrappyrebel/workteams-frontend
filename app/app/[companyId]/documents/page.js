@@ -30,6 +30,17 @@ import { documentSignedUrl } from "../../../../lib/documents/storage";
 // here errors or shows another company's documents.
 export default function DocumentsPage() {
   const { company, member, loading } = useCompany();
+  return <CompanyDocuments key={[company?.id,member?.id,member?.role].join("/")}/>;
+}
+function CompanyDocuments(){
+  const {company,member,loading}=useCompany();
+  const [formSearch,searchForms]=useState("");
+  const [attempt,retry]=useState(0);
+  const words=formSearch.toLowerCase().trim().split(/\s+/);
+  const matchingForms=STARTER_FORMS.filter(f=>{
+    const text=[f.title,categoryLabel(f.category),f.description,...f.fields.map(field=>field.label)].join(" ").toLowerCase();
+    return words.every(word=>text.includes(word));
+  });
   const [docs, setDocs] = useState([]);
   const [libraryReady, setLibraryReady] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -48,6 +59,8 @@ export default function DocumentsPage() {
 
   useEffect(() => {
     if (!company?.id) return;
+    let current=true;
+    setLoaded(false);
     (async () => {
       const sb = supabase();
       const { data, error } = await sb
@@ -55,8 +68,8 @@ export default function DocumentsPage() {
         .select("id,company_id,title,description,category,storage_key,file_name,mime_type,size_bytes,min_role,uploaded_by,created_at")
         .eq("company_id", company.id)
         .order("created_at", { ascending: false });
-      if (error) {
-        // Table not created yet (the flagged migration) — fail soft.
+      if(!current)return;
+      if (error || !Array.isArray(data)) {
         setLibraryReady(false);
         setDocs([]);
       } else {
@@ -64,8 +77,11 @@ export default function DocumentsPage() {
         setDocs(data || []);
       }
       setLoaded(true);
-    })();
-  }, [company?.id]);
+    })().catch(()=>{
+      if(current){setDocs([]);setLibraryReady(false);setLoaded(true);}
+    });
+    return ()=>{current=false;};
+  }, [company?.id,attempt]);
 
   const visible = useMemo(
     () => filterDocuments(docs, { role, category, query }),
@@ -197,8 +213,13 @@ export default function DocumentsPage() {
           Built into the app — open one, fill it in, and print it or save it as a
           PDF. A finished form can be uploaded back into the library below.
         </p>
+        <label>Find a starter form by subject or field
+          <input type="search" value={formSearch} onChange={e=>searchForms(e.target.value)} placeholder="Try renewal, equipment or onboarding"/>
+        </label>
+        <p role="status">{matchingForms.length} of {STARTER_FORMS.length} starter forms</p>
+        {formSearch&&<button type="button" onClick={()=>searchForms("")}>Clear form search</button>}
         <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
-          {STARTER_FORMS.map((form) => (
+          {matchingForms.map((form) => (
             <Link
               key={form.key}
               href={`/app/${company.id}/documents/forms/${form.key}`}
@@ -218,27 +239,14 @@ export default function DocumentsPage() {
       <section className="panel" style={{ padding: 24 }}>
         <h3 style={{ marginTop: 0 }}>Company library</h3>
 
-        {!libraryReady && (
-          <div className="warning-box" role="status" style={{ padding: "12px 16px", border: "1px solid", borderRadius: 12 }}>
-            <strong>The document library is not set up for this company yet.</strong>{" "}
-            {canManage ? (
-              <span>
-                An owner needs one database step first: a <em>company_documents</em> table
-                and a private <em>company-documents</em> storage bucket, with the
-                per-company, per-role access rules described in the library setup
-                notes. Until then, uploads are off — the starter forms above work
-                as they are.
-              </span>
-            ) : (
-              <span>
-                Ask an owner or manager to finish the one-time library setup. Until
-                then, uploads are off — the starter forms above work as they are.
-              </span>
-            )}
+        {loaded && !libraryReady && (
+          <div role="alert">
+            Company documents could not be loaded. Check your connection or ask a manager to verify library access. Starter forms remain available.
+            <button type="button" onClick={()=>retry(n=>n+1)}>Retry library</button>
           </div>
         )}
 
-        {libraryReady && canManage && (
+        {loaded && libraryReady && canManage && (
           <form className="form" onSubmit={submitUpload} style={{ margin: "12px 0 20px" }}>
             <strong>Upload a document or form</strong>
             <div>
@@ -331,7 +339,7 @@ export default function DocumentsPage() {
                 className="input"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search documents and forms…"
+                placeholder="Search uploaded company documents…"
                 aria-label="Search documents and forms"
               />
             </div>
