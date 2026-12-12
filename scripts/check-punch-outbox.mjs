@@ -43,7 +43,7 @@ function fakeClockOutServer({ loseResponses = 0, down = false } = {}) {
     state.posts += 1;
     if (down) throw new Error("fetch failed: network unreachable");
     if (!state.entry.clock_out) {
-      state.entry = { ...state.entry, clock_out: "2026-11-11T15:15:00Z" };
+      state.entry = { ...state.entry, clock_out: "2026-11-11T15:00:00Z" };
       state.closes += 1;
     }
     if (loseResponses > 0) {
@@ -105,7 +105,7 @@ function makeOutbox(storage, server, extra = {}) {
   await outbox.drainOnce();
   assert.equal(server.state.closes, 1, "server wrote the timestamp exactly once");
   assert.equal(delivered.length, 1, "read-back confirmed the delivery");
-  assert.equal(delivered[0].entry.clock_out, "2026-11-11T15:15:00Z", "confirmed entry carries the recorded clock-out");
+  assert.equal(delivered[0].entry.clock_out, "2026-11-11T15:00:00Z", "confirmed entry carries the recorded clock-out");
   assert.equal((await storage.getAll()).length, 0, "delivered punch leaves the outbox");
   outbox.stop();
   console.log("ok - lost response reconciles by read-back, exactly one effect");
@@ -149,7 +149,7 @@ function makeOutbox(storage, server, extra = {}) {
   assert.equal(delivered.length, 1);
   // Simulate a stray duplicate delivery of the same intent afterwards:
   const dup = await server.send({ ...baseIntent, id: first.id });
-  assert.equal(dup.clock_out, "2026-11-11T15:15:00Z", "already-closed entry answers with its recorded state");
+  assert.equal(dup.clock_out, "2026-11-11T15:00:00Z", "already-closed entry answers with its recorded state");
   assert.equal(server.state.closes, 1, "duplicate delivery changed nothing");
   outbox.stop();
   console.log("ok - duplicates: one punch, one effect, recorded state on retry");
@@ -233,3 +233,15 @@ function makeOutbox(storage, server, extra = {}) {
 }
 
 console.log("\nPunch outbox drill passed: stored first, delivered exactly once, never wedged, never silent.");
+
+// Distinct timestamp: a successful-looking response must never discard the original tap.
+{
+ const storage=createMemoryStorage();
+ const wrong={id:"entry-1",clock_in:"2026-11-11T14:06:00Z",clock_out:"2026-11-11T15:15:00Z"};
+ const {outbox}=makeOutbox(storage,{send:async()=>wrong,confirm:async()=>wrong});
+ await outbox.enqueue(baseIntent);
+ await assert.rejects(()=>outbox.drainOnce(),/does not match the original entry/);
+ assert.equal((await storage.getAll()).length,1,"mismatched clock-out retains the original");
+ outbox.stop();
+ console.log("ok - a different recorded timestamp never discards a legacy punch");
+}

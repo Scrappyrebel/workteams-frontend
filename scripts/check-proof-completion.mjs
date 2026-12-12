@@ -131,33 +131,35 @@ function requestOut(offlineAtTap=false){return new Request('https://workteams.te
 // Page click: stamp first, proof completion second, and an
 // unconfirmed tap stays on screen (setFailedTap) with the shift open.
 const page=readFileSync(new URL('../app/app/[companyId]/time/page.js',import.meta.url),'utf8');
-const clickSource=page.slice(page.indexOf('  async function clockOut() {'),page.indexOf('  async function retryFailedTap'));
+const clickSource=page.slice(page.indexOf('  async function clockOut(original = null) {'),page.indexOf('  async function retryFailedTap'));
 assert.ok(!clickSource.includes('hasAcceptedVideoProof')&&!clickSource.includes('hasAcceptedBookProof'),'page clock-out has no proof gate');
 assert.ok(clickSource.indexOf('submitConfirmedPunch({')<clickSource.indexOf('await api("/api/time/clock-out/complete"'),'the stamp is submitted before proof completion runs');
 {
  const {submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
  const calls=[];let failedTap=null;let opened='unset';
  const entry={id:'entry',clock_in:'2026-11-24T12:00:00.000Z',clock_out:'2026-11-24T14:00:00.000Z'};
- const invoke=new Function('open','company','member','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
-  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},()=>{},()=>{},(v)=>{failedTap=v},async()=>({lat:1,lng:2}),submitConfirmedPunch,
-  async(punch)=>{calls.push(['send',punch.type,punch.id||null]);return entry;},
+ const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
+  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},null,()=>{},()=>{},(v)=>{failedTap=v},async()=>({lat:1,lng:2}),submitConfirmedPunch,
+  async(punch)=>{calls.push(['send',punch.type,punch.id||null,punch.tappedAt]);return entry;},
   async()=>entry,{current:null},(v)=>{opened=v},{current:{hasPendingUploads:()=>false,hasUnsavedRecording:()=>false,hasVerifiedVideo:()=>false}},()=>{},()=>{},
   async(path)=>{calls.push(['api',path]);return {ok:true};},async()=>{});
  await invoke();
  assert.deepEqual(calls.map(c=>c[0]),['send','api'],'stamp first, completion after');
- assert.equal(calls[0][2],null,'direct tap sends no punchId (server receipt time)');
+ assert.match(calls[0][2], /^[0-9a-f-]{36}$/i, 'direct tap sends a stable punch identity');
+ assert.ok(Number.isFinite(Date.parse(calls[0][3])),'direct tap sends original timestamp');
  assert.equal(opened,null,'confirmed clock-out clears the open shift');
  assert.equal(failedTap,null);
 }
 {
  const {submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
  let failedTap=null;let opened='unset';
- const invoke=new Function('open','company','member','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
-  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},()=>{},()=>{},(v)=>{failedTap=v},async()=>null,submitConfirmedPunch,
+ const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load',clickSource+';return clockOut')(
+  {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},null,()=>{},()=>{},(v)=>{failedTap=v},async()=>null,submitConfirmedPunch,
   async()=>{throw new Error('The connection timed out.');},
   async()=>null,{current:null},(v)=>{opened=v},{current:null},()=>{},()=>{},async()=>({ok:true}),async()=>{});
  await invoke();
  assert.equal(failedTap?.type,'out','unconfirmed tap is preserved on screen for retry');
+ assert.ok(failedTap?.id && Number.isFinite(Date.parse(failedTap?.at)), 'unconfirmed tap keeps original identity and instant');
  assert.equal(opened,'unset','an unconfirmed clock-out never clears the open shift');
 }
 console.log('ok - restored clock-out stamps first with no proof gate (route + page), completes proof afterward, and an unconfirmed tap stays visible with the shift open');

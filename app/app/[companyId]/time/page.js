@@ -531,31 +531,16 @@ export default function TimeClockPage() {
   }
 
   // Read-back: the server's own stored row is the only confirmation.
-  async function confirmPunchDirect(punch, postedEntry) {
+  async function confirmPunchDirect(punch, _postedEntry) {
     const sb = supabase();
     const cols = "id,company_id,member_id,clock_in,clock_out,location_id,punch_revision,locations(name)";
-    if (punch.type === "out") {
-      const { data } = await sb.from("time_entries").select(cols)
-        .eq("id", punch.entryId).eq("company_id", punch.companyId).eq("member_id", punch.memberId)
-        .maybeSingle();
-      return data && data.clock_out ? data : null;
-    }
-    if (postedEntry?.id) {
-      const { data } = await sb.from("time_entries").select(cols)
-        .eq("id", postedEntry.id).eq("company_id", punch.companyId).eq("member_id", punch.memberId)
-        .maybeSingle();
-      return data || null;
-    }
-    // The POST's answer never arrived: this tap's entry is the member's
-    // open entry stamped moments ago (server receipt time).
-    const { data } = await sb.from("time_entries").select(cols)
-      .eq("company_id", punch.companyId).eq("member_id", punch.memberId)
-      .is("clock_out", null)
-      .order("clock_in", { ascending: false })
-      .limit(1);
-    const candidate = data?.[0] || null;
-    if (candidate && Math.abs(Date.now() - new Date(candidate.clock_in).getTime()) < 10 * 60 * 1000) return candidate;
-    return null;
+    const id = punch.type === "out" ? punch.entryId : punch.id;
+    if (!id || !punch.tappedAt) return null;
+    const { data, error } = await sb.from("time_entries").select(cols)
+      .eq("id", id).eq("company_id", punch.companyId).eq("member_id", punch.memberId).maybeSingle();
+    const saved = punch.type === "out" ? data?.clock_out : data?.clock_in;
+    return !error && data && saved && Date.parse(saved) === Date.parse(punch.tappedAt)
+      && (!punch.locationId || data.location_id === punch.locationId) ? data : null;
   }
 
   // ---- Legacy drain (deliver-on-upgrade) -----------------------------------
@@ -613,7 +598,7 @@ export default function TimeClockPage() {
     return () => clearTimeout(t);
   }, [busy]);
 
-  async function clockIn() {
+  async function clockIn(original = null) {
     if (shiftLoading || shiftError || !myShifts.some((s) => s.location_id === locationId)) {
       alert("You must have your own assigned shift at this location today. Tap Refresh my shifts or contact management.");
       return;
@@ -622,6 +607,8 @@ export default function TimeClockPage() {
       alert("Pick the location you're working at first.");
       return;
     }
+    const tap = original || (failedTap?.type === "in" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), locationId };
+    if (tap.locationId !== locationId) { setFailedTap({type:"in", ...tap, message:"The original location changed; contact management."}); return; }
     setBusy(true);
     setFailedTap(null);
     try {
@@ -631,7 +618,7 @@ export default function TimeClockPage() {
       // server stamps its own receipt time.
       const loc = locations.find((l) => l.id === locationId);
       const fence = geoEnforced && loc && loc.lat != null && loc.lng != null && loc.require_geofence !== false
-        ? { lat: parseFloat(loc.lat), lng: parseFloat(loc.lng), radius: parseInt(loc.geofence_radius_m, 10) || 100, name: loc.name }
+        ? { lat: parseFloat(loc.lat), lng: parseFloat(loc.lng), radius: parseInt(loc.geofence_radius_m, 10) || 300, name: loc.name }
         : null;
       const pos = await getPosition();
       if (fence) {
@@ -642,7 +629,7 @@ export default function TimeClockPage() {
         }
       }
       const punch = {
-        type: "in", companyId: company.id, memberId: member.id, locationId,
+        type: "in", id: tap.id, tappedAt: tap.at, companyId: company.id, memberId: member.id, locationId,
         clockInRole: hats.length > 1 ? clockInHat : null, punchChannel: requestedPunchChannel,
         lat: pos?.lat ?? null, lng: pos?.lng ?? null,
       };
@@ -656,13 +643,15 @@ export default function TimeClockPage() {
     } catch (e) {
       // The tap is preserved on screen with its time — never evaporated,
       // never silently queued. Try again re-runs this same tap.
-      setFailedTap({ type: "in", at: new Date().toISOString(), message: e.message });
+      setFailedTap({ type: "in", ...tap, message: e.message });
     }
     setBusy(false);
   }
 
-  async function clockOut() {
+  async function clockOut(original = null) {
     if (!open) return;
+    const tap = original || (failedTap?.type === "out" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), entryId: open.id };
+    if (tap.entryId !== open.id) { setFailedTap({type:"out", ...tap, message:"The original shift changed; contact management."}); return; }
     setBusy(true);
     setLastShiftLength(null);
     setFailedTap(null);
@@ -675,7 +664,7 @@ export default function TimeClockPage() {
       // The route saves with upload_pending: true; proof completes
       // afterward through /api/time/clock-out/complete.
       const punch = {
-        type: "out", companyId: company.id, memberId: member.id, entryId: open.id,
+        type: "out", id: tap.id, tappedAt: tap.at, companyId: company.id, memberId: member.id, entryId: open.id,
         locationId: open.location_id, lat: pos?.lat ?? null, lng: pos?.lng ?? null,
       };
       const entry = await submitConfirmedPunch({
@@ -721,7 +710,7 @@ export default function TimeClockPage() {
     } catch (e) {
       // Not confirmed = not clocked out. The tap stays on screen with
       // its time and a Try again button; the shift stays open.
-      setFailedTap({ type: "out", at: new Date().toISOString(), message: e.message });
+      setFailedTap({ type: "out", ...tap, message: e.message });
     }
     setBusy(false);
   }
@@ -731,8 +720,8 @@ export default function TimeClockPage() {
   // tap whose first attempt actually landed.
   async function retryFailedTap() {
     if (!failedTap) return;
-    if (failedTap.type === "in") await clockIn();
-    else await clockOut();
+    if (failedTap.type === "in") await clockIn(failedTap);
+    else await clockOut(failedTap);
   }
 
   async function finalizeProofUpload(entryId) {
@@ -953,7 +942,7 @@ export default function TimeClockPage() {
               {open.clock_in_role ? ` (${open.clock_in_role === "manager" ? "Manager" : "Cleaner"})` : ""}
             </p>
             {elapsedNow !== null && <p>Elapsed time: {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/3600000))}h {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/60000)) % 60}m {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/1000)) % 60}s</p>}
-            <button onClick={clockOut} disabled={busy} style={{ ...bigButton, background: "#28704a" }}>
+            <button onClick={() => clockOut()} disabled={busy} style={{ ...bigButton, background: "#28704a" }}>
               {busy ? "Working…" : "Clock out"}
             </button>
           </div>
@@ -985,7 +974,7 @@ export default function TimeClockPage() {
               const fenced = geoEnforced && sel && sel.lat != null && sel.lng != null && sel.require_geofence !== false;
               return fenced ? (
                 <p style={{ color: "var(--brand-deep)", fontSize: "0.88rem", fontWeight: 700, margin: "0 0 10px" }}>
-                  📍 Geofence active — you must be within {parseInt(sel.geofence_radius_m, 10) || 100}m of {sel.name} to clock in.
+                  📍 Geofence active — you must be within {parseInt(sel.geofence_radius_m, 10) || 300}m of {sel.name} to clock in.
                 </p>
               ) : null;
             })()}
@@ -1013,7 +1002,7 @@ export default function TimeClockPage() {
                 </div>
               </div>
             )}
-            <button onClick={clockIn} disabled={busy || shiftLoading || !!shiftError || !locationId || !myShifts.some((s) => s.location_id === locationId)} style={bigButton}>
+            <button onClick={() => clockIn()} disabled={busy || shiftLoading || !!shiftError || !locationId || !myShifts.some((s) => s.location_id === locationId)} style={bigButton}>
               {busy ? "Working…" : "Clock in"}
             </button>
             <p style={{ color: "var(--muted)", fontSize: "0.88rem", marginTop: 10 }}>
