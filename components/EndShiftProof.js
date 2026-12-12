@@ -15,6 +15,15 @@ const MAX_ACTIVE_VIDEO_MS = MAX_VIDEO_SECONDS * 1000;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const VIDEO_PART_BYTES = 40 * 1024 * 1024;
 const TUS_CHUNK_BYTES = 6 * 1024 * 1024;
+// Upload stall budget (Dec 11, 2026 livelock class — the Workforce
+// clock-out stranded by a resumable upload that looped forever on a
+// dead connection): tus-js-client sets no per-request timeout, so a
+// connection that dies mid-chunk can leave the upload promise
+// unsettled forever. If no bytes move for this long, the upload is
+// aborted and fails VISIBLY; Retry resumes from the last
+// server-confirmed offset. Progress, not wall-clock, is the budget —
+// a slow but moving upload is never killed.
+const UPLOAD_STALL_MS = 30 * 1000;
 
 function fmtTime(sec) {
   const m = Math.floor(sec / 60);
@@ -445,6 +454,15 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     // Per-object TUS resumable transfer; each part is < 50 MB.
     const endpoint = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/upload/resumable`;
     await new Promise(async (resolve, reject) => {
+      let lastProgressAt = Date.now();
+      let settled = false;
+      let watchdog = null;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (watchdog) clearInterval(watchdog);
+        fn(value);
+      };
       const upload = new tus.Upload(file, {
         endpoint,
         chunkSize: TUS_CHUNK_BYTES,
@@ -459,10 +477,20 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           authorization: `Bearer ${session.access_token}`,
           apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
         },
-        onError: reject,
-        onProgress: (up, total) => onPercent(total ? up / total : 0),
-        onSuccess: resolve,
+        onError: (err) => finish(reject, err),
+        onProgress: (up, total) => { lastProgressAt = Date.now(); onPercent(total ? up / total : 0); },
+        onSuccess: () => finish(resolve),
       });
+      // Stall watchdog: no-progress for UPLOAD_STALL_MS aborts the
+      // upload and rejects — the failure is visible and the recording
+      // stays on screen for Retry, which resumes from the last
+      // server-confirmed offset (tus keeps the fingerprint unless the
+      // upload succeeded). This promise can no longer hang forever.
+      watchdog = setInterval(() => {
+        if (Date.now() - lastProgressAt < UPLOAD_STALL_MS) return;
+        try { void upload.abort(true); } catch { /* already gone */ }
+        finish(reject, new Error("The upload stalled — no data moved for 30 seconds. Your recording is kept on this screen; tap Retry to resume where it stopped."));
+      }, 5000);
       tusUploadRef.current = upload;
       try {
         const previous = await upload.findPreviousUploads();
