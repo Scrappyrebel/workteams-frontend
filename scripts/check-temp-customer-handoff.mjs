@@ -34,3 +34,10 @@ for (const status of ['no_show','cancelled','declined','expired']) {
 }
 assert.equal(buildCustomerHandoff(order,[{...worker,status:'no_show'},{...worker,workerId:'replacement',customerDisplayName:'Replacement'}]).confirmed,1);
 console.log('Replacement and conflicting status checks passed');
+
+assert.equal(staffingCoveragePreview(row,[{...a,member_id:''}],'C-1'),null);
+for (const status of ['no_show','cancelled','declined','expired']) {
+  assert.equal(staffingCoveragePreview(row,[a,{...a,status}],'C-1'),null);
+  assert.deepEqual(staffingCoveragePreview(row,[{...a,status},{...a,member_id:'replacement'}],'C-1'),{requested:2,accepted:1,unfilled:1});
+}
+console.log('Staffing board conflicting coverage checks passed');
