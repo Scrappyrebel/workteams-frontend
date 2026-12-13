@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { buildCustomerHandoff } from '../lib/temp-customer-handoff.mjs';
+const order = {reference:'T-1',clientName:'Example',siteAddress:'Example site',reportTo:'Site lead',duties:'Approved duties',billingTerms:'Agreed rate',agencyContact:'Agency desk',workerCount:2,shiftDate:'2027-01-02',startTime:'08:00',endTime:'16:00',timeZone:'America/Chicago',accessInfo:'Main desk',safetyInstructions:'Site orientation'};
+const worker = {orderReference:'T-1',workerId:'private-id',status:'accepted',customerDisplayName:'Approved Name',payRate:12345,screening:'PRIVATE'};
+let result = buildCustomerHandoff(order,[worker,{...worker},{...worker,workerId:'pending',status:'offered'},{...worker,workerId:'other',orderReference:'T-2'}]);
+assert.equal(result.ready,true); assert.equal(result.confirmed,1); assert.equal(result.unfilled,1); assert.equal(result.kind,'coverage_confirmation');
+for (const secret of ['private-id','12345','PRIVATE']) assert.ok(!result.text.includes(secret));
+result = buildCustomerHandoff(order,[]); assert.equal(result.kind,'request_acknowledgment'); assert.match(result.text,/not guaranteed/);
+for (const invalid of [{...order,reportTo:''},{...order,workerCount:0},{...order,status:'cancelled'}]) assert.equal(buildCustomerHandoff(invalid,[worker]).text,null);
+assert.equal(buildCustomerHandoff(order,[{...worker,customerDisplayName:''}]).ready,false);
+assert.equal(buildCustomerHandoff({...order,workerCount:1},[worker,{...worker,workerId:'second'}]).ready,false);
+console.log('Customer handoff formatter checks passed');
