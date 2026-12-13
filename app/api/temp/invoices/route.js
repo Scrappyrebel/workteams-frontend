@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { getTempAgencyConfig } from "../../../../lib/temp-agency";
+import { tempInvoiceReadiness } from "../../../../lib/temp-invoice-readiness.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -162,12 +163,12 @@ export async function POST(req) {
       .eq("company_id", companyId)
       .maybeSingle();
     if (!request) return NextResponse.json({ error: "Job request not found." }, { status: 404 });
-    if (request.hours_confirmed == null) {
-      return NextResponse.json(
-        { error: "The client hasn't confirmed the hours yet. Invoices are built from confirmed hours only." },
-        { status: 400 }
-      );
+    if (request.engagement_type !== "direct_hire" && request.hours_confirmed == null) {
+      return NextResponse.json({ error: "The client hasn't confirmed the hours yet. Invoices are built from confirmed hours only." }, { status: 400 });
     }
+    const { data: assignmentRows } = await db.from("temp_assignments").select("member_id, status").eq("job_request_id", jobRequestId);
+    const invoiceReadiness = tempInvoiceReadiness(request, assignmentRows || []);
+    if (!invoiceReadiness.ready) return NextResponse.json({ error: `Invoice is on hold: ${invoiceReadiness.blockers.join("; ")}.` }, { status: 400 });
 
     // One live invoice per order: a second create returns the existing
     // one instead of double-billing the client.
@@ -193,7 +194,10 @@ export async function POST(req) {
       .eq("job_request_id", jobRequestId)
       .eq("status", "issued")
       .maybeSingle();
-    if (!conf.error && conf.data?.bill_rate != null) {
+    if (invoiceReadiness.mode === "direct_hire") {
+      billRate = invoiceReadiness.unitPrice;
+      confirmationNote = " Direct-hire placement fee.";
+    } else if (!conf.error && conf.data?.bill_rate != null) {
       billRate = Number(conf.data.bill_rate);
       confirmationNote = ` Rate confirmation #${conf.data.version}.`;
     }
@@ -220,11 +224,7 @@ export async function POST(req) {
       .eq("business_name", request.customer_name || "")
       .maybeSingle();
 
-    const { data: temps } = await db
-      .from("temp_assignments")
-      .select("member_id")
-      .eq("job_request_id", jobRequestId);
-    const workerCount = (temps || []).length;
+    const workerCount = (assignmentRows || []).length;
 
     const now = new Date();
     const { data: invoice, error: invErr } = await db
@@ -237,7 +237,7 @@ export async function POST(req) {
         due_date: dueDateFromTerms(profile?.payment_terms, now),
         status: "draft",
         tax_rate: 0,
-        notes: `Temp staffing — job request ${jobRequestId}.${confirmationNote} Client confirmed ${request.hours_confirmed} hr.`,
+        notes: invoiceReadiness.mode === "direct_hire" ? `Direct-hire placement — job request ${jobRequestId}.${confirmationNote}` : `Temp staffing — job request ${jobRequestId}.${confirmationNote} Client confirmed ${request.hours_confirmed} hr.`,
         created_by: user.id,
         temp_client_profile_id: profile?.id || null,
         temp_job_request_id: jobRequestId,
@@ -247,7 +247,7 @@ export async function POST(req) {
     if (invErr) return NextResponse.json({ error: "Could not create the invoice." }, { status: 500 });
 
     const service = String(request.service_type || "").replace(/_/g, " ");
-    const description =
+    const description = invoiceReadiness.mode === "direct_hire" ? `Direct-hire placement — ${request.customer_name || "client"}` :
       `Temporary staffing — ${service} — ${request.hours_confirmed} confirmed hr` +
       (workerCount ? ` (${workerCount} worker${workerCount === 1 ? "" : "s"} assigned)` : "") +
       (request.job_date ? ` — ${request.job_date}` : "");
@@ -255,9 +255,9 @@ export async function POST(req) {
       company_id: companyId,
       invoice_id: invoice.id,
       description: description.slice(0, 500),
-      quantity: Number(request.hours_confirmed),
+      quantity: invoiceReadiness.quantity,
       unit_price: billRate,
-      amount: Math.round(Number(request.hours_confirmed) * billRate * 100) / 100,
+      amount: Math.round(invoiceReadiness.quantity * billRate * 100) / 100,
       sort_order: 0,
     });
     if (lineErr) return NextResponse.json({ error: "Invoice created but its line failed to save." }, { status: 500 });
