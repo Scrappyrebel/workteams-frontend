@@ -23,6 +23,7 @@ import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
 import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
 import { tempOrderReadiness } from "../../../../lib/temp-order-readiness.mjs";
+import { tempConversionReadiness, tempDirectHireReadiness } from "../../../../lib/temp-hire-readiness.mjs";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -177,6 +178,7 @@ function OpenTempDashboard() {
   const [assigning, setAssigning] = useState({});
   const [hireTrack, setHireTrack] = useState({});
   const [conversions, setConversions] = useState([]);
+  const [conversionFee, setConversionFee] = useState({});
   // Batch 1: temp profiles, skill tags, per-assignment pay.
   const [skills, setSkills] = useState([]);
   // Skills-test records from temp_test_records (migration 096).
@@ -200,9 +202,17 @@ function OpenTempDashboard() {
   }
 
   async function markConverted(id) {
+    const conversion = conversions.find((c) => c.id === id);
+    const entered = conversionFee[id];
+    const feeCents = entered === undefined || entered === "" ? Number(conversion?.conversion_fee_cents) || 0 : Math.round((Number(entered) || 0) * 100);
+    const readiness = tempConversionReadiness({ ...conversion, conversion_fee_cents: feeCents });
+    if (!readiness.canConvert) {
+      setMsg(`Can't record this hire yet: ${readiness.blockers.join("; ")}.`);
+      return;
+    }
     const { error } = await supabase()
       .from("temp_hire_conversions")
-      .update({ status: "converted", converted_at: new Date().toISOString() })
+      .update({ status: "converted", converted_at: new Date().toISOString(), conversion_fee_cents: feeCents })
       .eq("id", id);
     setMsg(error ? "Update failed: " + error.message : "Marked as hired by client.");
     if (!error) loadConversions();
@@ -871,27 +881,43 @@ function OpenTempDashboard() {
             <p style={{ color: "var(--muted)" }}>No active hire tracks yet.</p>
           )}
           {conversions.map((c) => {
-            const eligible = new Date(c.eligible_date) <= new Date();
+            const entered = conversionFee[c.id];
+            const feeCents = entered === undefined || entered === "" ? Number(c.conversion_fee_cents) || 0 : Math.round((Number(entered) || 0) * 100);
+            const readiness = tempConversionReadiness({ ...c, conversion_fee_cents: feeCents });
             return (
               <div key={c.id} className="card" style={{ padding: 14, marginBottom: 10, fontSize: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                   <strong>{c.client_name}</strong>
                   <span className="badge">
-                    {c.status === "converted" ? "Hired" : eligible ? "Eligible now" : `Eligible ${c.eligible_date}`}
+                    {c.status === "converted" ? "Hired" : readiness.eligible ? "Eligible now" : `${readiness.daysRemaining} day${readiness.daysRemaining === 1 ? "" : "s"} remaining`}
                   </span>
                 </div>
                 <div style={{ color: "var(--muted)", marginTop: 4 }}>
                   Track: {c.hire_track_days} days · Since {c.first_work_date}
                   {c.conversion_fee_cents > 0 ? ` · Fee: $${(c.conversion_fee_cents / 100).toFixed(2)}` : ""}
                 </div>
-                {c.status !== "converted" && eligible && (
-                  <button className="btn-primary" style={{ padding: "6px 14px", marginTop: 8 }}
-                    onClick={() => markConverted(c.id)}>
-                    Mark hired by client
-                  </button>
+                {c.status !== "converted" && (
+                  <div style={{ marginTop: 8 }}>
+                    {!readiness.eligible && <label style={{ fontSize: 13 }}>Early-hire conversion fee $ <input type="number" min="0" step="0.01" value={conversionFee[c.id] ?? (c.conversion_fee_cents ? (c.conversion_fee_cents / 100).toFixed(2) : "")} onChange={(e) => setConversionFee({ ...conversionFee, [c.id]: e.target.value })} style={{ padding: 6, width: 100 }} /></label>}
+                    {readiness.blockers.length > 0 && <div style={{ color: "#b91c1c", fontSize: 13, marginTop: 4 }}>HOLD: {readiness.blockers.join("; ")}.</div>}
+                    <button className="btn-primary" style={{ padding: "6px 14px", marginTop: 8 }} disabled={!readiness.canConvert} onClick={() => markConverted(c.id)}>Record client hire</button>
+                  </div>
                 )}
               </div>
             );
+          })}
+          <h2 style={{ marginTop: 28 }}>Direct-hire placements</h2>
+          {requests.filter((r) => r.engagement_type === "direct_hire").length === 0 && <p style={{ color: "var(--muted)" }}>No direct-hire orders yet.</p>}
+          {requests.filter((r) => r.engagement_type === "direct_hire").map((r) => {
+            const linked = assignments.filter((a) => a.job_request_id === r.id);
+            const readiness = tempDirectHireReadiness(r, linked);
+            const names = linked.filter((a) => ["accepted", "completed"].includes(a.status)).map((a) => apps.find((x) => x.member_id === a.member_id)?.full_name || "Candidate");
+            return <div key={r.id} className="card" style={{ padding: 14, marginBottom: 10, fontSize: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}><strong>{r.customer_name || "Client pending"}</strong><span className="badge">{r.status === "completed" ? "Placement completed" : readiness.ready ? "Ready to complete" : "HOLD"}</span></div>
+              <div style={{ color: "var(--muted)", marginTop: 4 }}>Placement fee: ${(readiness.placementFeeCents / 100).toFixed(2)} · Accepted candidate(s): {names.join(", ") || "none"}</div>
+              {!readiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {readiness.blockers.join("; ")}.</div>}
+              {r.status !== "completed" && <button className="btn-primary" style={{ padding: "6px 14px", marginTop: 8 }} disabled={!readiness.ready} onClick={() => setRequestStatus(r.id, "completed")}>Mark placement completed</button>}
+            </div>;
           })}
         </section>
       )}
