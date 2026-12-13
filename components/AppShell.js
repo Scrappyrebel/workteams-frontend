@@ -40,6 +40,7 @@ const NAV = [
   { key: "bidding", label: "Bids", href: (c) => `/app/${c}/bids`, minRole: "manager" },
   { key: "contracts", label: "Contracts", href: (c) => `/app/${c}/contracts`, minRole: "manager" },
   { key: "workorders", label: "Work Orders", href: (c) => `/app/${c}/work-orders`, minRole: null },
+  { key: "janitorial", label: "Janitorial Operations", href: (c) => `/app/${c}/janitorial`, minRole: "manager" },
   // Renamed "Inventory" (Wendy, WorkTeams walkthrough, 2026-11-19):
   // the supplies-inventory page stands on its own under this name.
   // Key, href and role gate unchanged.
