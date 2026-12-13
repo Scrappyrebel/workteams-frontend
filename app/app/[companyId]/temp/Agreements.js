@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { DUTY_KEYS } from "../../../../lib/temp-agreement";
+import { tempAgreementReadiness, tempClientReadiness } from "../../../../lib/temp-client-readiness.mjs";
 
 async function getToken() {
   const { data: session } = await supabase().auth.getSession();
@@ -90,23 +91,28 @@ export function AgreementsPanel({ companyId, profile }) {
   }
 
   const num = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+  const clientReadiness = tempClientReadiness(profile);
 
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid var(--border, #ddd)", paddingTop: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <strong style={{ fontSize: 14 }}>Service agreement</strong>
-        <button className="btn-ghost" style={{ padding: "6px 14px" }} onClick={create}>New agreement</button>
+        <button className="btn-ghost" style={{ padding: "6px 14px" }} onClick={create} disabled={!clientReadiness.ready}>New agreement</button>
       </div>
       <p style={{ color: "var(--muted)", fontSize: 12, margin: "6px 0" }}>
         The agreement wording is a <strong>draft pending attorney review</strong>. A signed agreement is
         frozen — it can be voided, never edited.
       </p>
+      {!clientReadiness.ready && <p style={{ color: "#b91c1c", fontSize: 12 }}>Agreement HOLD — complete client intake first: {clientReadiness.blockers.join("; ")}.</p>}
       {msg && <p style={{ color: "var(--muted)", fontSize: 13 }}>{msg}</p>}
       {agreements.length === 0 && (
         <p style={{ color: "var(--muted)", fontSize: 13 }}>No agreement yet for this client.</p>
       )}
-      {agreements.map((a) => (
+      {agreements.map((a) => {
+        const readiness = tempAgreementReadiness(a);
+        return (
         <div key={a.id} className="card" style={{ padding: 12, marginBottom: 8, fontSize: 14 }}>
+          <div style={{ color: readiness.ready ? "#167348" : "#b91c1c", fontSize: 13, marginBottom: 6 }}><strong>Agreement readiness:</strong> {readiness.ready ? "ready to send or sign" : `HOLD — ${readiness.blockers.join("; ")}`}</div>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div>
               <span className="badge">{STATUS_LABEL[a.status] || a.status}</span>
@@ -124,12 +130,13 @@ export function AgreementsPanel({ companyId, profile }) {
               {a.status === "draft" && (
                 <>
                   <button className="btn-ghost" style={{ padding: "4px 10px" }} onClick={() => startTerms(a)}>Edit terms</button>
-                  <button className="btn-ghost" style={{ padding: "4px 10px" }} onClick={() => act(a.id, "mark_sent")}>Mark sent</button>
+                  <button className="btn-ghost" style={{ padding: "4px 10px" }} disabled={!readiness.ready} onClick={() => act(a.id, "mark_sent")}>Mark sent</button>
                   <button className="btn-ghost" style={{ padding: "4px 10px" }} onClick={() => remove(a.id)}>Delete</button>
                 </>
               )}
               {(a.status === "draft" || a.status === "sent") && (
                 <button className="btn-ghost" style={{ padding: "4px 10px" }}
+                  disabled={!readiness.ready}
                   onClick={() => setSignForm(signForm === a.id ? null : a.id)}>Record signature</button>
               )}
               {a.status !== "void" && (
@@ -251,7 +258,7 @@ export function AgreementsPanel({ companyId, profile }) {
             </form>
           )}
         </div>
-      ))}
+      );})}
     </div>
   );
 }
