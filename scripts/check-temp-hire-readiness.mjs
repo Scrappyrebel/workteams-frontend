@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { tempConversionReadiness, tempDirectHireReadiness } from "../lib/temp-hire-readiness.mjs";
+
+const eligible = tempConversionReadiness({ member_id: "m1", client_name: "Acme", first_work_date: "2026-09-01", eligible_date: "2026-12-01" }, "2026-12-13");
+assert.equal(eligible.eligible, true);
+assert.equal(eligible.canConvert, true);
+const earlyHold = tempConversionReadiness({ member_id: "m1", client_name: "Acme", first_work_date: "2026-12-01", eligible_date: "2027-03-01" }, "2026-12-13");
+assert.equal(earlyHold.eligible, false);
+assert.equal(earlyHold.canConvert, false);
+assert.ok(earlyHold.blockers.includes("early-hire conversion fee is not recorded"));
+const earlyPaid = tempConversionReadiness({ member_id: "m1", client_name: "Acme", first_work_date: "2026-12-01", eligible_date: "2027-03-01", conversion_fee_cents: 250000 }, "2026-12-13");
+assert.equal(earlyPaid.canConvert, true);
+const placement = tempDirectHireReadiness({ engagement_type: "direct_hire", customer_name: "Acme", quoted_cents: 1200000 }, [{ status: "accepted" }]);
+assert.equal(placement.ready, true);
+assert.equal(placement.placementFeeCents, 1200000);
+assert.equal(tempDirectHireReadiness({ engagement_type: "direct_hire", customer_name: "Acme" }, []).ready, false);
+const page = readFileSync("app/app/[companyId]/temp/page.js", "utf8");
+assert.ok(page.includes("Early-hire conversion fee"));
+assert.ok(page.includes("Record client hire"));
+assert.ok(page.includes("Direct-hire placements"));
+assert.ok(page.includes("Mark placement completed"));
+assert.ok(page.includes("const TEMP_AGENCY_OPEN = false;"));
+console.log("temp hire readiness checks passed");
