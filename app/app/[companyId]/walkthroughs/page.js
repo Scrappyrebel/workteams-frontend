@@ -2,7 +2,7 @@
 
 import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
@@ -21,6 +21,8 @@ import {
   walkthroughPhoneAnswerCount,
   walkthroughStage,
 } from "../../../../lib/walkthrough-list.mjs";
+
+import { readWalkthroughList } from "../../../../lib/walkthrough-read.mjs";
 
 const emptyForm = { name: "", location_id: "", bid_id: "", notes: "" };
 const emptyAppt = { scheduled_at: "", meet_contact: "", entry_notes: "" };
@@ -67,7 +69,14 @@ function QuestionFields({ defs, values, onChange }) {
 
 export default function WalkthroughsPage() {
   const { company, member, loading } = useCompany();
+  if (loading || !company) return <p>Loading…</p>;
+  return <WalkthroughsWorkspace key={JSON.stringify([company.id, member?.id, member?.role, company.effectiveTier || company.tier])} company={company} member={member} />;
+}
+
+function WalkthroughsWorkspace({ company, member }) {
   const [walkthroughs, setWalkthroughs] = useState([]);
+  const [loadState, setLoadState] = useState("loading");
+  const request = useRef(0);
   const [locations, setLocations] = useState([]);
   const [draftBids, setDraftBids] = useState([]);
   const [form, setForm] = useState(emptyForm);
@@ -90,53 +99,27 @@ export default function WalkthroughsPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "walkthroughs", member?.role);
 
   async function load() {
-    const sb = supabase();
-    let { data, error } = await sb
-      .from("walkthroughs")
-      .select(FULL_SELECT)
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if (error && isMissingSchemaError(error)) {
-      setQReady(false);
-      ({ data } = await sb
-        .from("walkthroughs")
-        .select(LEGACY_SELECT)
-        .eq("company_id", company.id)
-        .order("created_at", { ascending: false }));
-    } else if (!error) {
-      setQReady(true);
+    const id = ++request.current;
+    setLoadState("loading");
+    try {
+      const result = await readWalkthroughList(supabase(), company.id, FULL_SELECT, LEGACY_SELECT);
+      if (id !== request.current) return;
+      setQReady(result.qReady);
+      setWalkthroughs(result.walkthroughs);
+      setLocations(result.locations);
+      setDraftBids(result.draftBids);
+      setLoadState("ready");
+    } catch {
+      if (id !== request.current) return;
+      setLoadState("error");
     }
-    const rows = data || [];
-    // Area counts + total sqft per walkthrough in one batch.
-    let stats = {};
-    if (rows.length > 0) {
-      const { data: areas } = await sb
-        .from("walkthrough_areas")
-        .select("walkthrough_id, square_footage")
-        .in("walkthrough_id", rows.map((r) => r.id));
-      for (const a of areas || []) {
-        const s = stats[a.walkthrough_id] || { count: 0, sqft: 0 };
-        s.count += 1;
-        s.sqft += Number(a.square_footage || 0);
-        stats[a.walkthrough_id] = s;
-      }
-    }
-    setWalkthroughs(rows.map((r) => ({ ...r, ...stats[r.id], count: stats[r.id]?.count || 0, sqft: stats[r.id]?.sqft || 0 })));
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    setLocations(locs || []);
-    const { data: bids } = await sb
-      .from("bids")
-      .select("id, title, client_name")
-      .eq("company_id", company.id)
-      .eq("status", "draft")
-      .order("created_at", { ascending: false });
-    setDraftBids(bids || []);
   }
 
   useEffect(() => {
-    if (!loading && company && allowed && isManager) load();
+    if (allowed && isManager) void load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [allowed, isManager]);
 
   function questionPayload() {
     return {
@@ -214,7 +197,6 @@ export default function WalkthroughsPage() {
     else load();
   }
 
-  if (loading || !company) return <p>Loading…</p>;
   if (!allowed || !isManager) {
     return (
       <div>
@@ -240,6 +222,14 @@ export default function WalkthroughsPage() {
       <h2 style={{ fontSize: "1.8rem", margin: "4px 0 16px" }}>Walkthroughs</h2>
       <Sheet key={company.id} kind="survey" />
 
+      {loadState !== "ready" ? (
+        <section className="panel" style={{ padding: 18 }}>
+          {loadState === "loading" ? <p role="status">Loading walkthroughs, areas and linked records…</p> : (
+            <><p role="alert">Walkthroughs or linked records could not be loaded. No empty totals are shown, and your saved records are unchanged.</p>
+            <button type="button" onClick={load} style={primaryBtn}>Retry loading</button></>
+          )}
+        </section>
+      ) : <>
       <section className="panel" style={{ padding: 18, marginBottom: 20 }}>
         <h3 style={{ margin: "0 0 12px", fontSize: "1.1rem" }}>New walkthrough</h3>
         <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -455,6 +445,7 @@ export default function WalkthroughsPage() {
           </div>
         ))}
       </div>
+      </>}
     </div>
   );
 }
