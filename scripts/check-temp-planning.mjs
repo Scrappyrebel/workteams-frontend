@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../lib/temp-planning.mjs";
+import { tempBillRateForMargin, tempCollectionPlan, tempConversionFeePlan, tempDirectHirePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../lib/temp-planning.mjs";
 
 const quote = tempOrderQuote({ workers: 5, hoursPerWorker: 8, shifts: 10, payRate: 18, payrollBurdenPct: 20, billRate: 28, otherCost: 250 });
 assert.equal(quote.totalHours, 400);
@@ -33,4 +33,17 @@ const recruiting = tempRecruitingPlan({ workersNeeded: 20, readyWorkers: 5, scre
 assert.equal(recruiting.reserve, 2);
 assert.equal(recruiting.workerGap, 17);
 assert.equal(recruiting.applicantsNeeded, 40);
+const collections = tempCollectionPlan({ invoiceAmount: 25000, expectedCollectionPct: 80, collectionDays: 28, weeklyLoadedPayroll: 6000, cashReserve: 2000 });
+assert.equal(collections.expectedCash, 20000);
+assert.equal(collections.uncollectedRisk, 5000);
+assert.equal(collections.payrollThroughCollection, 24000);
+assert.equal(collections.fundingGap, 2000);
+assert.equal(collections.cashRemaining, 0);
+const directHire = tempDirectHirePlan({ annualSalary: 60000, placementFeePct: 20, recruitingCost: 2500, guaranteeDays: 90, guaranteeReservePct: 25, creditApplied: 1000 });
+assert.equal(directHire.grossFee, 12000);
+assert.equal(directHire.netFee, 11000);
+assert.equal(directHire.guaranteeReserve, 3000);
+assert.equal(directHire.recognizedRevenue, 8000);
+assert.equal(directHire.projectedProfit, 5500);
+assert.equal(directHire.guaranteeDays, 90);
 console.log("temp agency planning checks passed");
