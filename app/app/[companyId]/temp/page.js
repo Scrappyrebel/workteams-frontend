@@ -20,6 +20,7 @@ import { TempReports } from "./TempReports";
 import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
+import AgencyPlanning from "./AgencyPlanning";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -34,6 +35,7 @@ const TABS = [
   { key: "offers", label: "Shift Offers" },
   { key: "clients", label: "Clients" },
   { key: "walkthroughs", label: "Sales Walkthroughs" },
+  { key: "planning", label: "Agency Planning" },
   { key: "hire", label: "Temp-to-Hire" },
   { key: "playbook", label: "📖 Playbook" },
   { key: "settings", label: "Agency Settings" },
@@ -864,6 +866,8 @@ function OpenTempDashboard() {
       )}
 
       {tab === "playbook" && <Playbook />}
+
+      {tab === "planning" && <AgencyPlanning />}
 
       <TempReports companyId={company.id} />
 
