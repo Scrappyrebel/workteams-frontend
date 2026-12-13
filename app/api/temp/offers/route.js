@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { placementGate, profileForRequest } from "../../../../lib/temp-gate";
+import { tempOfferReadiness, tempOfferResponseState } from "../../../../lib/temp-offer-readiness.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -46,10 +47,8 @@ export async function POST(req) {
     if (!(await isManager(db, companyId, user.id))) {
       return NextResponse.json({ error: "Managers only." }, { status: 403 });
     }
-    const required = ["tempMemberId", "clientName", "siteAddress", "shiftDate", "startTime", "endTime", "payRate"];
-    for (const k of required) {
-      if (!b[k]) return NextResponse.json({ error: `Missing ${k}.` }, { status: 400 });
-    }
+    const readiness = tempOfferReadiness(b);
+    if (!readiness.ready) return NextResponse.json({ error: `Offer is on hold: ${readiness.blockers.join("; ")}.` }, { status: 400 });
     // Placement gate (C2): no offer goes out to a temp who cannot be
     // placed — approved application, lane tests passed and unexpired,
     // and the client's screening requirements met.
@@ -134,11 +133,18 @@ export async function PATCH(req) {
     if (error) return NextResponse.json({ error }, { status: 401 });
     const { data: offer } = await db
       .from("temp_shift_offers")
-      .select("id, temp_member_id, status")
+      .select("id, temp_member_id, status, respond_by, request_id, pay_rate, staffing_type")
       .eq("id", id)
       .eq("company_id", companyId)
       .maybeSingle();
     if (!offer) return NextResponse.json({ error: "Offer not found." }, { status: 404 });
+    const responseState = tempOfferResponseState(offer);
+    if (!responseState.open) {
+      if (responseState.expired) {
+        await db.from("temp_shift_offers").update({ status: "expired", responded_at: new Date().toISOString() }).eq("id", id).eq("company_id", companyId).eq("status", "offered");
+      }
+      return NextResponse.json({ error: responseState.reason + "." }, { status: 409 });
+    }
     const mgr = await isManager(db, companyId, user.id);
     if (action === "cancelled") {
       if (!mgr) return NextResponse.json({ error: "Managers only." }, { status: 403 });
@@ -153,9 +159,6 @@ export async function PATCH(req) {
       if (!mem || mem.id !== offer.temp_member_id) {
         return NextResponse.json({ error: "This offer isn't yours." }, { status: 403 });
       }
-      if (offer.status !== "offered") {
-        return NextResponse.json({ error: "This offer is no longer open." }, { status: 409 });
-      }
     }
     // Placement gate (C2): accepting an offer creates the assignment,
     // so the same gate runs here — a temp whose tests lapsed, or who
@@ -163,12 +166,8 @@ export async function PATCH(req) {
     // open when the gate refuses.
     let fullOffer = null;
     if (action === "accepted") {
-      const { data: full } = await db
-        .from("temp_shift_offers")
-        .select("request_id, temp_member_id, pay_rate, staffing_type")
-        .eq("id", id)
-        .single();
-      fullOffer = full;
+      fullOffer = offer;
+      const full = offer;
       if (full) {
         const profile = await profileForRequest(db, companyId, full.request_id);
         const gate = await placementGate(db, {
@@ -185,23 +184,35 @@ export async function PATCH(req) {
         }
       }
     }
-    const { error: upErr } = await db
+    const { data: updated, error: upErr } = await db
       .from("temp_shift_offers")
       .update({ status: action, responded_at: new Date().toISOString() })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("company_id", companyId)
+      .eq("status", "offered")
+      .select("id")
+      .maybeSingle();
     if (upErr) return NextResponse.json({ error: "Could not update the offer." }, { status: 500 });
+    if (!updated) return NextResponse.json({ error: "This offer was already handled." }, { status: 409 });
 
     // On accept, create the assignment so dispatch/payroll pick it up.
     // Only when the offer is tied to a job request (job_request_id is required).
     if (action === "accepted") {
       const full = fullOffer;
       if (full && full.request_id) {
-        await db.from("temp_assignments").insert({
+        const { error: assignmentError } = await db.from("temp_assignments").insert({
           job_request_id: full.request_id,
           member_id: full.temp_member_id,
           status: "accepted",
           pay_rate_cents: Math.round(Number(full.pay_rate) * 100),
         });
+        if (assignmentError) {
+          const { data: existing } = await db.from("temp_assignments").select("id").eq("job_request_id", full.request_id).eq("member_id", full.temp_member_id).maybeSingle();
+          if (!existing) {
+            await db.from("temp_shift_offers").update({ status: "offered", responded_at: null }).eq("id", id).eq("company_id", companyId).eq("status", "accepted");
+            return NextResponse.json({ error: "Offer acceptance could not create the assignment. The offer was reopened for a safe retry." }, { status: 500 });
+          }
+        }
       }
     }
     return NextResponse.json({ ok: true, status: action });
