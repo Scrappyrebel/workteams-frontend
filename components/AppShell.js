@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { RidgefrontAiPanel } from "./RidgefrontAiPanel";
+import { showAiPreview } from "../lib/ridgefront-ai-page.mjs";
 import { proofFeatureEnabled } from "../lib/proof-policy";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -662,7 +664,12 @@ export default function AppShell({ company, member, children }) {
           🚨 {unacked} emergency alert{unacked === 1 ? "" : "s"} need{unacked === 1 ? "s" : ""} a response — tap to view
         </Link>
       )}
-      <main className="site-shell">{children}</main>
+      <main className="site-shell">
+        {children}
+        {showAiPreview({enabled:process.env.NEXT_PUBLIC_RIDGEFRONT_AI_PREVIEW==="true",companyId,memberId:member?.id,role,isProductOwner:isOwner,pathname,showTempWarning:showTempWarning || isTempAgency}) ? (
+          <RidgefrontAiPanel key={companyId+":"+member.id+":"+pathname} pathname={pathname} />
+        ) : null}
+      </main>
       {showTempWarning && (
         <div
           role="alertdialog"
