@@ -26,3 +26,11 @@ console.log('Coverage preview checks passed');
 assert.equal(buildCustomerHandoff({...order,status:'completed'},[worker]).ready,false);
 assert.equal(buildCustomerHandoff(order,[worker,{...worker,customerDisplayName:'Conflicting Name'}]).ready,false);
 console.log('Closed order and conflicting identity checks passed');
+
+for (const status of ['no_show','cancelled','declined','expired']) {
+  assert.equal(buildCustomerHandoff(order,[worker,{...worker,status}]).ready,false);
+  assert.equal(buildCustomerHandoff(order,[{...worker,status},worker]).text,null);
+  assert.equal(buildCustomerHandoff(order,[{...worker,status}]).confirmed,0);
+}
+assert.equal(buildCustomerHandoff(order,[{...worker,status:'no_show'},{...worker,workerId:'replacement',customerDisplayName:'Replacement'}]).confirmed,1);
+console.log('Replacement and conflicting status checks passed');
