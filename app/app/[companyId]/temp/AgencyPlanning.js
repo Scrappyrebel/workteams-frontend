@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempPayrollFundingPlan } from "../../../../lib/temp-planning.mjs";
+import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../../../../lib/temp-planning.mjs";
 
 const inputStyle = { width: "100%", padding: 9, marginTop: 4 };
 const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value || 0);
@@ -12,11 +12,15 @@ export default function AgencyPlanning() {
   const [fill, setFill] = useState({ workersRequested: 10, qualifiedAvailable: 16, acceptancePct: 80, showUpPct: 90 });
   const [funding, setFunding] = useState({ workers: 10, hoursPerWorkerWeek: 40, payRate: 18, payrollBurdenPct: 20, weeksUntilClientPayment: 4, cashReserve: 30000 });
   const [conversion, setConversion] = useState({ annualSalary: 52000, feePct: 15, creditAlreadyPaid: 0 });
+  const [overtime, setOvertime] = useState({ regularHours: 40, overtimeHours: 10, payRate: 20, overtimePayMultiplier: 1.5, regularBillRate: 32, overtimeBillMultiplier: 1.5, payrollBurdenPct: 20 });
+  const [recruiting, setRecruiting] = useState({ workersNeeded: 20, readyWorkers: 5, screeningPassPct: 60, offerAcceptancePct: 80, showUpPct: 90, reserveBufferPct: 10 });
   const q = useMemo(() => tempOrderQuote(quote), [quote]);
   const r = useMemo(() => tempBillRateForMargin(rate), [rate]);
   const f = useMemo(() => tempFillPlan(fill), [fill]);
   const p = useMemo(() => tempPayrollFundingPlan(funding), [funding]);
   const c = useMemo(() => tempConversionFeePlan(conversion), [conversion]);
+  const o = useMemo(() => tempOvertimeQuote(overtime), [overtime]);
+  const g = useMemo(() => tempRecruitingPlan(recruiting), [recruiting]);
   const change = (set) => (event) => set((old) => ({ ...old, [event.target.name]: event.target.value }));
   const fields = (values, set, list) => <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>{list.map(([name, label]) => <label key={name}>{label}<input style={inputStyle} type="number" min="0" step="0.01" name={name} value={values[name]} onChange={change(set)} /></label>)}</div>;
   const cards = (list) => <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10, marginTop: 14 }}>{list.map(([label, value]) => <div className="card" style={{ padding: 12 }} key={label}><strong>{value}</strong><div style={{ color: "var(--muted)", fontSize: 13 }}>{label}</div></div>)}</div>;
@@ -41,5 +45,14 @@ export default function AgencyPlanning() {
     <h3 style={{ marginTop: 24 }}>Temp-to-hire conversion fee</h3>
     {fields(conversion, setConversion, [["annualSalary","Annual starting salary"],["feePct","Conversion fee %"],["creditAlreadyPaid","Approved credit already paid"]])}
     {cards([["Gross conversion fee",money(c.grossFee)],["Credit applied",money(c.creditApplied)],["Balance due",money(c.balanceDue)]])}
+    <h3 style={{ marginTop: 24 }}>Overtime order review</h3>
+    <p style={{ color: "var(--muted)" }}>Separate regular and overtime economics before confirming the client rate. Confirm applicable wage rules before issuing a rate confirmation.</p>
+    {fields(overtime, setOvertime, [["regularHours","Regular hours"],["overtimeHours","Overtime hours"],["payRate","Regular pay rate"],["overtimePayMultiplier","Overtime pay multiplier"],["regularBillRate","Regular bill rate"],["overtimeBillMultiplier","Overtime bill multiplier"],["payrollBurdenPct","Payroll burden %"]])}
+    {cards([["Regular wages",money(o.regularWages)],["Overtime wages",money(o.overtimeWages)],["Loaded cost",money(o.cost)],["Revenue",money(o.revenue)],["Gross profit",money(o.profit)],["Gross margin",`${o.marginPct.toFixed(1)}%`]])}
+    <h3 style={{ marginTop: 24 }}>Recruiting funnel</h3>
+    <p style={{ color: "var(--muted)" }}>Estimate the applicant volume needed to cover the requested headcount and a backup reserve.</p>
+    {fields(recruiting, setRecruiting, [["workersNeeded","Workers needed"],["readyWorkers","Qualified workers ready"],["screeningPassPct","Screening pass %"],["offerAcceptancePct","Offer acceptance %"],["showUpPct","Expected show-up %"],["reserveBufferPct","Backup reserve %"]])}
+    {cards([["Backup workers",g.reserve],["Total staffing target",g.totalTarget],["Worker gap",g.workerGap],["Expected applicant yield",`${g.yieldRatePct.toFixed(1)}%`],["Applicants needed",g.applicantsNeeded]])}
+    <p style={{ fontWeight: 800, color: g.ready ? "#167348" : "#b91c1c" }}>{g.ready ? "The entered ready pool covers the staffing target." : "Recruiting is still needed to cover the staffing target."}</p>
   </section>;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempPayrollFundingPlan } from "../lib/temp-planning.mjs";
+import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../lib/temp-planning.mjs";
 
 const quote = tempOrderQuote({ workers: 5, hoursPerWorker: 8, shifts: 10, payRate: 18, payrollBurdenPct: 20, billRate: 28, otherCost: 250 });
 assert.equal(quote.totalHours, 400);
@@ -23,4 +23,14 @@ assert.equal(funding.fundingGap, 4560);
 const conversion = tempConversionFeePlan({ annualSalary: 52000, feePct: 15, creditAlreadyPaid: 1200 });
 assert.equal(conversion.grossFee, 7800);
 assert.equal(conversion.balanceDue, 6600);
+const overtime = tempOvertimeQuote({ regularHours: 40, overtimeHours: 10, payRate: 20, regularBillRate: 32, payrollBurdenPct: 20 });
+assert.equal(overtime.regularWages, 800);
+assert.equal(overtime.overtimeWages, 300);
+assert.equal(overtime.cost, 1320);
+assert.equal(overtime.revenue, 1760);
+assert.equal(overtime.profit, 440);
+const recruiting = tempRecruitingPlan({ workersNeeded: 20, readyWorkers: 5, screeningPassPct: 60, offerAcceptancePct: 80, showUpPct: 90, reserveBufferPct: 10 });
+assert.equal(recruiting.reserve, 2);
+assert.equal(recruiting.workerGap, 17);
+assert.equal(recruiting.applicantsNeeded, 40);
 console.log("temp agency planning checks passed");
