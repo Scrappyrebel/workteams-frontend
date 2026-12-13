@@ -22,6 +22,7 @@ import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
 import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
+import { tempOrderReadiness } from "../../../../lib/temp-order-readiness.mjs";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -290,6 +291,12 @@ function OpenTempDashboard() {
   }
 
   async function assignTemp(jobId, appId, payCents = null) {
+    const request = requests.find((r) => r.id === jobId) || {};
+    const orderReadiness = tempOrderReadiness(request);
+    if (!orderReadiness.ready) {
+      setMsg(`Can't assign this order yet: ${orderReadiness.blockers.join("; ")}. Complete the client request and pricing before dispatch.`);
+      return;
+    }
     const app = apps.find((a) => a.id === appId);
     if (!app?.member_id) {
       setMsg("Temp needs an approved team invite first.");
@@ -299,7 +306,6 @@ function OpenTempDashboard() {
     // only when that lane's required tests are passed on their file.
     const reqLane = requests.find((r) => r.id === jobId)?.staffing_type || "cleaning";
     const gate = laneGateStatus(testRecordsFor(app.member_id), reqLane);
-    const request = requests.find((r) => r.id === jobId) || {};
     const readiness = tempDispatchReadiness({ application: app, request, laneGate: gate });
     if (!readiness.ready) {
       setMsg(`Can't assign ${app.full_name}: missing required tests or readiness items — ${readiness.blockers.join("; ")}. Review the worker profile before dispatch.`);
@@ -510,6 +516,7 @@ function OpenTempDashboard() {
           <h2 style={{ marginTop: 0 }}>Job requests</h2>
           {!loadError && requests.length === 0 && <p style={{ color: "var(--muted)" }}>No requests yet.</p>}
           {requests.map((r) => {
+            const orderReadiness = tempOrderReadiness(r);
             const reqAsg = assignments.filter((a) => a.job_request_id === r.id);
             const assignedIds = new Set(reqAsg.map((a) => a.member_id));
             const reqLane = r.staffing_type || "cleaning";
@@ -545,6 +552,14 @@ function OpenTempDashboard() {
                 {r.hours_confirmed != null ? <><br />✅ Client confirmed {r.hours_confirmed} hr</> : null}
               </div>
               {r.job_details && <p style={{ fontSize: 14 }}>{r.job_details}</p>}
+              <div style={{ marginTop: 10, padding: 10, background: "var(--panel-2, #f6f7fb)", borderRadius: 8, fontSize: 13 }}>
+                <strong style={{ color: orderReadiness.ready ? "#167348" : "#b91c1c" }}>
+                  Order readiness: {orderReadiness.ready ? "ready for dispatch" : "HOLD"}
+                </strong>
+                <span style={{ color: "var(--muted)" }}> · Pricing basis: {orderReadiness.pricingBasis}</span>
+                {!orderReadiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {orderReadiness.blockers.join("; ")}.</div>}
+                {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
+              </div>
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
@@ -591,7 +606,7 @@ function OpenTempDashboard() {
                     <button
                       className="btn-primary"
                       style={{ padding: "8px 16px" }}
-                      disabled={!assigning[r.id]}
+                      disabled={!assigning[r.id] || !orderReadiness.ready}
                       onClick={() => assignTemp(r.id, assigning[r.id])}
                     >
                       Assign
@@ -638,7 +653,7 @@ function OpenTempDashboard() {
                           <button
                             className="btn-primary"
                             style={{ padding: "8px 16px" }}
-                            disabled={!replacing[r.id]}
+                            disabled={!replacing[r.id] || !orderReadiness.ready}
                             onClick={() => {
                               const ns = reqAsg.find((a) => a.status === "no_show" || a.status === "declined");
                               assignTemp(r.id, replacing[r.id], ns?.pay_rate_cents ?? null);
