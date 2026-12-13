@@ -5,6 +5,7 @@ import { TempAR } from "./TempAR";
 import { supabase } from "../../../../lib/supabase";
 import { AgreementsPanel } from "./Agreements";
 import { tempClientReadiness } from "../../../../lib/temp-client-readiness.mjs";
+import { tempOfferReadiness } from "../../../../lib/temp-offer-readiness.mjs";
 
 const ENGAGEMENT_LABELS = { temp: "Temp", temp_to_hire: "Temp-to-hire", direct_hire: "Direct hire" };
 const OFFER_STATUS = { offered: "Offered", accepted: "Accepted", declined: "Declined", expired: "Expired", cancelled: "Cancelled" };
@@ -392,6 +393,7 @@ export function OffersTab({ companyId, typeLabels, temps }) {
   }
 
   const openOffers = offers.filter((o) => o.status === "offered");
+  const offerReadiness = tempOfferReadiness(form);
 
   return (
     <section className="panel" style={{ padding: 24, marginTop: 16 }}>
@@ -408,6 +410,7 @@ export function OffersTab({ companyId, typeLabels, temps }) {
 
       {showNew && (
         <form onSubmit={create} className="card" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 12, maxWidth: 640 }}>
+          <div style={{ color: offerReadiness.ready ? "#167348" : "#b91c1c", fontSize: 13 }}><strong>Offer readiness:</strong> {offerReadiness.ready ? "ready to send" : `HOLD — ${offerReadiness.blockers.join("; ")}`}</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <label style={label}>Temp
               <select value={form.tempMemberId} onChange={set("tempMemberId")} style={input} required>
@@ -465,7 +468,7 @@ export function OffersTab({ companyId, typeLabels, temps }) {
               <input value={form.accessInfo} onChange={set("accessInfo")} style={input} />
             </label>
           </div>
-          <button type="submit" className="btn-primary" style={{ padding: "10px 20px" }}>Send offer</button>
+          <button type="submit" className="btn-primary" style={{ padding: "10px 20px" }} disabled={!offerReadiness.ready}>Send offer</button>
         </form>
       )}
 
