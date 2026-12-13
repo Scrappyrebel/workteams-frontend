@@ -22,3 +22,7 @@ assert.equal(staffingCoveragePreview({...row,cleaners_needed:1},[a,{...a,member_
 for(const status of ['cancelled','completed']) assert.equal(staffingCoveragePreview({...row,status},[a],'C-1'),null);
 assert.equal(staffingCoveragePreview({...row,engagement_type:'direct_hire'},[a],'C-1'),null);
 console.log('Coverage preview checks passed');
+
+assert.equal(buildCustomerHandoff({...order,status:'completed'},[worker]).ready,false);
+assert.equal(buildCustomerHandoff(order,[worker,{...worker,customerDisplayName:'Conflicting Name'}]).ready,false);
+console.log('Closed order and conflicting identity checks passed');
