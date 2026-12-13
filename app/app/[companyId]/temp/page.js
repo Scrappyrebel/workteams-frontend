@@ -571,7 +571,7 @@ function OpenTempDashboard() {
                 {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
               </div>
               <RateConfirmations companyId={company.id} request={r} />
-              <InvoiceFromRequest companyId={company.id} request={r} />
+              <InvoiceFromRequest companyId={company.id} request={r} assignments={reqAsg} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
               {(r.status === "paid" || r.status === "assigned") && approvedTemps.length > 0 && (
                 <div style={{ marginTop: 10, padding: 10, background: "var(--panel-2, #f6f7fb)", borderRadius: 8 }}>

@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { tempInvoiceReadiness } from "../lib/temp-invoice-readiness.mjs";
+
+const hourly = tempInvoiceReadiness({ status: "completed", customer_name: "Acme", hours_confirmed: 40, engagement_type: "temp" }, []);
+assert.equal(hourly.ready, true);
+assert.equal(hourly.mode, "hourly");
+assert.equal(hourly.quantity, 40);
+const hourlyHold = tempInvoiceReadiness({ status: "assigned", customer_name: "Acme", engagement_type: "temp" }, []);
+assert.deepEqual(hourlyHold.blockers, ["staffing order is not marked completed", "client-confirmed hours are missing"]);
+const placement = tempInvoiceReadiness({ status: "completed", customer_name: "Acme", engagement_type: "direct_hire", quoted_cents: 1200000 }, [{ status: "accepted" }]);
+assert.equal(placement.ready, true);
+assert.equal(placement.quantity, 1);
+assert.equal(placement.unitPrice, 12000);
+assert.equal(tempInvoiceReadiness({ status: "completed", customer_name: "Acme", engagement_type: "direct_hire" }, []).ready, false);
+const component = readFileSync("app/app/[companyId]/temp/InvoiceFromRequest.js", "utf8");
+const route = readFileSync("app/api/temp/invoices/route.js", "utf8");
+assert.ok(component.includes("Invoice readiness:"));
+assert.ok(component.includes("Create placement-fee invoice"));
+assert.ok(route.includes("tempInvoiceReadiness(request, assignmentRows || [])"));
+assert.ok(route.includes('invoiceReadiness.mode === "direct_hire"'));
+console.log("temp invoice readiness checks passed");
