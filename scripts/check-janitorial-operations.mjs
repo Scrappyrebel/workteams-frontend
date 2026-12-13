@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialEstimate, janitorialSupplyPlan } from "../lib/janitorial-operations.mjs";
+import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialEstimate, janitorialProductionPlan, janitorialSupplyPlan } from "../lib/janitorial-operations.mjs";
 
 assert.equal(JANITORIAL_WORKFLOWS.length, 8);
 assert.ok(JANITORIAL_SITE_TYPES.length >= 8);
@@ -11,4 +11,13 @@ assert.ok(Math.abs(estimate.totalCost - 1590.6) < 0.001);
 assert.ok(Math.abs(estimate.recommendedPrice - 2120.8) < 0.001);
 assert.deepEqual(janitorialSupplyPlan({ occupants: 10, workdays: 20, unitsPerPersonPerDay: 0.5, packageSize: 24, onHand: 10 }), { needed: 100, netNeeded: 90, packages: 4 });
 assert.equal(janitorialSupplyPlan({ occupants: -1, packageSize: 0 }).packages, 0);
+const production = janitorialProductionPlan({ cleanableSqFt: 12000, productionRate: 3000, workers: 2, visitsPerMonth: 20, setupMinutes: 30 });
+assert.equal(production.laborHoursPerVisit, 4.5);
+assert.equal(production.elapsedHoursPerVisit, 2.25);
+assert.equal(production.monthlyLaborHours, 90);
+const review = janitorialAccountReview({ monthlyPrice: 2400, plannedHours: 60, actualHours: 66, loadedLaborRate: 22, plannedSupplies: 175, actualSupplies: 210, otherActualCost: 75, targetMarginPct: 25 });
+assert.equal(review.actualCost, 1737);
+assert.equal(review.actualProfit, 663);
+assert.equal(review.renewalPrice, 2316);
+assert.ok(JANITORIAL_SCOPE_LIBRARY.length >= 7);
 console.log("janitorial operations checks passed");
