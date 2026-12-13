@@ -7,6 +7,7 @@ import {
   DEFAULT_DUTIES,
   AGREEMENT_TEXT_VERSION,
 } from "../../../../lib/temp-agreement";
+import { tempAgreementReadiness, tempClientReadiness } from "../../../../lib/temp-client-readiness.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -128,6 +129,8 @@ export async function POST(req) {
       .eq("company_id", companyId)
       .maybeSingle();
     if (!profile) return NextResponse.json({ error: "Client profile not found." }, { status: 404 });
+    const clientReadiness = tempClientReadiness(profile);
+    if (!clientReadiness.ready) return NextResponse.json({ error: `Client intake is on hold: ${clientReadiness.blockers.join("; ")}.` }, { status: 400 });
 
     const { data: company } = await db
       .from("companies")
@@ -141,7 +144,7 @@ export async function POST(req) {
       client_profile_id: clientProfileId,
       client_business_name: profile.business_name || "",
       client_legal_name: profile.business_name || "",
-      client_billing_address: profile.billing_address || "",
+      client_billing_address: profile.billing_address || [profile.site_address, profile.site_city, profile.site_zip].filter(Boolean).join(", "),
       client_contact_name: [profile.contact_first, profile.contact_last].filter(Boolean).join(" "),
       client_contact_email: profile.email || "",
       duties: { ...DEFAULT_DUTIES },
@@ -200,9 +203,13 @@ export async function PUT(req) {
       patch.agreement_text = renderText(company, { ...row, ...patch });
     } else if (action === "mark_sent") {
       if (row.status !== "draft") return NextResponse.json({ error: "Only a draft can be marked sent." }, { status: 400 });
+      const readiness = tempAgreementReadiness(row);
+      if (!readiness.ready) return NextResponse.json({ error: `Agreement is on hold: ${readiness.blockers.join("; ")}.` }, { status: 400 });
       patch = { status: "sent", sent_at: new Date().toISOString() };
     } else if (action === "record_signature") {
       if (row.status === "signed") return NextResponse.json({ error: "Already signed." }, { status: 400 });
+      const readiness = tempAgreementReadiness(row);
+      if (!readiness.ready) return NextResponse.json({ error: `Agreement is on hold: ${readiness.blockers.join("; ")}.` }, { status: 400 });
       const signerName = String(b.signerName || "").trim();
       if (!signerName) return NextResponse.json({ error: "The signer's name is required." }, { status: 400 });
       patch = {
