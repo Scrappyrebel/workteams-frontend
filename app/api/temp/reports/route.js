@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { finalPayClock } from "../../../../lib/temp-clocks";
+import { tempOperationsSummary } from "../../../../lib/temp-operations-report.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -46,12 +47,16 @@ export async function GET(req) {
     const { db, error } = await managerDb(req, companyId);
     if (error) return NextResponse.json({ error }, { status: 403 });
 
-    const [{ data: requests }, { data: company }] = await Promise.all([
+    const [{ data: requests }, { data: company }, { data: conversions }] = await Promise.all([
       db.from("temp_job_requests")
-        .select("id, customer_name, status, hours_confirmed, bill_rate_confirmed")
+        .select("id, customer_name, status, hours_confirmed, bill_rate_confirmed, cleaners_needed, engagement_type, quoted_cents")
         .eq("company_id", companyId)
         .limit(1000),
       db.from("companies").select("state").eq("id", companyId).maybeSingle(),
+      db.from("temp_hire_conversions")
+        .select("status, conversion_fee_cents")
+        .eq("company_id", companyId)
+        .limit(1000),
     ]);
     const reqs = requests || [];
     // Assignments carry no company_id — scope them through this
@@ -133,12 +138,14 @@ export async function GET(req) {
     }
 
     const pct = (n, d) => (d > 0 ? Math.round((n / d) * 1000) / 10 : null);
+    const operations = tempOperationsSummary(reqs, asgs, conversions || []);
     return NextResponse.json({
       fill: { requests: reqs.length, filled, rate: pct(filled, reqs.length) },
       noShow: { decided: decided.length, noShows, rate: pct(noShows, decided.length) },
       margins,
       marginTotals: { bill: totalBill, cost: totalCost, margin: totalBill - totalCost },
       finalPayFlags,
+      operations,
     });
   } catch {
     return NextResponse.json({ error: "Reports unavailable." }, { status: 500 });
