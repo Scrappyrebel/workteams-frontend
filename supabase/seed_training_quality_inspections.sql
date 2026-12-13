@@ -34,16 +34,16 @@ with c as (select id as cid from public.training_courses where slug = 'quality-i
 insert into public.training_steps (course_id, step_number, step_key, title, description)
 select * from (
 select cid, 1, 'reading', 'Reading: inspecting like a pro', 'What to inspect, how often, and how to score fairly.' from c
-union all select cid, 2, 'visual', 'Visual guide: the scoring rubric', 'The 1–5 scale that makes inspections consistent.'
-union all select cid, 3, 'worked_example', 'Worked example: a full inspection, start to finish', 'One building, one inspection, every step shown.'
-union all select cid, 4, 'guided_practice', 'Guided practice: score sample findings', 'Grade sample findings against the rubric, then check.'
-union all select cid, 5, 'simulator', 'Simulator: the defensive cleaner', 'Deliver a bad score without losing the person.'
-union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.'
-union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.'
-union all select cid, 8, 'practical_final', 'Practical final: inspect a real building', 'Inspect a real building with a supervisor.'
-union all select cid, 9, 'evidence', 'Evidence submission', 'Upload your inspection report and photos.'
-union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.'
-union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.'
+union all select cid, 2, 'visual', 'Visual guide: the scoring rubric', 'The 1–5 scale that makes inspections consistent.' from c
+union all select cid, 3, 'worked_example', 'Worked example: a full inspection, start to finish', 'One building, one inspection, every step shown.' from c
+union all select cid, 4, 'guided_practice', 'Guided practice: score sample findings', 'Grade sample findings against the rubric, then check.' from c
+union all select cid, 5, 'simulator', 'Simulator: the defensive cleaner', 'Deliver a bad score without losing the person.' from c
+union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.' from c
+union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.' from c
+union all select cid, 8, 'practical_final', 'Practical final: inspect a real building', 'Inspect a real building with a supervisor.' from c
+union all select cid, 9, 'evidence', 'Evidence submission', 'Upload your inspection report and photos.' from c
+union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.' from c
+union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.' from c
 ) s
 on conflict (course_id, step_number) do update set step_key = excluded.step_key,
   title = excluded.title, description = excluded.description;

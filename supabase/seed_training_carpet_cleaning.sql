@@ -34,16 +34,16 @@ with c as (select id as cid from public.training_courses where slug = 'carpet-cl
 insert into public.training_steps (course_id, step_number, step_key, title, description)
 select * from (
 select cid, 1, 'reading', 'Reading: fibers, soil, and chemistry', 'Core knowledge: fiber types, pH, spotting science.' from c
-union all select cid, 2, 'visual', 'Visual guide: fiber ID chart and wand passes', 'Diagrams that reinforce the reading.'
-union all select cid, 3, 'worked_example', 'Worked example: 600 sq ft extraction job', 'Three bedrooms and a hall, start to finish.'
-union all select cid, 4, 'guided_practice', 'Guided practice: spot ID and fiber ID', 'Practice with coaching and checkpoints.'
-union all select cid, 5, 'simulator', 'Simulator: the wool surprise', 'Make the call when the fiber is not what you assumed.'
-union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.'
-union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.'
-union all select cid, 8, 'practical_final', 'Practical final', 'Demonstrate extraction against a checklist.'
-union all select cid, 9, 'evidence', 'Evidence submission', 'Upload photo proof of your work.'
-union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.'
-union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.'
+union all select cid, 2, 'visual', 'Visual guide: fiber ID chart and wand passes', 'Diagrams that reinforce the reading.' from c
+union all select cid, 3, 'worked_example', 'Worked example: 600 sq ft extraction job', 'Three bedrooms and a hall, start to finish.' from c
+union all select cid, 4, 'guided_practice', 'Guided practice: spot ID and fiber ID', 'Practice with coaching and checkpoints.' from c
+union all select cid, 5, 'simulator', 'Simulator: the wool surprise', 'Make the call when the fiber is not what you assumed.' from c
+union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.' from c
+union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.' from c
+union all select cid, 8, 'practical_final', 'Practical final', 'Demonstrate extraction against a checklist.' from c
+union all select cid, 9, 'evidence', 'Evidence submission', 'Upload photo proof of your work.' from c
+union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.' from c
+union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.' from c
 ) s
 on conflict (course_id, step_number) do update set step_key = excluded.step_key,
   title = excluded.title, description = excluded.description;

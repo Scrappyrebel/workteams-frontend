@@ -34,16 +34,16 @@ with c as (select id as cid from public.training_courses where slug = 'hr-manage
 insert into public.training_steps (course_id, step_number, step_key, title, description)
 select * from (
 select cid, 1, 'reading', 'Reading: HR fundamentals', 'Core knowledge: hiring, interviewing, onboarding, discipline, retention.' from c
-union all select cid, 2, 'visual', 'Visual guide: HR tools', 'Diagrams that reinforce the reading.'
-union all select cid, 3, 'worked_example', 'Worked example: hiring start to finish', 'A complete hire from job post to 30-day check-in.'
-union all select cid, 4, 'guided_practice', 'Guided practice', 'Practice scoring candidates and writing expectations.'
-union all select cid, 5, 'simulator', 'Simulator: the no-show dilemma', 'Handle a real attendance problem safely.'
-union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.'
-union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.'
-union all select cid, 8, 'practical_final', 'Practical final', 'Run a mock interview and write an onboarding plan.'
-union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your work.'
-union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.'
-union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.'
+union all select cid, 2, 'visual', 'Visual guide: HR tools', 'Diagrams that reinforce the reading.' from c
+union all select cid, 3, 'worked_example', 'Worked example: hiring start to finish', 'A complete hire from job post to 30-day check-in.' from c
+union all select cid, 4, 'guided_practice', 'Guided practice', 'Practice scoring candidates and writing expectations.' from c
+union all select cid, 5, 'simulator', 'Simulator: the no-show dilemma', 'Handle a real attendance problem safely.' from c
+union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.' from c
+union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.' from c
+union all select cid, 8, 'practical_final', 'Practical final', 'Run a mock interview and write an onboarding plan.' from c
+union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your work.' from c
+union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.' from c
+union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.' from c
 ) s
 on conflict (course_id, step_number) do update set step_key = excluded.step_key,
   title = excluded.title, description = excluded.description;

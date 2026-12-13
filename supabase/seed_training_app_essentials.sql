@@ -40,16 +40,16 @@ with c as (select id as cid from public.training_courses where slug = 'app-essen
 insert into public.training_steps (course_id, step_number, step_key, title, description)
 select * from (
 select cid, 1, 'reading', 'Reading: the four everyday tools', 'Core knowledge: Communication Book, shift videos, Documents & Forms, offline work.' from c
-union all select cid, 2, 'visual', 'Visual guide: one shift in the app', 'Diagrams that reinforce the reading.'
-union all select cid, 3, 'worked_example', 'Worked example: one full shift', 'A dead-zone shift done right, start to finish.'
-union all select cid, 4, 'guided_practice', 'Guided practice', 'Write real entries and run the offline drill.'
-union all select cid, 5, 'simulator', 'Simulator: "nobody showed up"', 'Answer a client dispute with the record.'
-union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.'
-union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.'
-union all select cid, 8, 'practical_final', 'Practical final', 'One real shift, fully documented.'
-union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your work.'
-union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.'
-union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.'
+union all select cid, 2, 'visual', 'Visual guide: one shift in the app', 'Diagrams that reinforce the reading.' from c
+union all select cid, 3, 'worked_example', 'Worked example: one full shift', 'A dead-zone shift done right, start to finish.' from c
+union all select cid, 4, 'guided_practice', 'Guided practice', 'Write real entries and run the offline drill.' from c
+union all select cid, 5, 'simulator', 'Simulator: "nobody showed up"', 'Answer a client dispute with the record.' from c
+union all select cid, 6, 'written_exam', 'Written exam', 'Randomized questions. 80% to pass.' from c
+union all select cid, 7, 'scenario_exam', 'Scenario exam', 'What would you do? 80% to pass.' from c
+union all select cid, 8, 'practical_final', 'Practical final', 'One real shift, fully documented.' from c
+union all select cid, 9, 'evidence', 'Evidence submission', 'Upload proof of your work.' from c
+union all select cid, 10, 'approval', 'Manager approval', 'A manager reviews and approves.' from c
+union all select cid, 11, 'recertification', 'Recertification', 'Stay current. Renew before expiry.' from c
 ) s
 on conflict (course_id, step_number) do update set step_key = excluded.step_key,
   title = excluded.title, description = excluded.description;
