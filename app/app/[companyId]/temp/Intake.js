@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { TempAR } from "./TempAR";
 import { supabase } from "../../../../lib/supabase";
 import { AgreementsPanel } from "./Agreements";
+import { tempClientReadiness } from "../../../../lib/temp-client-readiness.mjs";
 
 const ENGAGEMENT_LABELS = { temp: "Temp", temp_to_hire: "Temp-to-hire", direct_hire: "Direct hire" };
 const OFFER_STATUS = { offered: "Offered", accepted: "Accepted", declined: "Declined", expired: "Expired", cancelled: "Cancelled" };
@@ -120,11 +121,15 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
   }
 
   if (editing) {
+    const readiness = tempClientReadiness(form);
     return (
       <section className="panel" style={{ padding: 24, marginTop: 16 }}>
         <h2 style={{ marginTop: 0 }}>{editing === "new" ? "New client profile" : "Edit client profile"}</h2>
         <p style={{ color: "var(--muted)", fontSize: 13 }}>
           Asked once per client. Every future request pre-fills from this profile.
+        </p>
+        <p style={{ fontSize: 13, color: readiness.ready ? "#167348" : "#b91c1c" }}>
+          <strong>Client readiness:</strong> {readiness.ready ? "ready for order planning" : `HOLD — ${readiness.blockers.join("; ")}`}
         </p>
         <form onSubmit={save} style={{ display: "grid", gap: 12, maxWidth: 640 }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -302,6 +307,7 @@ export function ClientsTab({ companyId, staffingTypes, typeLabels }) {
       {msg && <p style={{ color: "var(--muted)", fontSize: 14 }}>{msg}</p>}
       {profiles.map((p) => (
         <div key={p.id} className="card" style={{ padding: 14, marginBottom: 10, fontSize: 14 }}>
+          {(() => { const readiness = tempClientReadiness(p); return <div style={{ color: readiness.ready ? "#167348" : "#b91c1c", fontSize: 13, marginBottom: 6 }}><strong>Client readiness:</strong> {readiness.ready ? "ready" : `HOLD — ${readiness.blockers.join("; ")}`}</div>; })()}
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div>
               <strong>{p.business_name}</strong>
