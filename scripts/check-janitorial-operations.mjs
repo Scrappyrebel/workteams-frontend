@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialEstimate, janitorialProductionPlan, janitorialSupplyPlan } from "../lib/janitorial-operations.mjs";
+import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialCrewCapacity, janitorialEstimate, janitorialPeriodicServicePlan, janitorialProductionPlan, janitorialSupplyPlan } from "../lib/janitorial-operations.mjs";
 
 assert.equal(JANITORIAL_WORKFLOWS.length, 8);
 assert.ok(JANITORIAL_SITE_TYPES.length >= 8);
@@ -20,4 +20,13 @@ assert.equal(review.actualCost, 1737);
 assert.equal(review.actualProfit, 663);
 assert.equal(review.renewalPrice, 2316);
 assert.ok(JANITORIAL_SCOPE_LIBRARY.length >= 7);
+const periodic = janitorialPeriodicServicePlan({ jobsPerYear: 4, laborHoursPerJob: 8, loadedLaborRate: 25, materialsPerJob: 60, equipmentPerJob: 40, targetMarginPct: 25 });
+assert.equal(periodic.costPerJob, 300);
+assert.equal(periodic.pricePerJob, 400);
+assert.equal(periodic.annualPrice, 1600);
+assert.ok(Math.abs(periodic.monthlyReserve - 133.33333333333334) < 0.001);
+const capacity = janitorialCrewCapacity({ workers: 4, paidHoursPerWorkerWeek: 30, nonServicePct: 20, contractedHoursPerWeek: 76 });
+assert.equal(capacity.availableServiceHours, 96);
+assert.equal(capacity.remainingHours, 20);
+assert.equal(capacity.additionalFiveHourVisits, 4);
 console.log("janitorial operations checks passed");
