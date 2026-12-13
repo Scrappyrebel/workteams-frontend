@@ -68,6 +68,27 @@ export function TempReports({ companyId }) {
                 </div>
               </div>
 
+              <div style={{ marginTop: 16 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Operations snapshot</div>
+                <div style={{ display: "flex", gap: 24, flexWrap: "wrap", fontSize: 13, marginTop: 4 }}>
+                  <div><strong>Orders:</strong> {data.operations.orders.active} active · {data.operations.orders.completed} completed · {data.operations.orders.cancelled} cancelled</div>
+                  <div><strong>Unfilled active orders:</strong> {data.operations.orders.unfilledActive}</div>
+                  <div><strong>Active worker coverage:</strong> {data.operations.staffing.workersCommitted} committed of {data.operations.staffing.workersRequested} requested</div>
+                  <div><strong>Worker gap:</strong> {data.operations.staffing.workerGap}</div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Temp-to-hire and direct-hire results</div>
+                <div style={{ display: "flex", gap: 24, flexWrap: "wrap", fontSize: 13, marginTop: 4 }}>
+                  <div><strong>Conversion pipeline:</strong> {data.operations.hiring.cooling} cooling · {data.operations.hiring.eligible} eligible · {data.operations.hiring.converted} converted</div>
+                  <div><strong>Completed direct-hire fees:</strong> {money(data.operations.hiring.directHireFeesCents / 100)}</div>
+                  <div><strong>Recorded conversion fees:</strong> {money(data.operations.hiring.conversionFeesCents / 100)}</div>
+                  <div><strong>Total recorded hire fees:</strong> {money(data.operations.hiring.totalHireFeesCents / 100)}</div>
+                </div>
+                <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>Fee totals are operational records, not proof of collection or recognized accounting revenue.</p>
+              </div>
+
               {data.margins.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   <div style={{ fontSize: 13, fontWeight: 600 }}>Margin per order (confirmed hours only)</div>
