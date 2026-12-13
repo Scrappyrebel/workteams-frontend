@@ -142,3 +142,5 @@ test("the guard itself is wired into the prebuild chain", () => {
     "prebuild runs this guard",
   );
 });
+
+await import("./check-bid-detail-read-recovery.mjs");
