@@ -21,6 +21,7 @@ import StatePricing from "./StatePricing";
 import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
+import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
 import {
   isTestTag,
   testRecordsFromSkills,
@@ -298,8 +299,10 @@ function OpenTempDashboard() {
     // only when that lane's required tests are passed on their file.
     const reqLane = requests.find((r) => r.id === jobId)?.staffing_type || "cleaning";
     const gate = laneGateStatus(testRecordsFor(app.member_id), reqLane);
-    if (!gate.assignable) {
-      setMsg(`Can't assign ${app.full_name}: missing required tests for ${LANE_LABELS[reqLane] || reqLane} — ${gate.missing.map((t) => t.label).join(", ")}. Record results in the Skills Tests panel on their profile.`);
+    const request = requests.find((r) => r.id === jobId) || {};
+    const readiness = tempDispatchReadiness({ application: app, request, laneGate: gate });
+    if (!readiness.ready) {
+      setMsg(`Can't assign ${app.full_name}: missing required tests or readiness items — ${readiness.blockers.join("; ")}. Review the worker profile before dispatch.`);
       return;
     }
     const days = parseInt(hireTrack[jobId] || "90", 10);
@@ -558,9 +561,10 @@ function OpenTempDashboard() {
                       {availableTemps.map((t) => {
                         const sk = skillsFor(t.member_id).filter((s) => !isTestTag(s.skill)).map((s) => s.skill).join(", ");
                         const crossLane = !((t.staffing_types || ["cleaning"]).includes(reqLane));
+                        const readiness = tempDispatchReadiness({ application: t, request: r, laneGate: laneGateStatus(testRecordsFor(t.member_id), reqLane) });
                         return (
                           <option key={t.id} value={t.id}>
-                            {t.full_name}{sk ? ` (${sk})` : ""}{crossLane ? " — other lane" : ""}
+                            {t.full_name}{sk ? ` (${sk})` : ""}{crossLane ? " — other lane" : ""}{readiness.ready ? " — ready" : " — HOLD"}
                           </option>
                         );
                       })}
@@ -627,7 +631,8 @@ function OpenTempDashboard() {
                             <option value="">Choose replacement…</option>
                             {availableTemps.map((t) => {
                               const sk = skillsFor(t.member_id).filter((s) => !isTestTag(s.skill)).map((s) => s.skill).join(", ");
-                              return <option key={t.id} value={t.id}>{t.full_name}{sk ? ` (${sk})` : ""}</option>;
+                              const readiness = tempDispatchReadiness({ application: t, request: r, laneGate: laneGateStatus(testRecordsFor(t.member_id), reqLane) });
+                              return <option key={t.id} value={t.id}>{t.full_name}{sk ? ` (${sk})` : ""}{readiness.ready ? " — ready" : " — HOLD"}</option>;
                             })}
                           </select>
                           <button
@@ -722,6 +727,9 @@ function OpenTempDashboard() {
             const sk = skillsFor(a.member_id).filter((s) => !isTestTag(s.skill));
             const hist = assignmentsFor(a.member_id);
             const open = expandedTemp === a.id;
+            const laneReadiness = (a.staffing_types || ["cleaning"]).map((lane) => ({ lane, result: tempDispatchReadiness({ application: a, laneGate: laneGateStatus(testRecordsFor(a.member_id), lane) }) }));
+            const readyLanes = laneReadiness.filter((x) => x.result.ready);
+            const baseWarnings = [...new Set(laneReadiness.flatMap((x) => x.result.warnings))];
             return (
               <div key={a.id} className="card" style={{ padding: 12, marginBottom: 8, fontSize: 14 }}>
                 <button type="button" className={styles.profileToggle} aria-expanded={open}
@@ -732,11 +740,19 @@ function OpenTempDashboard() {
                     {sk.length > 0 && (
                       <span style={{ color: "var(--muted)" }}> · {sk.map((s) => s.skill).join(", ")}</span>
                     )}
+                    <span style={{ marginLeft: 6, color: readyLanes.length ? "#167348" : "#b91c1c", fontWeight: 700 }}>
+                      {readyLanes.length ? `Ready in ${readyLanes.length} lane${readyLanes.length === 1 ? "" : "s"}` : "Dispatch hold"}
+                    </span>
                   </span>
                   <span aria-hidden="true" style={{ color: "var(--muted)" }}>{open ? "▾" : "▸"}</span>
                 </button>
                 {open && (
                   <div style={{ marginTop: 10, borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: 10 }}>
+                    <div style={{ fontSize: 13, marginBottom: 8, padding: 8, background: "var(--panel-2, #f6f7fb)", borderRadius: 8 }}>
+                      <strong>Dispatch readiness:</strong>{" "}
+                      {laneReadiness.map(({ lane, result }) => `${LANE_LABELS[lane] || lane}: ${result.ready ? "ready" : `hold — ${result.blockers.join("; ")}`}`).join(" · ")}
+                      {baseWarnings.length > 0 && <><br /><span style={{ color: "var(--warn, #9a6700)" }}>Review: {baseWarnings.join("; ")}.</span></>}
+                    </div>
                     <div style={{ fontSize: 13, marginBottom: 6 }}>
                       <strong>Lanes:</strong> {(a.staffing_types || ["cleaning"]).map((k) => LANE_LABELS[k] || k).join(", ")}
                     </div>
