@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../../../../lib/temp-planning.mjs";
+import { tempBillRateForMargin, tempCollectionPlan, tempConversionFeePlan, tempDirectHirePlan, tempFillPlan, tempOrderQuote, tempOvertimeQuote, tempPayrollFundingPlan, tempRecruitingPlan } from "../../../../lib/temp-planning.mjs";
 
 const inputStyle = { width: "100%", padding: 9, marginTop: 4 };
 const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value || 0);
@@ -14,6 +14,8 @@ export default function AgencyPlanning() {
   const [conversion, setConversion] = useState({ annualSalary: 52000, feePct: 15, creditAlreadyPaid: 0 });
   const [overtime, setOvertime] = useState({ regularHours: 40, overtimeHours: 10, payRate: 20, overtimePayMultiplier: 1.5, regularBillRate: 32, overtimeBillMultiplier: 1.5, payrollBurdenPct: 20 });
   const [recruiting, setRecruiting] = useState({ workersNeeded: 20, readyWorkers: 5, screeningPassPct: 60, offerAcceptancePct: 80, showUpPct: 90, reserveBufferPct: 10 });
+  const [collections, setCollections] = useState({ invoiceAmount: 25000, expectedCollectionPct: 95, collectionDays: 30, weeklyLoadedPayroll: 6000, cashReserve: 10000 });
+  const [directHire, setDirectHire] = useState({ annualSalary: 60000, placementFeePct: 20, recruitingCost: 2500, guaranteeDays: 90, guaranteeReservePct: 25, creditApplied: 0 });
   const q = useMemo(() => tempOrderQuote(quote), [quote]);
   const r = useMemo(() => tempBillRateForMargin(rate), [rate]);
   const f = useMemo(() => tempFillPlan(fill), [fill]);
@@ -21,6 +23,8 @@ export default function AgencyPlanning() {
   const c = useMemo(() => tempConversionFeePlan(conversion), [conversion]);
   const o = useMemo(() => tempOvertimeQuote(overtime), [overtime]);
   const g = useMemo(() => tempRecruitingPlan(recruiting), [recruiting]);
+  const a = useMemo(() => tempCollectionPlan(collections), [collections]);
+  const d = useMemo(() => tempDirectHirePlan(directHire), [directHire]);
   const change = (set) => (event) => set((old) => ({ ...old, [event.target.name]: event.target.value }));
   const fields = (values, set, list) => <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>{list.map(([name, label]) => <label key={name}>{label}<input style={inputStyle} type="number" min="0" step="0.01" name={name} value={values[name]} onChange={change(set)} /></label>)}</div>;
   const cards = (list) => <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10, marginTop: 14 }}>{list.map(([label, value]) => <div className="card" style={{ padding: 12 }} key={label}><strong>{value}</strong><div style={{ color: "var(--muted)", fontSize: 13 }}>{label}</div></div>)}</div>;
@@ -54,5 +58,14 @@ export default function AgencyPlanning() {
     {fields(recruiting, setRecruiting, [["workersNeeded","Workers needed"],["readyWorkers","Qualified workers ready"],["screeningPassPct","Screening pass %"],["offerAcceptancePct","Offer acceptance %"],["showUpPct","Expected show-up %"],["reserveBufferPct","Backup reserve %"]])}
     {cards([["Backup workers",g.reserve],["Total staffing target",g.totalTarget],["Worker gap",g.workerGap],["Expected applicant yield",`${g.yieldRatePct.toFixed(1)}%`],["Applicants needed",g.applicantsNeeded]])}
     <p style={{ fontWeight: 800, color: g.ready ? "#167348" : "#b91c1c" }}>{g.ready ? "The entered ready pool covers the staffing target." : "Recruiting is still needed to cover the staffing target."}</p>
+    <h3 style={{ marginTop: 24 }}>Collections and payroll exposure</h3>
+    <p style={{ color: "var(--muted)" }}>Stress-test expected invoice collections against loaded payroll due before the customer pays. This worksheet does not change invoices, collections or payroll records.</p>
+    {fields(collections, setCollections, [["invoiceAmount","Invoice amount"],["expectedCollectionPct","Expected collection %"],["collectionDays","Expected days to collect"],["weeklyLoadedPayroll","Weekly loaded payroll"],["cashReserve","Available cash reserve"]])}
+    {cards([["Expected cash collected",money(a.expectedCash)],["Uncollected risk",money(a.uncollectedRisk)],["Payroll through collection",money(a.payrollThroughCollection)],["Funding gap",money(a.fundingGap)],["Cash remaining",money(a.cashRemaining)]])}
+    <p style={{ fontWeight: 800, color: a.fundingGap === 0 ? "#167348" : "#b91c1c" }}>{a.fundingGap === 0 ? "Expected collections and reserve cover payroll through collection." : "Additional funding is needed before the expected collection date."}</p>
+    <h3 style={{ marginTop: 24 }}>Direct-hire placement economics</h3>
+    <p style={{ color: "var(--muted)" }}>Plan a direct-hire fee, recruiting cost and guarantee reserve before issuing the client agreement.</p>
+    {fields(directHire, setDirectHire, [["annualSalary","Annual starting salary"],["placementFeePct","Placement fee %"],["recruitingCost","Recruiting cost"],["guaranteeDays","Replacement guarantee days"],["guaranteeReservePct","Guarantee reserve %"],["creditApplied","Approved credit"]])}
+    {cards([["Gross placement fee",money(d.grossFee)],["Credit applied",money(d.creditApplied)],["Net fee",money(d.netFee)],["Guarantee reserve",money(d.guaranteeReserve)],["Recognized revenue",money(d.recognizedRevenue)],["Projected profit",money(d.projectedProfit)],["Guarantee period",`${d.guaranteeDays} days`]])}
   </section>;
 }
