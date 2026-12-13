@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { tempBillRateForMargin, tempFillPlan, tempOrderQuote } from "../lib/temp-planning.mjs";
+import { tempBillRateForMargin, tempConversionFeePlan, tempFillPlan, tempOrderQuote, tempPayrollFundingPlan } from "../lib/temp-planning.mjs";
 
 const quote = tempOrderQuote({ workers: 5, hoursPerWorker: 8, shifts: 10, payRate: 18, payrollBurdenPct: 20, billRate: 28, otherCost: 250 });
 assert.equal(quote.totalHours, 400);
@@ -15,4 +15,12 @@ assert.equal(fill.offersNeeded, 14);
 assert.equal(fill.shortfall, 0);
 assert.equal(fill.coverageReady, true);
 assert.equal(tempFillPlan({ workersRequested: 3, qualifiedAvailable: 2, acceptancePct: 0, showUpPct: 90 }).coverageReady, false);
+const funding = tempPayrollFundingPlan({ workers: 10, hoursPerWorkerWeek: 40, payRate: 18, payrollBurdenPct: 20, weeksUntilClientPayment: 4, cashReserve: 30000 });
+assert.equal(funding.weeklyHours, 400);
+assert.equal(funding.weeklyFunding, 8640);
+assert.equal(funding.requiredFunding, 34560);
+assert.equal(funding.fundingGap, 4560);
+const conversion = tempConversionFeePlan({ annualSalary: 52000, feePct: 15, creditAlreadyPaid: 1200 });
+assert.equal(conversion.grossFee, 7800);
+assert.equal(conversion.balanceDue, 6600);
 console.log("temp agency planning checks passed");
