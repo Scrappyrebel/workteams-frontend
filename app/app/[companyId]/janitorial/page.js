@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useCompany } from "../../../../lib/company-context";
-import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialEstimate, janitorialProductionPlan, janitorialSupplyPlan } from "../../../../lib/janitorial-operations.mjs";
+import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialCrewCapacity, janitorialEstimate, janitorialPeriodicServicePlan, janitorialProductionPlan, janitorialSupplyPlan } from "../../../../lib/janitorial-operations.mjs";
 
 const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value || 0);
 const field = { display: "grid", gap: 5, fontWeight: 700 };
@@ -15,11 +15,15 @@ export default function JanitorialOperationsPage() {
   const [supply, setSupply] = useState({ occupants: 50, workdays: 22, unitsPerPersonPerDay: 0.12, packageSize: 80, onHand: 40 });
   const [production, setProduction] = useState({ cleanableSqFt: 12000, productionRate: 3500, workers: 2, visitsPerMonth: 20, setupMinutes: 20 });
   const [review, setReview] = useState({ monthlyPrice: 2400, plannedHours: 60, actualHours: 66, loadedLaborRate: 22, plannedSupplies: 175, actualSupplies: 210, otherActualCost: 75, targetMarginPct: 25 });
+  const [periodic, setPeriodic] = useState({ jobsPerYear: 4, laborHoursPerJob: 8, loadedLaborRate: 22, materialsPerJob: 60, equipmentPerJob: 40, targetMarginPct: 25 });
+  const [capacity, setCapacity] = useState({ workers: 4, paidHoursPerWorkerWeek: 30, nonServicePct: 20, contractedHoursPerWeek: 76 });
   const [checked, setChecked] = useState({});
   const result = useMemo(() => janitorialEstimate(estimate), [estimate]);
   const supplyResult = useMemo(() => janitorialSupplyPlan(supply), [supply]);
   const productionResult = useMemo(() => janitorialProductionPlan(production), [production]);
   const reviewResult = useMemo(() => janitorialAccountReview(review), [review]);
+  const periodicResult = useMemo(() => janitorialPeriodicServicePlan(periodic), [periodic]);
+  const capacityResult = useMemo(() => janitorialCrewCapacity(capacity), [capacity]);
   const change = (setter) => (event) => setter((current) => ({ ...current, [event.target.name]: event.target.value }));
 
   if (loading || !company) return <p>Loading…</p>;
@@ -85,6 +89,29 @@ export default function JanitorialOperationsPage() {
         {[['occupants','People served'],['workdays','Service or workdays'],['unitsPerPersonPerDay','Units per person per day'],['packageSize','Units per package'],['onHand','Units already on hand']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={supply[name]} onChange={change(setSupply)} /></label>)}
       </div>
       <p style={{ fontWeight: 800, marginBottom: 0 }}>Plan for {supplyResult.needed.toFixed(2)} units; order {supplyResult.packages} package{supplyResult.packages === 1 ? "" : "s"} after subtracting on-hand stock.</p>
+    </section>
+
+    <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
+      <h3 style={{ marginTop: 0 }}>Periodic-service reserve</h3>
+      <p style={{ color: "var(--muted)" }}>Price scheduled detail work separately or reserve its monthly share inside a recurring agreement so quarterly and annual work is not performed for free.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+        {[['jobsPerYear','Jobs per year'],['laborHoursPerJob','Labor-hours per job'],['loadedLaborRate','Loaded labor cost/hour'],['materialsPerJob','Materials per job'],['equipmentPerJob','Equipment per job'],['targetMarginPct','Target margin %']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={periodic[name]} onChange={change(setPeriodic)} /></label>)}
+      </div>
+      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
+        {[['Cost per job',money(periodicResult.costPerJob)],['Price per job',money(periodicResult.pricePerJob)],['Annual quoted value',money(periodicResult.annualPrice)],['Monthly agreement reserve',money(periodicResult.monthlyReserve)]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
+      </div>
+    </section>
+
+    <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
+      <h3 style={{ marginTop: 0 }}>Crew capacity planner</h3>
+      <p style={{ color: "var(--muted)" }}>Check whether the current team has room for another account after allowing for paid training, travel, setup and other non-service time.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+        {[['workers','Available workers'],['paidHoursPerWorkerWeek','Paid hours per worker/week'],['nonServicePct','Non-service time %'],['contractedHoursPerWeek','Hours already contracted/week']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={capacity[name]} onChange={change(setCapacity)} /></label>)}
+      </div>
+      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
+        {[['Service capacity/week',`${capacityResult.availableServiceHours.toFixed(2)} hours`],['Hours remaining',`${capacityResult.remainingHours.toFixed(2)} hours`],['Utilization',`${capacityResult.utilizationPct.toFixed(1)}%`],['Additional 5-hour visits',capacityResult.additionalFiveHourVisits]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem", color: capacityResult.remainingHours < 0 && label === 'Hours remaining' ? '#b91c1c' : 'inherit' }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
+      </div>
+      {capacityResult.remainingHours < 0 ? <p style={{ color: "#b91c1c", fontWeight: 800 }}>Current contracted work exceeds the entered service capacity. Review staffing or scope before adding work.</p> : null}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
