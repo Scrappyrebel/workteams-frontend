@@ -570,6 +570,15 @@ function OpenTempDashboard() {
                 {!orderReadiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {orderReadiness.blockers.join("; ")}.</div>}
                 {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
               </div>
+              {!loadError && r.company_id === company.id && assignments.length < 500 && orderReadiness.ready && r.engagement_type !== "direct_hire" && !["cancelled", "completed"].includes(r.status) && (
+                <details style={{ marginTop: 10, padding: 10, border: "1px solid var(--border, #e5e7eb)", borderRadius: 8 }}>
+                  <summary>Customer coverage preview — internal draft</summary>
+                  <p>Order: {r.id} · {r.customer_name}</p>
+                  <p>Requested: {r.cleaners_needed} · Accepted: {new Set(reqAsg.filter(a => a.status === "accepted" && a.member_id).map(a => a.member_id)).size}</p>
+                  <p>Not yet confirmed: {Math.max(0, Number(r.cleaners_needed) - new Set(reqAsg.filter(a => a.status === "accepted" && a.member_id).map(a => a.member_id)).size)}</p>
+                  <p style={{ fontSize: 13 }}>Accepted assignment count only. Verify current coverage, access, safety, time zone and customer-approved details before issuing any confirmation. Nothing is sent from this preview.</p>
+                </details>
+              )}
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} assignments={reqAsg} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
