@@ -22,6 +22,7 @@ import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
 import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
+import { staffingCoveragePreview } from "../../../../lib/temp-customer-handoff.mjs";
 import { tempOrderReadiness } from "../../../../lib/temp-order-readiness.mjs";
 import { tempConversionReadiness, tempDirectHireReadiness } from "../../../../lib/temp-hire-readiness.mjs";
 import {
@@ -528,6 +529,7 @@ function OpenTempDashboard() {
           {requests.map((r) => {
             const orderReadiness = tempOrderReadiness(r);
             const reqAsg = assignments.filter((a) => a.job_request_id === r.id);
+            const coverage = staffingCoveragePreview(r, assignments, company.id, !!loadError);
             const assignedIds = new Set(reqAsg.map((a) => a.member_id));
             const reqLane = r.staffing_type || "cleaning";
             // Multi-type matching: lane overlap first, then skill hints.
@@ -570,12 +572,12 @@ function OpenTempDashboard() {
                 {!orderReadiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {orderReadiness.blockers.join("; ")}.</div>}
                 {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
               </div>
-              {!loadError && r.company_id === company.id && assignments.length < 500 && orderReadiness.ready && r.engagement_type !== "direct_hire" && !["cancelled", "completed"].includes(r.status) && (
+              {coverage && orderReadiness.ready && (
                 <details style={{ marginTop: 10, padding: 10, border: "1px solid var(--border, #e5e7eb)", borderRadius: 8 }}>
                   <summary>Customer coverage preview — internal draft</summary>
                   <p>Order: {r.id} · {r.customer_name}</p>
-                  <p>Requested: {r.cleaners_needed} · Accepted: {new Set(reqAsg.filter(a => a.status === "accepted" && a.member_id).map(a => a.member_id)).size}</p>
-                  <p>Not yet confirmed: {Math.max(0, Number(r.cleaners_needed) - new Set(reqAsg.filter(a => a.status === "accepted" && a.member_id).map(a => a.member_id)).size)}</p>
+                  <p>Requested: {coverage.requested} · Accepted: {coverage.accepted}</p>
+                  <p>Not yet confirmed: {coverage.unfilled}</p>
                   <p style={{ fontSize: 13 }}>Accepted assignment count only. Verify current coverage, access, safety, time zone and customer-approved details before issuing any confirmation. Nothing is sent from this preview.</p>
                 </details>
               )}
