@@ -14,5 +14,5 @@ assert.ok(page.includes("tempDispatchReadiness({ application: app, request, lane
 assert.ok(page.includes("Review the worker profile before dispatch"));
 assert.ok(page.includes("Dispatch readiness:"));
 assert.ok(page.includes('readiness.ready ? " — ready" : " — HOLD"'));
-assert.ok(page.includes("const TEMP_AGENCY_OPEN = false;"));
+assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"));
 console.log("temp dispatch readiness checks passed");

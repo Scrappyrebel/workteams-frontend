@@ -22,6 +22,8 @@ import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
 import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
+import CustomerHandoff from "./CustomerHandoff";
+import StaffingTraining from "./StaffingTraining";
 import { tempOrderReadiness } from "../../../../lib/temp-order-readiness.mjs";
 import { tempConversionReadiness, tempDirectHireReadiness } from "../../../../lib/temp-hire-readiness.mjs";
 import {
@@ -41,6 +43,7 @@ const TABS = [
   { key: "planning", label: "Agency Planning" },
   { key: "hire", label: "Temp-to-Hire" },
   { key: "playbook", label: "📖 Playbook" },
+  { key: "training", label: "Staffing Training" },
   { key: "settings", label: "Agency Settings" },
 ];
 
@@ -73,7 +76,7 @@ const STATUS_LABELS = {
 // off by this flag: what temps are owed on finished jobs stays
 // reachable. To reopen the agency, set this to true (and update
 // scripts/check-temp-agency-off.mjs in the same pass).
-const TEMP_AGENCY_OPEN = false;
+const TEMP_AGENCY_OPEN = true;
 
 export default function TempDashboard() {
   // Hold every entry path, even when the selected company is not an
@@ -443,7 +446,7 @@ function OpenTempDashboard() {
     );
   }
   if (!isManager) {
-    return <TempOffersView key={company.id} companyId={company.id} />;
+    return <TempOffersView key={JSON.stringify([company.id,member?.id])} companyId={company.id} />;
   }
   if (!isAgency) {
     return (
@@ -570,6 +573,9 @@ function OpenTempDashboard() {
                 {!orderReadiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {orderReadiness.blockers.join("; ")}.</div>}
                 {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
               </div>
+              {!loadError && r.company_id === company.id && !["completed","cancelled"].includes(r.status) && (
+                <CustomerHandoff key={JSON.stringify([company.id,member.id,r.id,r.updated_at])} companyId={company.id} orderId={r.id} />
+              )}
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} assignments={reqAsg} />
               <SafetyRecords companyId={company.id} request={r} assignments={reqAsg} nameFor={(mid) => apps.find((x) => x.member_id === mid)?.full_name || "Temp"} />
@@ -924,6 +930,8 @@ function OpenTempDashboard() {
 
       {tab === "playbook" && <Playbook />}
 
+      {tab === "training" && <StaffingTraining key={JSON.stringify([company.id,member.id])} role="manager" companyId={company.id} />}
+
       {tab === "planning" && <AgencyPlanning />}
 
       <TempReports companyId={company.id} />
@@ -1126,6 +1134,7 @@ function TempOffersView({ companyId }) {
           </>
         )}
       </section>
+      <StaffingTraining role="worker" companyId={companyId} />
     </main>
   );
 }
