@@ -118,12 +118,12 @@ test('training cannot be completed by opening; incomplete or wrong answers fail;
     delete answers[id];assert.equal(gradeStaffingTraining(role,answers).passed,false);
   }
 });
-test('private manager/employee integration is below the unchanged closed gate and uses no write API',()=>{
+test('private integration is below the closed gate; handoff is read-only and passing training persists through its scoped API',()=>{
   const page=readFileSync('app/app/[companyId]/temp/page.js','utf8');
   assert.match(page,/const TEMP_AGENCY_OPEN = false;/);
   assert.match(page,/<CustomerHandoff /);assert.match(page,/role="manager"/);assert.match(page,/role="worker"/);
-  for(const f of ['CustomerHandoff.js','StaffingTraining.js']){
-    const src=readFileSync('app/app/[companyId]/temp/'+f,'utf8');
-    assert.doesNotMatch(src,/\.insert\(|\.update\(|\.delete\(|\.upsert\(|localStorage|method:\s*["']POST/);
-  }
+  const handoff=readFileSync('app/app/[companyId]/temp/CustomerHandoff.js','utf8');
+  assert.doesNotMatch(handoff,/\.insert\(|\.update\(|\.delete\(|\.upsert\(|localStorage|method:\s*["']POST/);
+  const training=readFileSync('app/app/[companyId]/temp/StaffingTraining.js','utf8');
+  assert.match(training,/\/api\/temp\/training/); assert.match(training,/method:"POST"/);
 });

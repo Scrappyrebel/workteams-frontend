@@ -138,13 +138,6 @@ export async function PATCH(req) {
       .eq("company_id", companyId)
       .maybeSingle();
     if (!offer) return NextResponse.json({ error: "Offer not found." }, { status: 404 });
-    const responseState = tempOfferResponseState(offer);
-    if (!responseState.open) {
-      if (responseState.expired) {
-        await db.from("temp_shift_offers").update({ status: "expired", responded_at: new Date().toISOString() }).eq("id", id).eq("company_id", companyId).eq("status", "offered");
-      }
-      return NextResponse.json({ error: responseState.reason + "." }, { status: 409 });
-    }
     const mgr = await isManager(db, companyId, user.id);
     if (action === "cancelled") {
       if (!mgr) return NextResponse.json({ error: "Managers only." }, { status: 403 });
@@ -160,6 +153,11 @@ export async function PATCH(req) {
         return NextResponse.json({ error: "This offer isn't yours." }, { status: 403 });
       }
     }
+    const responseState = tempOfferResponseState(offer);
+    if (!responseState.open) {
+      if (responseState.expired) await db.from("temp_shift_offers").update({ status: "expired", responded_at: new Date().toISOString() }).eq("id", id).eq("company_id", companyId).eq("status", "offered");
+      return NextResponse.json({ error: responseState.reason + "." }, { status: 409 });
+    }
     // Placement gate (C2): accepting an offer creates the assignment,
     // so the same gate runs here — a temp whose tests lapsed, or who
     // never passed, cannot accept their way past it. The offer stays
@@ -168,6 +166,7 @@ export async function PATCH(req) {
     if (action === "accepted") {
       fullOffer = offer;
       const full = offer;
+      if (!full.request_id) return NextResponse.json({ error: "This offer is not linked to a staffing order and cannot be accepted." }, { status: 409 });
       if (full) {
         const profile = await profileForRequest(db, companyId, full.request_id);
         const gate = await placementGate(db, {
@@ -184,6 +183,11 @@ export async function PATCH(req) {
         }
       }
     }
+    if (action === "accepted") {
+      const { data: accepted, error: acceptErr } = await db.rpc("accept_temp_shift_offer", { p_offer_id: id, p_company_id: companyId, p_user_id: user.id });
+      if (acceptErr || accepted?.ok !== true) return NextResponse.json({ error: accepted?.error || "Offer acceptance could not create the assignment." }, { status: acceptErr ? 500 : 409 });
+      return NextResponse.json({ ok: true, status: "accepted", assignmentId: accepted.assignment_id });
+    }
     const { data: updated, error: upErr } = await db
       .from("temp_shift_offers")
       .update({ status: action, responded_at: new Date().toISOString() })
@@ -195,26 +199,6 @@ export async function PATCH(req) {
     if (upErr) return NextResponse.json({ error: "Could not update the offer." }, { status: 500 });
     if (!updated) return NextResponse.json({ error: "This offer was already handled." }, { status: 409 });
 
-    // On accept, create the assignment so dispatch/payroll pick it up.
-    // Only when the offer is tied to a job request (job_request_id is required).
-    if (action === "accepted") {
-      const full = fullOffer;
-      if (full && full.request_id) {
-        const { error: assignmentError } = await db.from("temp_assignments").insert({
-          job_request_id: full.request_id,
-          member_id: full.temp_member_id,
-          status: "accepted",
-          pay_rate_cents: Math.round(Number(full.pay_rate) * 100),
-        });
-        if (assignmentError) {
-          const { data: existing } = await db.from("temp_assignments").select("id").eq("job_request_id", full.request_id).eq("member_id", full.temp_member_id).maybeSingle();
-          if (!existing) {
-            await db.from("temp_shift_offers").update({ status: "offered", responded_at: null }).eq("id", id).eq("company_id", companyId).eq("status", "accepted");
-            return NextResponse.json({ error: "Offer acceptance could not create the assignment. The offer was reopened for a safe retry." }, { status: 500 });
-          }
-        }
-      }
-    }
     return NextResponse.json({ ok: true, status: action });
   } catch {
     return NextResponse.json({ error: "Could not update the offer." }, { status: 500 });
