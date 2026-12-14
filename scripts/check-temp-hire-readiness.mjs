@@ -20,5 +20,5 @@ assert.ok(page.includes("Early-hire conversion fee"));
 assert.ok(page.includes("Record client hire"));
 assert.ok(page.includes("Direct-hire placements"));
 assert.ok(page.includes("Mark placement completed"));
-assert.ok(page.includes("const TEMP_AGENCY_OPEN = false;"));
+assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"));
 console.log("temp hire readiness checks passed");
