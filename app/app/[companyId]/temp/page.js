@@ -22,7 +22,8 @@ import Walkthroughs from "./Walkthroughs";
 import SkillsTests from "./SkillsTests";
 import AgencyPlanning from "./AgencyPlanning";
 import { tempDispatchReadiness } from "../../../../lib/temp-dispatch-readiness.mjs";
-import { staffingCoveragePreview } from "../../../../lib/temp-customer-handoff.mjs";
+import CustomerHandoff from "./CustomerHandoff";
+import StaffingTraining from "./StaffingTraining";
 import { tempOrderReadiness } from "../../../../lib/temp-order-readiness.mjs";
 import { tempConversionReadiness, tempDirectHireReadiness } from "../../../../lib/temp-hire-readiness.mjs";
 import {
@@ -42,6 +43,7 @@ const TABS = [
   { key: "planning", label: "Agency Planning" },
   { key: "hire", label: "Temp-to-Hire" },
   { key: "playbook", label: "📖 Playbook" },
+  { key: "training", label: "Staffing Training" },
   { key: "settings", label: "Agency Settings" },
 ];
 
@@ -444,7 +446,7 @@ function OpenTempDashboard() {
     );
   }
   if (!isManager) {
-    return <TempOffersView key={company.id} companyId={company.id} />;
+    return <TempOffersView key={JSON.stringify([company.id,member?.id])} companyId={company.id} />;
   }
   if (!isAgency) {
     return (
@@ -529,7 +531,6 @@ function OpenTempDashboard() {
           {requests.map((r) => {
             const orderReadiness = tempOrderReadiness(r);
             const reqAsg = assignments.filter((a) => a.job_request_id === r.id);
-            const coverage = staffingCoveragePreview(r, assignments, company.id, !!loadError);
             const assignedIds = new Set(reqAsg.map((a) => a.member_id));
             const reqLane = r.staffing_type || "cleaning";
             // Multi-type matching: lane overlap first, then skill hints.
@@ -572,14 +573,8 @@ function OpenTempDashboard() {
                 {!orderReadiness.ready && <div style={{ color: "#b91c1c", marginTop: 4 }}>Complete: {orderReadiness.blockers.join("; ")}.</div>}
                 {orderReadiness.warnings.length > 0 && <div style={{ color: "var(--warn, #9a6700)", marginTop: 4 }}>Review: {orderReadiness.warnings.join("; ")}.</div>}
               </div>
-              {coverage && orderReadiness.ready && (
-                <details style={{ marginTop: 10, padding: 10, border: "1px solid var(--border, #e5e7eb)", borderRadius: 8 }}>
-                  <summary>Customer coverage preview — internal draft</summary>
-                  <p>Order: {r.id} · {r.customer_name}</p>
-                  <p>Requested: {coverage.requested} · Accepted: {coverage.accepted}</p>
-                  <p>Not yet confirmed: {coverage.unfilled}</p>
-                  <p style={{ fontSize: 13 }}>Accepted assignment count only. Verify current coverage, access, safety, time zone and customer-approved details before issuing any confirmation. Nothing is sent from this preview.</p>
-                </details>
+              {!loadError && r.company_id === company.id && !["completed","cancelled"].includes(r.status) && (
+                <CustomerHandoff key={JSON.stringify([company.id,member.id,r.id,r.updated_at])} companyId={company.id} orderId={r.id} />
               )}
               <RateConfirmations companyId={company.id} request={r} />
               <InvoiceFromRequest companyId={company.id} request={r} assignments={reqAsg} />
@@ -935,6 +930,8 @@ function OpenTempDashboard() {
 
       {tab === "playbook" && <Playbook />}
 
+      {tab === "training" && <StaffingTraining key={JSON.stringify([company.id,member.id])} role="manager" companyId={company.id} />}
+
       {tab === "planning" && <AgencyPlanning />}
 
       <TempReports companyId={company.id} />
@@ -1137,6 +1134,7 @@ function TempOffersView({ companyId }) {
           </>
         )}
       </section>
+      <StaffingTraining role="worker" companyId={companyId} />
     </main>
   );
 }

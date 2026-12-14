@@ -37,7 +37,7 @@ Agency remains closed. Training completion does not authorize dispatch or launch
 
 ## Training sign-off
 
-Record trainee, role, training version, trainer, date, observed practice results, remediation and actual approval in the authorized training system. Do not mark training complete merely because this document was opened. This document does not implement training tracking, certification, or automated notifications.
+Record trainee, role, training version, trainer, date, observed practice results, remediation and actual approval in the authorized training system. Do not mark training complete merely because this document was opened. The existing staffing manager dashboard includes a Staffing Training tab, and the employee staffing view includes worker orientation. Each has interactive knowledge checks, feedback, and a retry option. A demonstrated pass requires every answer correct; merely opening the lesson never counts. Results remain session-only and link to the existing Training Academy. Persistent course assignments, official completion, trainer sign-off, certification, and notifications are not implemented in this expansion; those protected records must follow Sebastian's approved process. See [verification evidence](temp-staffing-verification-dec13.md).
 
 ## Release acceptance matrix
 
