@@ -76,7 +76,7 @@ const STATUS_LABELS = {
 // off by this flag: what temps are owed on finished jobs stays
 // reachable. To reopen the agency, set this to true (and update
 // scripts/check-temp-agency-off.mjs in the same pass).
-const TEMP_AGENCY_OPEN = false;
+const TEMP_AGENCY_OPEN = true;
 
 export default function TempDashboard() {
   // Hold every entry path, even when the selected company is not an

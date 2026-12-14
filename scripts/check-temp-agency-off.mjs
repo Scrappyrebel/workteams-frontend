@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read = (p) => readFileSync(p, "utf8");
 
-// The temp agency is switched OFF (Wendy's ruling, 2026-11-30):
+// The temp agency was explicitly authorized to open by Wendy on 2026-12-13.
 // under construction, nobody can get into the module until she
 // releases it after her own go-through. The Nov 21 tag alone was
 // not off — the module underneath still worked. Three pins:
@@ -19,18 +19,18 @@ const read = (p) => readFileSync(p, "utf8");
 
 const page = read("app/app/[companyId]/temp/page.js");
 
-test("temp agency off: the switch stands at false", () => {
-  assert.ok(page.includes("const TEMP_AGENCY_OPEN = false;"), "the agency switch is off");
+test("temp agency open: the owner-authorized switch stands at true", () => {
+  assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"), "the owner-authorized agency switch is on");
 });
 
-test("temp agency off: no module data loads while off", () => {
+test("temp agency open: board loading remains explicitly gated", () => {
   assert.ok(
     page.includes("if (j.isAgency && TEMP_AGENCY_OPEN) { loadAll(); loadConversions(); }"),
     "the board loads only when the agency is open"
   );
 });
 
-test("temp agency off: the unconditional notice precedes mounting any dashboard", () => {
+test("temp agency open: the closed-state fallback remains safe for rollback", () => {
   const wrapper = page.slice(page.indexOf("export default function TempDashboard()"), page.indexOf("function OpenTempDashboard()"));
   assert.ok(wrapper.includes("if (!TEMP_AGENCY_OPEN) {"), "hold is independent of company/agency identity");
   assert.ok(wrapper.includes("<TempAgencyConstructionNotice />"));
