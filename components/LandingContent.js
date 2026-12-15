@@ -447,35 +447,9 @@ function Staffing() {
     <section id="staffing" className="wt2-m-staffing">
       <div className="wt2-m-staffing-inner">
         <div className="wt2-m-staffing-copy">
-          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">More than cleaning crews</p>
-          <h2>Run a temp staffing side, too.</h2>
-          <p>
-            WorkTeams also powers temp staffing. Keep a roster of ready-to-work temps
-            with their skills and availability, take staffing requests straight from
-            your clients, dispatch the right person for each shift, and let clients
-            confirm hours right in their portal.
-          </p>
-          <p>
-            🚧 <strong>Under construction:</strong> the temp agency is still being
-            built and tested. It is not part of the December 15 launch and will be
-            available at a later date.
-          </p>
-          <div className="wt2-m-lane-row" aria-label="Staffing types">
-            {["Cleaning", "Office", "Manufacturing", "Hospitality", "General labor"].map((lane) => (
-              <span key={lane} className="wt2-m-lane">{lane}</span>
-            ))}
-          </div>
-        </div>
-        <div className="wt2-m-staffing-card">
-          <span className="wt2-m-staffing-ic">{I.users}</span>
-          <h3>See it in action</h3>
-          <p>
-            Lilly B&apos;s Temp Cleaning Staffing — temp cleaners on demand — is
-            being built on this same app, from client requests to confirmed hours.
-          </p>
-          <Link href="/temp" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
-            Visit the temp staffing service {I.arrow}
-          </Link>
+          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">Staffing availability</p>
+          <h2>Temporary staffing is not open</h2>
+          <p>We are not accepting staffing requests or worker applications. WorkTeams crew management is unaffected.</p>
         </div>
       </div>
     </section>
@@ -614,7 +588,7 @@ function SiteFooter() {
         <p>Built by a cleaner, for cleaners. © 2026 WorkTeams.</p>
         <p>Questions? <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
         <span className="wt2-m-footer-links">
-          <Link href="/temp">Temp staffing</Link>
+          <a href="#staffing">Staffing status</a>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/login">Sign in</Link>
