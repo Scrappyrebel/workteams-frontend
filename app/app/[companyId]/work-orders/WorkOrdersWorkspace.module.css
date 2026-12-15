@@ -1,0 +1,26 @@
+.shortcuts { display:flex; flex-wrap:wrap; gap:.65rem; margin-block:1.2rem; }
+.shortcuts a { display:inline-flex; align-items:center; min-height:44px; padding:.4rem .85rem; border:1px solid #967d35; border-radius:8px; color:#d9b64a; background:#1d1d21; text-decoration:none; font-weight:700; }
+.workspace { display:grid; gap:1.2rem; margin-block:1rem 2rem; align-items:start; }
+.panel { min-width:0; padding:clamp(.85rem,2vw,1.55rem); scroll-margin-top:1rem; background:#1d1d21; color:#f7f4ec; border:1px solid #45454c; border-radius:16px; }
+.panel h3 { margin:.25rem 0 1rem; font:700 clamp(1.35rem,2vw,1.8rem) Georgia, serif; }
+.kicker { margin:0; color:#d9b64a; font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; font-weight:800; }
+.form,.formFields { display:grid; gap:.7rem; }
+.formFields { grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); }
+.form label,.filters label,.results { color:#d4d0c6 !important; }
+.form select,.form input,.form textarea,.search,.sort { min-width:0; max-width:100%; min-height:44px; border:1px solid #696973 !important; padding:.55rem .65rem; border-radius:8px !important; background:#26262b; color:#f7f4ec; color-scheme:dark; font:inherit; }
+.form textarea { resize:vertical; }
+.form button { background:#d9b64a !important; color:#1d1d21 !important; min-height:44px; border-radius:8px !important; }
+.form button:disabled { opacity:.7; cursor:wait; }
+.filters { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; margin-bottom:.65rem; }
+.search { flex:1 1 13rem; }
+.sort { margin-left:.35rem; }
+.statusFilters { display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:.75rem; }
+.statusFilters button { min-height:44px; padding:.3rem .65rem; border:1px solid #696973; border-radius:8px; background:#26262b; color:#f7f4ec; cursor:pointer; }
+.statusFilters button[aria-pressed="true"] { color:#1d1d21; background:#d9b64a; border-color:#d9b64a; font-weight:800; }
+.results { margin:.35rem 0 .6rem; font-size:.9rem; overflow-wrap:anywhere; }
+.card { display:block; background:#26262b; color:#f7f4ec; border:1px solid #45454c; border-radius:12px; padding:1rem; text-decoration:none; overflow-wrap:anywhere; }
+.card:hover { border-color:#d9b64a; }
+.open,.due { color:#e8cb74; font-weight:750; }
+.overdue { color:#ffb5ab; font-weight:750; }
+.shortcuts a:focus-visible,.panel button:focus-visible,.panel a:focus-visible,.panel input:focus-visible,.panel select:focus-visible,.panel textarea:focus-visible { outline:3px solid #ebd898; outline-offset:2px; }
+@media (min-width: 1080px) { .withForm { grid-template-columns:minmax(0,1.5fr) minmax(18rem,1fr); } }
