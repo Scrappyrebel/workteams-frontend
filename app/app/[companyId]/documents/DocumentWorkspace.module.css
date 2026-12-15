@@ -1,0 +1,51 @@
+.workspace {
+  width: min(1440px, 100%);
+  margin-inline: auto;
+  --docs-gold: #b18d30;
+}
+
+.heading, .pane {
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  min-width: 0;
+  scroll-margin-top: 5rem;
+}
+
+.heading {
+  margin-bottom: 1rem;
+  background: #222227;
+  border-color: #43424a;
+  color: #f7f4ec;
+  --muted: #d6d1c5;
+  --docs-gold: #d9b64a;
+}
+
+.heading h2 {
+  color: #f7f4ec;
+  font: 500 clamp(1.85rem, 4vw, 3.15rem)/1.12 Georgia, serif;
+  margin: .28rem 0 .85rem;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--docs-gold);
+  letter-spacing: .11em;
+  text-transform: uppercase;
+  font-size: .74rem;
+  font-weight: 800;
+}
+
+.shortcuts { display: flex; flex-wrap: wrap; column-gap: 1rem; }
+.shortcuts a { display: inline-flex; align-items: center; min-height: 44px; color: #f2d376; text-underline-offset: .2rem; }
+.workspace :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--docs-gold); outline-offset: 3px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.pane { width: 100%; overflow-wrap: anywhere; }
+.pane h3 { margin: .28rem 0 .72rem; }
+.formCards { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); }
+.formSearch { display: grid; gap: .35rem; }
+.formSearch input { min-width: 0; }
+.upload { margin: .85rem 0 1.25rem; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 5rem; }
+.upload input[type=file] { max-width: 100%; }
+.resultCount { color: var(--muted); font-size: .88rem; }
+@media(min-width: 1120px) {
+  .columns { grid-template-columns: minmax(16rem, .82fr) minmax(0, 1.18fr); }
+}

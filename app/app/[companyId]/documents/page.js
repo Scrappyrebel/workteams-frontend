@@ -2,6 +2,7 @@
 
 import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
+import workspace from "./DocumentWorkspace.module.css";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -145,7 +146,8 @@ function CompanyDocuments(){
         file_name: uploadFile.name,
         mime_type: uploadFile.type || null,
         size_bytes: uploadFile.size,
-        min_role: upload.min_role,
+        // The library stores "manager"; AppShell uses its equivalent "admin" role.
+        min_role: upload.min_role === "admin" ? "manager" : upload.min_role,
         uploaded_by: member?.id || null,
       })
       .select("id,company_id,title,description,category,storage_key,file_name,mime_type,size_bytes,min_role,uploaded_by,created_at")
@@ -198,29 +200,37 @@ function CompanyDocuments(){
   }
 
   return (
-    <main className="site-shell">
-      <section className="panel" style={{ padding: 24, marginBottom: 16 }}>
-        <h2 style={{ fontSize: "1.8rem", marginTop: 0 }}>📁 Documents &amp; Forms</h2>
+    <main className={`site-shell ${workspace.workspace}`}>
+      <section className={`panel ${workspace.heading}`} aria-labelledby="documents-title">
+        <p className={workspace.eyebrow}>Company workspace</p>
+        <h2 id="documents-title">Documents &amp; Forms</h2>
         <FieldPractice initial="documents" />
         <p style={{ color: "var(--muted)", maxWidth: 640 }}>
           Every form and document for {company.name}&rsquo;s work, in one place.
           Documents are filed by department, and each one is visible only to the
           people its audience allows — the same role rules as the rest of the app.
         </p>
+        <nav aria-label="Documents workspace" className={workspace.shortcuts}>
+          <a href="#starter-forms">Starter forms</a>
+          <a href="#company-library">Company library</a>
+          {loaded && libraryReady && canManage && <a href="#upload-document">Upload a document</a>}
+        </nav>
       </section>
 
-      <section className="panel" style={{ padding: 24, marginBottom: 16 }}>
-        <h3 style={{ marginTop: 0 }}>Starter forms</h3>
+      <div className={workspace.columns}>
+      <section className={`panel ${workspace.pane}`} id="starter-forms" aria-labelledby="starter-forms-title" tabIndex={-1}>
+        <p className={workspace.eyebrow}>Ready to fill in</p>
+        <h3 id="starter-forms-title">Starter forms</h3>
         <p style={{ color: "var(--muted)", fontSize: 13 }}>
           Built into the app — open one, fill it in, and print it or save it as a
           PDF. A finished form can be uploaded back into the library below.
         </p>
-        <label>Find a starter form by subject or field
-          <input type="search" value={formSearch} onChange={e=>searchForms(e.target.value)} placeholder="Try renewal, equipment or onboarding"/>
+        <label className={workspace.formSearch}>Find a starter form by subject or field
+          <input className="input" type="search" value={formSearch} onChange={e=>searchForms(e.target.value)} placeholder="Try renewal, equipment or onboarding"/>
         </label>
         <p role="status">{matchingForms.length} of {STARTER_FORMS.length} starter forms</p>
         {formSearch&&<button type="button" onClick={()=>searchForms("")}>Clear form search</button>}
-        <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
+        <div className={workspace.formCards}>
           {matchingForms.map((form) => (
             <Link
               key={form.key}
@@ -238,8 +248,9 @@ function CompanyDocuments(){
         </div>
       </section>
 
-      <section className="panel" style={{ padding: 24 }}>
-        <h3 style={{ marginTop: 0 }}>Company library</h3>
+      <section className={`panel ${workspace.pane}`} id="company-library" aria-labelledby="company-library-title" tabIndex={-1}>
+        <p className={workspace.eyebrow}>Company files</p>
+        <h3 id="company-library-title">Company library</h3>
 
         {loaded && !libraryReady && (
           <div role="alert">
@@ -249,7 +260,7 @@ function CompanyDocuments(){
         )}
 
         {loaded && libraryReady && canManage && (
-          <form className="form" onSubmit={submitUpload} style={{ margin: "12px 0 20px" }}>
+          <form className={`form ${workspace.upload}`} id="upload-document" tabIndex={-1} onSubmit={submitUpload}>
             <strong>Upload a document or form</strong>
             <div>
               <label htmlFor="doc-file">File (PDF, Word, Excel, CSV, text, or image — 15 MB max)</label>
@@ -329,6 +340,7 @@ function CompanyDocuments(){
                 <button
                   key={c.key}
                   onClick={() => setCategory(c.key)}
+                  aria-pressed={category === c.key}
                   className={category === c.key ? "btn-primary" : "btn-ghost"}
                   style={{ padding: "5px 12px", fontSize: 12 }}
                 >
@@ -345,6 +357,7 @@ function CompanyDocuments(){
                 aria-label="Search documents and forms"
               />
             </div>
+            {loaded && <p className={workspace.resultCount} role="status">{visible.length} {visible.length === 1 ? "document matches" : "documents match"}</p>}
             {msg && (
               <p role="status" style={{ color: "var(--muted)", fontSize: 13 }}>{msg}</p>
             )}
@@ -412,6 +425,7 @@ function CompanyDocuments(){
           </>
         )}
       </section>
+      </div>
     </main>
   );
 }
