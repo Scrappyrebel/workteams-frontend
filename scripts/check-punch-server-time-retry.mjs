@@ -131,3 +131,31 @@ test("unrelated 503 does not cause a clock retry",async()=>{
   await assert.rejects(()=>submitConfirmedPunch({send:async()=>{sends++;throw err;},confirm:async()=>null,wait:()=>assert.fail("cannot retry")}),e=>e===err);
   assert.equal(sends,1);
 });
+
+const confirmationSource = page.slice(page.indexOf("  async function confirmPunchDirect("),page.indexOf("  // ---- Legacy drain"));
+function realConfirm(punch,lookup) {
+ const source = () => ({from:()=>({select(){return this;},eq(){return this;},maybeSingle:lookup})});
+ const confirm = new Function("supabase",confirmationSource+";return confirmPunchDirect")(source);
+ return (posted, options)=>confirm(punch,posted,options);
+}
+for(const kind of ["in","out"]) {
+ for(const when of ["before","during"]) {
+  test(kind+" stored time conflict "+when+" wait stops automatic resend using real read-back handler",async()=>{
+   const original={type:kind,id:"original",entryId:"entry",companyId:"co",memberId:"emp",locationId:"site",tappedAt:iso(base)};
+   const conflicting={id:kind==="in"?"original":"entry",company_id:"co",member_id:"emp",location_id:"site",clock_in:iso(base-1200),clock_out:kind==="out"?iso(base-1):null};
+   let sends=0,waits=0, lookups=0;
+   await assert.rejects(()=>submitConfirmedPunch({
+    send:async()=>{sends++;throw responseError(original,base-10,kind==="out"?conflicting.clock_in:null);},
+    confirm:realConfirm(original,async()=>({data:++lookups===1&&when==="during"?null:conflicting,error:null})),
+    wait:async()=>{waits++;},
+   }),e=>e.code==="punch_conflict"&&/No automatic resend/.test(e.message));
+   assert.equal(sends,1);assert.equal(waits,when==="before"?0:1);
+  });
+ }
+}
+test("lost response and failed confirmation are unconfirmed, not definitely unsaved",async()=>{
+ await assert.rejects(()=>submitConfirmedPunch({
+   send:async()=>{throw new Error("fixture response lost");},
+   confirm:async()=>{throw new Error("fixture DB inaccessible");},
+ }),e=>e instanceof UnconfirmedPunchError&&/may already have saved/.test(e.message)&&!/not saved/i.test(e.message));
+});

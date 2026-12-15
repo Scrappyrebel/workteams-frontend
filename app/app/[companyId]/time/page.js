@@ -531,7 +531,7 @@ export default function TimeClockPage() {
   }
 
   // Read-back: the server's own stored row is the only confirmation.
-  async function confirmPunchDirect(punch, _postedEntry, { requireRead = false } = {}) {
+  async function confirmPunchDirect(punch, _postedEntry, { requireRead = false, detectConflict = false } = {}) {
     const sb = supabase();
     const cols = "id,company_id,member_id,clock_in,clock_out,location_id,punch_revision,locations(name)";
     const id = punch.type === "out" ? punch.entryId : punch.id;
@@ -540,8 +540,15 @@ export default function TimeClockPage() {
       .eq("id", id).eq("company_id", punch.companyId).eq("member_id", punch.memberId).maybeSingle();
     if (requireRead && error) throw error;
     const saved = punch.type === "out" ? data?.clock_out : data?.clock_in;
-    return !error && data && saved && Date.parse(saved) === Date.parse(punch.tappedAt)
-      && (!punch.locationId || data.location_id === punch.locationId) ? data : null;
+    const matchesLocation = !punch.locationId || data?.location_id === punch.locationId;
+    const matchesTime = saved != null && Date.parse(saved) === Date.parse(punch.tappedAt);
+    if (!error && data && (requireRead || detectConflict) &&
+      (!matchesLocation || (saved != null && !matchesTime))) {
+      const conflict = new Error("The server has a record that does not match this punch. No automatic resend was made. Ask management to review the original time.");
+      conflict.code = "punch_conflict";
+      throw conflict;
+    }
+    return !error && data && matchesTime && matchesLocation ? data : null;
   }
 
   // ---- Legacy drain (deliver-on-upgrade) -----------------------------------
