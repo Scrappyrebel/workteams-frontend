@@ -21,5 +21,6 @@ assert.ok(page.includes("Complete the client request and pricing before dispatch
 assert.ok(page.includes("Order readiness:"));
 assert.ok(page.includes("!assigning[r.id] || !orderReadiness.ready"));
 assert.ok(page.includes("!replacing[r.id] || !orderReadiness.ready"));
-assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"));
+assert.match(page, /import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
+assert.match(readFileSync("lib/temp-agency-release.mjs", "utf8"), /export const TEMP_AGENCY_OPEN = false;/);
 console.log("temp order readiness checks passed");

@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { TEMP_AGENCY_OPEN } from "../../../../lib/temp-agency-release.mjs";
 
-export const metadata = { title: "Booking confirmed | Temp Staffing" };
+export const metadata = { title: TEMP_AGENCY_OPEN ? "Booking confirmed | Temp Staffing" : "Temporary Staffing | WorkTeams" };
 
 export default function TempBookSuccess() {
   return (
