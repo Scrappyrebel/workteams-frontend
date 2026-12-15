@@ -120,7 +120,8 @@ test('training cannot be completed by opening; incomplete or wrong answers fail;
 });
 test('private integration is below the closed gate; handoff is read-only and passing training persists through its scoped API',()=>{
   const page=readFileSync('app/app/[companyId]/temp/page.js','utf8');
-  assert.match(page,/const TEMP_AGENCY_OPEN = true;/);
+  assert.match(page,/import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
+  assert.match(readFileSync('lib/temp-agency-release.mjs','utf8'), /export const TEMP_AGENCY_OPEN = false;/);
   assert.match(page,/<CustomerHandoff /);assert.match(page,/role="manager"/);assert.match(page,/role="worker"/);
   const handoff=readFileSync('app/app/[companyId]/temp/CustomerHandoff.js','utf8');
   assert.doesNotMatch(handoff,/\.insert\(|\.update\(|\.delete\(|\.upsert\(|localStorage|method:\s*["']POST/);
