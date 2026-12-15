@@ -207,8 +207,7 @@ function CompanyDocuments(){
         <FieldPractice initial="documents" />
         <p style={{ color: "var(--muted)", maxWidth: 640 }}>
           Every form and document for {company.name}&rsquo;s work, in one place.
-          Documents are filed by department, and each one is visible only to the
-          people its audience allows — the same role rules as the rest of the app.
+          Find existing company files by department, or open a starter form and fill it out.
         </p>
         <nav aria-label="Documents workspace" className={workspace.shortcuts}>
           <a href="#starter-forms">Starter forms</a>
@@ -262,6 +261,7 @@ function CompanyDocuments(){
         {loaded && libraryReady && canManage && (
           <form className={`form ${workspace.upload}`} id="upload-document" tabIndex={-1} onSubmit={submitUpload}>
             <strong>Upload a document or form</strong>
+            <p className={workspace.privacyNote}>Use a secure location for sensitive or manager-only files until document access checks are updated.</p>
             <div>
               <label htmlFor="doc-file">File (PDF, Word, Excel, CSV, text, or image — 15 MB max)</label>
               <input

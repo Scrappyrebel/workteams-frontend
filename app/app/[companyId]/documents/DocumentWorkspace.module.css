@@ -49,3 +49,33 @@
 @media(min-width: 1120px) {
   .columns { grid-template-columns: minmax(16rem, .82fr) minmax(0, 1.18fr); }
 }
+.pane .eyebrow { color: #795b0e; }
+.pane :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: .55rem .7rem;
+  background: #fff;
+  color: #172135;
+  border: 1px solid #aab4c2;
+  border-radius: 8px;
+  font: inherit;
+}
+.pane label { display: block; font-weight: 650; margin-bottom: .25rem; }
+.formSearch input { margin-top: .32rem; }
+.upload { display: grid; gap: .7rem; background: #f7f8fa; }
+.privacyNote { color: #5b4719; background: #fff5d5; padding: .55rem .7rem; border-radius: 8px; margin: 0; font-size: .86rem; }
+.pane button {
+  border: 1px solid #aab4c2;
+  background: #f7f8fa;
+  color: #172135;
+  border-radius: 8px;
+  font-family: inherit;
+  min-height: 38px;
+  cursor: pointer;
+}
+.pane button:where([aria-pressed="true"], [type=submit]),
+.upload button:not(:disabled) { background: #d9b64a; color: #1d1d21; border-color: #927017; font-weight: 700; }
+.pane button:disabled { opacity: .7; cursor: not-allowed; }
+.formCards > a { border: 1px solid #d7dfe9; border-radius: 10px; background: #fafbfd; }
