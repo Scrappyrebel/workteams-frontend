@@ -14,5 +14,6 @@ assert.ok(page.includes("tempDispatchReadiness({ application: app, request, lane
 assert.ok(page.includes("Review the worker profile before dispatch"));
 assert.ok(page.includes("Dispatch readiness:"));
 assert.ok(page.includes('readiness.ready ? " — ready" : " — HOLD"'));
-assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"));
+assert.match(page, /import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
+assert.match(readFileSync("lib/temp-agency-release.mjs", "utf8"), /export const TEMP_AGENCY_OPEN = false;/);
 console.log("temp dispatch readiness checks passed");

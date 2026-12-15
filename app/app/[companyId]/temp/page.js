@@ -2,6 +2,7 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { TEMP_AGENCY_OPEN } from "../../../../lib/temp-agency-release.mjs";
 import styles from "./agency.module.css";
 import { supabase } from "../../../../lib/supabase";
 import { CompanyContext } from "../../../../lib/company-context";
@@ -67,16 +68,8 @@ const STATUS_LABELS = {
   cancelled: "Cancelled",
 };
 
-// The temp agency is switched OFF (Wendy's ruling, 2026-11-30):
-// it stays under construction and nobody can get into the module
-// until she releases it after her own go-through. While this is
-// false the page loads no module data and shows the
-// under-construction notice and nothing else — managers and
-// temps alike. Temp Pay is a separate page and is NOT switched
-// off by this flag: what temps are owed on finished jobs stays
-// reachable. To reopen the agency, set this to true (and update
-// scripts/check-temp-agency-off.mjs in the same pass).
-const TEMP_AGENCY_OPEN = true;
+// The release gate is shared with the staffing API and public entry pages.
+// Temp Pay and finished-job records are outside this gate.
 
 export default function TempDashboard() {
   // Hold every entry path, even when the selected company is not an

@@ -20,5 +20,6 @@ assert.ok(page.includes("Early-hire conversion fee"));
 assert.ok(page.includes("Record client hire"));
 assert.ok(page.includes("Direct-hire placements"));
 assert.ok(page.includes("Mark placement completed"));
-assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"));
+assert.match(page, /import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
+assert.match(readFileSync("lib/temp-agency-release.mjs", "utf8"), /export const TEMP_AGENCY_OPEN = false;/);
 console.log("temp hire readiness checks passed");

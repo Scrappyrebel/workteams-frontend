@@ -3,34 +3,33 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read = (p) => readFileSync(p, "utf8");
 
-// The temp agency was explicitly authorized to open by Wendy on 2026-12-13.
-// under construction, nobody can get into the module until she
-// releases it after her own go-through. The Nov 21 tag alone was
-// not off — the module underneath still worked. Three pins:
-// * the switch itself stands at false;
-// * the module's data loads are gated on the switch, so an off
-//   agency loads nothing;
-// * the render gate stands before BOTH the temp offers view and
-//   the manager dashboard, so nobody reaches either while off.
-// Temp Pay is a separate page and is deliberately NOT pinned
-// here — what temps are owed on finished jobs stays reachable.
-// When Wendy reopens the agency, flip the switch and revise
-// these pins in the same pass (PIN REVISION).
+// The approved closed release must stop every staffing entry before accessing data.
+// Temp Pay is intentionally outside the gate.
 
 const page = read("app/app/[companyId]/temp/page.js");
 
-test("temp agency open: the owner-authorized switch stands at true", () => {
-  assert.ok(page.includes("const TEMP_AGENCY_OPEN = true;"), "the owner-authorized agency switch is on");
+test("staffing release is closed in the dashboard, public pages, and API", async () => {
+  const { TEMP_AGENCY_OPEN } = await import("../lib/temp-agency-release.mjs");
+  assert.equal(TEMP_AGENCY_OPEN, false);
+  const layout = read("app/temp/layout.js");
+  const middleware = read("middleware.js");
+  for (const file of [page, layout, middleware]) {
+    assert.match(file, /import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
+  }
+  assert.match(layout, /if \(!TEMP_AGENCY_OPEN\)[\s\S]*?<TempAgencyConstructionNotice \/>[\s\S]*?return children/);
+  assert.match(middleware, /if \(!TEMP_AGENCY_OPEN \|\| process\.env\.TEMP_AGENCY_OPEN !== "true"\)/);
+  assert.match(middleware, /matcher: \["\/api\/temp\/:path\*", "\/api\/portal\/temp\/:path\*"\]/);
+  assert.doesNotMatch(read("app/app/[companyId]/temp-pay/page.js"), /temp-agency-release/);
 });
 
-test("temp agency open: board loading remains explicitly gated", () => {
+test("temp agency closed: board loading remains explicitly gated", () => {
   assert.ok(
     page.includes("if (j.isAgency && TEMP_AGENCY_OPEN) { loadAll(); loadConversions(); }"),
     "the board loads only when the agency is open"
   );
 });
 
-test("temp agency open: the closed-state fallback remains safe for rollback", () => {
+test("temp agency closed: the closed-state fallback remains safe for rollback", () => {
   const wrapper = page.slice(page.indexOf("export default function TempDashboard()"), page.indexOf("function OpenTempDashboard()"));
   assert.ok(wrapper.includes("if (!TEMP_AGENCY_OPEN) {"), "hold is independent of company/agency identity");
   assert.ok(wrapper.includes("<TempAgencyConstructionNotice />"));
