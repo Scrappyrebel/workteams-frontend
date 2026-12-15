@@ -2,22 +2,15 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import site from "./WorkTeamsPublicSite.module.css";
+import WorkTeamsWebAccess from "./WorkTeamsWebAccess";
 import { TIERS } from "../lib/tiers";
 import { SUPPORT_EMAIL } from "../lib/app-url";
 import { getTierPrices } from "../lib/product";
 
-// Public national sales page for WorkTeams — restyled 2026-10-20 to the
-// owner's approved mockup layout (deep-navy hero, dual phone mockups, badge
-// strip, filled featured pricing card), executed in the WorkTeams royal-blue
-// brand palette (--brand / --brand-deep / ink). Presentation only: nothing here is invented —
-// every pricing, trial, and feature claim traces to the live product and to
-// lib/tiers.js exactly.
-//
-// TESTIMONIALS: when real customer quotes are approved for use, build a
-// <Testimonials /> section here (between <Staffing /> and <Pricing />) with
-// three quote cards: quote text, reviewer first name + company type only.
-// Do NOT invent quotes, names, or customer counts — slots stay empty until
-// real, approved words exist.
+// Signed-out WorkTeams website. App, sign-in, and installed-app routes stay the same.
+// No purchase calls to action while public launch awaits owner approval.
 
 /* ---------- inline SVG icons (stroke style, inherit currentColor) ------- */
 const Svg = ({ children, size = 24 }) => (
@@ -193,125 +186,90 @@ export default function LandingContent() {
   }, []);
 
   return (
-    <main className="wt2-m-site">
+    <div className={`wt2-m-site ${site.website}`}>
+      <a className={site.skip} href="#main-content">Skip to content</a>
       <SiteNav />
+      <main id="main-content" tabIndex={-1}>
       <Hero />
       <CrewSignInStrip />
       <BadgeStrip />
-      <FounderStrip />
       <Features />
+      <Solutions />
       <HowItWorks />
+      <WorkTeamsWebAccess />
       <Staffing />
       {/* Testimonials section goes here once real, approved quotes exist. */}
       <Assurance />
       <Pricing tierKeys={tierKeys} prices={prices} />
       <Faq />
+      <FounderStrip />
       <FinalCta />
+      </main>
       <SiteFooter />
-    </main>
+    </div>
   );
 }
 
+const navigation = [
+  ["Workflows", "/features"],
+  ["Who it's for", "#solutions"],
+  ["How it works", "#how"],
+  ["Use WorkTeams", "#access"],
+  ["Pricing", "#pricing"],
+  ["Staffing status", "#staffing"],
+  ["Help center", "/help"],
+];
+
 function SiteNav() {
   return (
-    <header className="wt2-m-nav">
-      <Link href="/" className="wt2-m-nav-brand">
-        <span className="wt2-m-mark" aria-hidden="true">WT</span>
-        <span>WorkTeams</span>
-      </Link>
-      <nav className="wt2-m-nav-links" aria-label="Page sections">
-        <a href="#features">Features</a>
-        <a href="#how">How it works</a>
-        <a href="#staffing">Staffing</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
-      </nav>
-      <div className="wt2-m-nav-cta">
-        <Link href="/login" className="wt2-m-btn wt2-m-btn-navghost">Sign in</Link>
-        <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary">Start free trial</Link>
+    <header className={site.header}>
+      <div className={site.headerInner}>
+        <Link href="/product" className={site.brand} aria-label="WorkTeams home">
+          <span className={site.mark} aria-hidden="true">WT</span>
+          WorkTeams
+        </Link>
+        <nav className={site.nav} aria-label="Website">
+          {navigation.map(([label, href]) => <Link key={href} href={href}>{label}</Link>)}
+        </nav>
+        <div className={site.account}>
+          <Link href="/login" className={site.login}>Sign in</Link>
+        </div>
       </div>
     </header>
   );
 }
 
-/* Two stylized phones rendering the crew app — illustrative UI built from
-   divs so it stays crisp at any size. Sample shift rows are generic. */
-function HeroPhones() {
-  return (
-    <div className="wt2-m-phones" aria-hidden="true">
-      <div className="wt2-m-phone wt2-m-phone-back">
-        <div className="wt2-m-phone-head wt2-m-phone-head-brand">
-          <strong>Schedule</strong>
-          <small>Today · Tue, Oct 8</small>
-        </div>
-        <div className="wt2-m-shift">
-          <span className="wt2-m-shift-dot wt2-m-dot-live" />
-          <div className="wt2-m-shift-body">
-            <strong>City Office Clean</strong>
-            <p>9:00–11:00 AM · Alex R.</p>
-            <span className="wt2-m-pill wt2-m-pill-live">In progress</span>
-          </div>
-        </div>
-        <div className="wt2-m-shift">
-          <span className="wt2-m-shift-dot wt2-m-dot-next" />
-          <div className="wt2-m-shift-body">
-            <strong>Downtown Retail</strong>
-            <p>1:30–3:30 PM · Maria L.</p>
-            <span className="wt2-m-pill">Scheduled</span>
-          </div>
-        </div>
-        <p className="wt2-m-phone-link">View all shifts →</p>
-      </div>
-      <div className="wt2-m-phone wt2-m-phone-front">
-        <div className="wt2-m-phone-head wt2-m-phone-head-brand wt2-m-phone-head-center">
-          <span className="wt2-m-head-pin">{I.pin}</span>
-          <strong>Clock In</strong>
-        </div>
-        <div className="wt2-m-clock-body">
-          <p className="wt2-m-clocked">
-            Clocked In <span className="wt2-m-clocked-time">9:03 AM</span>
-            <span className="wt2-m-verified">{I.checkCircle}</span>
-          </p>
-          <p className="wt2-m-clock-loc">Location: City Office Building</p>
-          <div className="wt2-m-map">
-            <span className="wt2-m-map-park" />
-            <span className="wt2-m-map-pin">{I.clockPin}</span>
-          </div>
-          <p className="wt2-m-clock-note">Within 30m radius · On site · GPS verified</p>
-          <div className="wt2-m-clock-btn">Clock Out</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Hero() {
   return (
-    <section className="wt2-m-hero">
-      <div className="wt2-m-hero-inner">
-        <div className="wt2-m-hero-copy">
-          <p className="wt2-m-eyebrow-hero">For cleaning &amp; janitorial companies</p>
-          <h1>
-            <span className="wt2-m-line">Every shift</span>
-            <span className="wt2-m-line">covered.</span>
-            <span className="wt2-m-line">Every job</span>
-            <span className="wt2-m-line">proven.</span>
-          </h1>
-          <p className="wt2-m-lede">
-            WorkTeams runs your cleaning business the way you already run it — walk
-            the building, price it by the hour or by the square foot, schedule the
-            crew, and track their hours by GPS. Then hand payroll-ready reports to
-            your accountant. One app, built mobile-first for the people doing the work.
+    <section className={site.hero} aria-labelledby="workteams-headline">
+      <div className={site.heroInner}>
+        <div className={site.heroCopy}>
+          <p className={site.kicker}>For cleaning and janitorial companies</p>
+          <h1 id="workteams-headline">Manage cleaning crews and client jobs in one place.</h1>
+          <p className={site.heroLead}>
+            Walk the building, quote the work, schedule your team and review recorded hours
+            without juggling separate tools. In the office and on the job site, everyone
+            works from the same WorkTeams account system.
           </p>
-          <div className="wt2-m-cta-row">
-            <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
-              Start my 7-day free trial
-            </Link>
-            <a href="#pricing" className="wt2-m-btn wt2-m-btn-hero-outline wt2-m-btn-lg">See plans &amp; pricing</a>
+          <div className={site.heroActions}>
+            <Link href="/features" className={site.buttonPrimary}>Explore the workflows</Link>
+            <a href="#pricing" className={site.buttonSecondary}>See plans and pricing</a>
           </div>
-          <p className="wt2-m-cta-note">7-day free trial · No card required</p>
+          <p className={site.trialNote}>New subscriptions are not being offered through this website. Existing teams can still sign in.</p>
         </div>
-        <HeroPhones />
+        <figure className={site.heroFigure}>
+          {/* Tiger Lily, Pexels #4484155. Illustrative, not a customer endorsement. */}
+          <Image
+            className={site.heroPhoto}
+            src="/workteams/field-operations.webp"
+            width={1350}
+            height={900}
+            alt="Field worker holding a tablet"
+            loading="eager"
+            unoptimized
+          />
+          <figcaption><span>WORKTEAMS</span> For the office and the job site</figcaption>
+        </figure>
       </div>
     </section>
   );
@@ -337,10 +295,10 @@ function CrewSignInStrip() {
 }
 
 const BADGES = [
-  "GPS-verified clock-ins",
-  "7-day free trial",
+  "Schedules and recorded hours",
+  "Same account on desktop and phone",
   "Built for cleaning & janitorial teams",
-  "Works on any smartphone",
+  "Browser access and optional installation",
 ];
 
 function BadgeStrip() {
@@ -365,13 +323,11 @@ function FounderStrip() {
         <span className="wt2-m-quote-mark" aria-hidden="true">&ldquo;</span>
         <div>
           <p className="wt2-m-eyebrow wt2-m-eyebrow-dark">Why it&apos;s different</p>
-          <h2>Made by someone who&apos;s done a thousand walkthroughs.</h2>
+          <h2>Built by a cleaning company owner.</h2>
           <p>
-            Most crew software is designed by people who have never held a mop. WorkTeams
-            was built by a cleaning company owner who got tired of apps that don&apos;t
-            understand the job — so the walkthrough works like a real walkthrough, pricing
-            works like real pricing, and the time clock works from a parking lot at 6am.
-            No flat-rate guessing. No office-only features. Just the trade, in your pocket.
+            WorkTeams was created around the way a cleaning business works: assess the
+            space, decide what the job needs, price it, schedule the crew and review
+            the hours. The website and mobile app are two ways into the same system.
           </p>
         </div>
       </div>
@@ -381,11 +337,11 @@ function FounderStrip() {
 
 const FEATURES = [
   [I.calendar, "Scheduling", "Build shifts in seconds. Your crew sees them on their phones."],
-  [I.clockPin, "GPS time clock", "Clock in from the job site — with proof of where they were."],
+  [I.clockPin, "GPS time clock", "Record time from the job site when location access and company settings allow."],
   [I.camera, "Inspections with photos", "Quality checks your clients can see."],
   [I.chat, "Crew messaging", "Reach the whole team without group-text chaos."],
-  [I.target, "Geofenced clock-in", "Nobody clocks in from the couch. Set a radius per location."],
-  [I.bell, "Late & no-show alerts", "Know the minute a shift goes sideways."],
+  [I.target, "Geofenced clock-in", "Set a location radius to check where a clock-in occurs."],
+  [I.bell, "Late & no-show alerts", "Review configured attendance alerts and follow up on missing punches."],
   [I.fileSign, "Bids & proposals", "Send a clean online quote and get the contract signed."],
   [I.ruler, "Room-by-room walkthroughs", "Type in each room's measurements and check off the scope as you tour the building."],
   [I.report, "Work orders", "Track jobs without the spreadsheet."],
@@ -405,6 +361,34 @@ function Features() {
             <span className="wt2-m-feat-ic">{icon}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const audiences = [
+  ["Business owners", "crew-planning", "Keep an eye on jobs, hours and what each contract costs to deliver.", ["Review hours before payroll", "Compare labor and supply costs", "Manage locations and company access"]],
+  ["Operations managers", "field-operations", "Coordinate the week’s work from a desktop and keep job details in one place.", ["Build crew schedules", "Track work orders and supplies", "Review inspections and client requests"]],
+  ["Crew members", "cleaning-crew", "Use your own assigned sign-in to check shifts and record time on site.", ["See your own schedule", "Record time from a supported device", "Use mobile proof when required by your company"]],
+];
+
+function Solutions() {
+  return (
+    <section id="solutions" className={site.solutions} aria-labelledby="wt-solutions-title">
+      <p className={site.kicker}>Who it’s for</p>
+      <h2 id="wt-solutions-title">The right tools for each part of the job.</h2>
+      <p>Available tools depend on your permission level and your company’s plan.</p>
+      <div className={site.solutionGrid}>
+        {audiences.map(([title, photo, copy, examples]) => (
+          <article key={title}>
+            <Image src={`/workteams/${photo}.webp`} className={site.solutionPhoto} alt="" width={512} height={340} unoptimized />
+            <div className={site.solutionBody}>
+            <h3>{title}</h3>
+            <p>{copy}</p>
+            <details><summary>See what&apos;s included <span aria-hidden="true">→</span></summary><ul>{examples.map((example) => <li key={example}>{example}</li>)}</ul></details>
+            </div>
           </article>
         ))}
       </div>
@@ -447,9 +431,16 @@ function Staffing() {
     <section id="staffing" className="wt2-m-staffing">
       <div className="wt2-m-staffing-inner">
         <div className="wt2-m-staffing-copy">
-          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">Staffing availability</p>
-          <h2>Temporary staffing is not open</h2>
-          <p>We are not accepting staffing requests or worker applications. WorkTeams crew management is unaffected.</p>
+          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">Availability</p>
+          <h2>Temporary staffing is closed.</h2>
+          <p>The staffing tools are still being tested. WorkTeams is not accepting staffing bookings or applications.</p>
+        </div>
+        <div className="wt2-m-staffing-card">
+          <h3>Already use WorkTeams?</h3>
+          <p>Your regular crew account and client portal are separate from the staffing service.</p>
+          <Link href="/help" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
+            Find your sign-in {I.arrow}
+          </Link>
         </div>
       </div>
     </section>
@@ -457,8 +448,8 @@ function Staffing() {
 }
 
 const ASSURANCES = [
-  [I.shield, "Your data stays yours", "Only your company. Every company's data is walled off — your crews, hours, and bids are never shared or visible to anyone else."],
-  [I.phone, "Any smartphone works", "The time clock, schedule, and messages all live in the browser — nothing to install and no training manual."],
+  [I.shield, "Access by role", "Your company and assigned role determine which records you can open. Clients have a separate portal for information shared with them."],
+  [I.phone, "Use a browser or the installed app", "Open WorkTeams with the same account on desktop or on a supported phone. Installation is optional."],
   [I.switchTiers, "Switch tiers anytime", "Move up when you add services, move down in a slow season. Your data stays put."],
 ];
 
@@ -486,16 +477,16 @@ function Pricing({ tierKeys, prices }) {
       <p className="wt2-m-eyebrow">Pricing</p>
       <h2 className="wt2-m-h2">Simple, transparent pricing</h2>
       <p className="wt2-m-section-sub">
-        7-day free trial on every tier. No card required — pick your tier before the trial ends to keep going.
+        Compare the WorkTeams plans. New subscriptions are not being offered through this website.
       </p>
       <div className="wt2-m-tiers">
-        {tierKeys.map((key, i) => {
+        {tierKeys.map((key) => {
           const tier = TIERS[key];
           const price = prices ? prices[key] : tier.examplePrice;
           const featured = key === "plus";
           return (
             <article key={key} className={featured ? "wt2-m-tier wt2-m-tier-featured" : "wt2-m-tier"}>
-              {featured && <span className="wt2-m-tier-badge">Most popular</span>}
+              {featured && <span className="wt2-m-tier-badge">For growing teams</span>}
               <h3>{tier.name}</h3>
               <p className="wt2-m-tier-price">
                 <span className="wt2-m-price">${price}</span>
@@ -510,12 +501,6 @@ function Pricing({ tierKeys, prices }) {
                   </li>
                 ))}
               </ul>
-              <Link
-                href={`/signup?tier=${key}`}
-                className={featured ? "wt2-m-btn wt2-m-btn-tier-featured wt2-m-btn-block" : "wt2-m-btn wt2-m-btn-tier wt2-m-btn-block"}
-              >
-                {i === 0 ? "Start free trial" : `Choose ${tier.name}`}
-              </Link>
             </article>
           );
         })}
@@ -527,11 +512,11 @@ function Pricing({ tierKeys, prices }) {
 const FAQS = [
   [
     "Does WorkTeams do payroll?",
-    "No — and that's on purpose. You get payroll-ready hour reports and CSV exports, plus links out to Gusto, ADP, and Paychex. You run payroll your way; we make sure the hours are right.",
+    "No. Managers can review time records and export hours. Confirm hours before processing payroll in your payroll service.",
   ],
   [
     "Do my cleaners need an expensive phone?",
-    "Any smartphone works. WorkTeams is built mobile-first — the time clock, schedule, and messages all live in the browser, so there's nothing to install and no training manual.",
+    "WorkTeams can be opened in a supported mobile browser. Installation is optional; camera and location features depend on your device and permissions.",
   ],
   [
     "I've never used crew software. Is this overkill?",
@@ -543,7 +528,7 @@ const FAQS = [
   ],
   [
     "Who sees my business data?",
-    "Only your company. Every company's data is walled off — your crews, hours, and bids are never shared or visible to anyone else.",
+    "Access depends on your company and role. Invited clients use a separate portal and only see records your company shares with them.",
   ],
 ];
 
@@ -567,12 +552,9 @@ function Faq() {
 function FinalCta() {
   return (
     <section className="wt2-m-final">
-      <h2>Ready to keep every shift covered?</h2>
-      <p>Try WorkTeams free for 7 days and run your cleaning business from your pocket.</p>
-      <Link href="/signup" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">
-        Start my 7-day free trial
-      </Link>
-      <p className="wt2-m-final-note">7-day free trial · No card required</p>
+      <h2>Ready to organize your cleaning operations?</h2>
+      <p>Already on a WorkTeams crew? Open your existing account.</p>
+      <Link href="/login" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">Team sign-in</Link>
     </section>
   );
 }
@@ -588,7 +570,9 @@ function SiteFooter() {
         <p>Built by a cleaner, for cleaners. © 2026 WorkTeams.</p>
         <p>Questions? <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
         <span className="wt2-m-footer-links">
-          <a href="#staffing">Staffing status</a>
+          <Link href="/features">Workflows</Link>
+          <Link href="/help">Help center</Link>
+          <Link href="/customer-login">Client portal</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/login">Sign in</Link>

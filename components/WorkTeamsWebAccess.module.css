@@ -1,0 +1,53 @@
+.section {
+  --text: #14243c;
+  --muted: #475873;
+  --blue: #144c9c;
+  max-width: 77rem;
+  margin-inline: auto;
+  padding: clamp(3rem, 7vw, 6.5rem) clamp(1rem, 4vw, 2rem);
+  color: var(--text);
+  scroll-margin-top: 5rem;
+}
+
+.intro { max-width: 52rem; margin-bottom: 2rem; }
+.eyebrow { margin: 0 0 .6rem; color: var(--blue); font-size: .83rem; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+.intro h2 { margin: 0; color: var(--text); font-size: clamp(1.95rem, 3.8vw, 3.15rem); line-height: 1.08; letter-spacing: -.04em; }
+.lede { margin: 1rem 0 0; font-size: 1.1rem; line-height: 1.55; color: var(--muted); }
+.grid { display: grid; grid-template-columns: 1.16fr 1fr; gap: 1rem; }
+.desktop, .field { min-width: 0; padding: clamp(1rem, 4vw, 2rem); border: 1px solid #d1dfef; border-radius: 1.25rem; }
+.desktop { background: #edf4ff; }
+.field { background: #fff; }
+.desktop h3, .field h3 { margin: 0 0 .65rem; color: var(--text); font-size: 1.42rem; }
+.field h4 { margin: 1.4rem 0 .45rem; }
+.field p, .jobs { color: var(--muted); font-size: 1rem; line-height: 1.55; }
+.field p { margin: 0 0 .6rem; }
+.graphic { max-width: 25rem; margin-bottom: 1.2rem; }
+.graphic svg { display: block; width: 100%; height: auto; }
+.jobs { display: grid; gap: .55rem; padding-left: 1.15rem; margin: 0 0 1.5rem; }
+.jobs strong { color: var(--text); }
+.section a.primary { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: .65rem 1.05rem; border-radius: .55rem; background: #164f9d; color: white; font-weight: 690; text-decoration: none; }
+.section a.primary:hover { background: #113f7c; color: white; }
+.install details { border-bottom: 1px solid #d1dfef; }
+.install summary { min-height: 44px; padding-block: .7rem; cursor: pointer; color: var(--blue); font-weight: 680; }
+.install details p { padding: 0 0 .65rem 1rem; margin: 0; }
+.support { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; flex-wrap: wrap; margin-top: 1rem; border: 1px solid #d1dfef; border-radius: 1rem; padding: 1rem 1.25rem; scroll-margin-top: 5rem; }
+.support p { margin: .25rem 0 0; color: var(--muted); }
+.links { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.section .links a { display: inline-flex; align-items: center; min-height: 44px; padding: .35rem 0; color: var(--blue); text-decoration: underline; text-underline-offset: .2em; }
+.primary:focus-visible, .install summary:focus-visible, .links a:focus-visible { outline: 3px solid #164f9d; outline-offset: 4px; }
+@media (max-width: 760px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Public access guide only: keep routing and all app screens unchanged. */
+.section {color:#f7f4ec;}
+.section h2 {font-family:Georgia,"Times New Roman",serif;font-weight:500;}
+.section .eyebrow,.section .jobs strong,.section .links a {color:#f2d376;}
+.section .lede,.section li,.section p {color:#d1ccc1;}
+.section :is(.desktop,.field,.support,.install details) {background:#26262b;color:#f7f4ec;border-color:#43424a;box-shadow:none;}
+.section .graphic {background:#222227;}
+.section .primary {background:#d9b64a;color:#1d1d21;}
+.section {--text:#f7f4ec;--muted:#d1ccc1;--blue:#f2d376;}
+.section a.primary {background:#d9b64a;color:#1d1d21;}
+.section a.primary:hover {background:#f2d376;color:#1d1d21;}
+.primary:focus-visible,.install summary:focus-visible,.links a:focus-visible {outline-color:#f2d376;}
