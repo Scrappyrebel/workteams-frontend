@@ -1,44 +1,26 @@
-// Public pages + buying (Wendy, 2026-11-06, decided): the public
-// pages are a real sales front door, and buying starts from the
-// homepage / Plans / sign-up page. The WorkTeams landing was rebuilt
-// to the owner's approved design on 2026-10-20; this check pins the
-// pieces this pass added on top of it:
-//
-//   * Honesty: the landing's staffing section carries the temp
-//     agency's under-construction status and the December 15 line,
-//     matching the banner on the temp pages themselves (Wendy,
-//     2026-11-21: the temp agency is NOT part of the Dec 15 launch).
-//   * The buy path: each pricing card's button carries its tier to
-//     signup (?tier=<key>); signup names the picked plan + price,
-//     remembers the pick on the device, and the Plans page arms that
-//     plan's subscribe button with a plain explanation — so a buyer
-//     who chose on the homepage is one tap from checkout instead of
-//     starting over.
+// Commercial release is on hold. Verify the signed-out site does not sell
+// staffing or start a new trial, while preserving account and billing routes
+// used by existing users and any future authorized launch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
-test("landing staffing section is honest about the temp agency's status", () => {
+test("the public WorkTeams site explains the staffing and subscription holds", () => {
   const landing = read("components/LandingContent.js");
-  for (const needle of [
-    "🚧 <strong>Under construction:</strong> the temp agency is still being",
-    "It is not part of the December 15 launch",
-    "available at a later date",
-    "being built on this same app, from client requests",
-  ]) {
-    assert.ok(landing.includes(needle), `landing keeps: ${needle}`);
+  const guides = read("components/WorkTeamsPublicGuide.js");
+  assert.match(landing, /Temporary staffing is closed/);
+  assert.match(landing, /not accepting staffing bookings or applications/);
+  assert.match(guides, /not accepting staffing bookings or applications/);
+  assert.match(landing, /New subscriptions are not being offered through this website/);
+  for (const source of [landing, guides]) {
+    assert.doesNotMatch(source, /["`']\/(?:temp\/(?:book|apply)|signup|api\/.*checkout)/i);
+    assert.doesNotMatch(source, /December 15 launch|start (?:a |my )?(?:7-day )?free trial/i);
   }
-  assert.ok(
-    !landing.includes("runs on this same app") && !landing.includes("runs on\n            this same app"),
-    "the temp service is never sold as already running"
-  );
-});
-
-test("pricing buttons carry the chosen tier to signup", () => {
-  const landing = read("components/LandingContent.js");
-  assert.ok(landing.includes("href={`/signup?tier=${key}`}"), "pricing link carries the tier");
+  for (const route of ["/features", "/help", "/login", "/customer-login", "/terms", "/privacy"]) {
+    assert.ok(landing.includes('"' + route + '"'), route);
+  }
 });
 
 test("signup names and remembers the picked tier", () => {
