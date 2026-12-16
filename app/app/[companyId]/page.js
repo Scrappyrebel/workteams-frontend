@@ -159,6 +159,14 @@ export default function CompanyDashboard() {
         <EmergencyButton compact />
       </div>
 
+      <section className="panel" style={{ padding: 20, marginBottom: 18 }} aria-label="WorkTeams workspace">
+        <p className="eyebrow">YOUR WORKSPACE</p>
+        <Link href={`/app/${company.id}/workspace`} prefetch={false} className="back-link" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, fontWeight: 700 }}>
+          Open the WorkTeams workspace →
+        </Link>
+        <p style={{ margin: "0 0 4px", color: "var(--muted)" }}>Find your job, team and office tools by what you need to do.</p>
+      </section>
+
       <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
         <p className="eyebrow">{isManager ? "TODAY AT A GLANCE" : "YOUR DAY AT A GLANCE"}</p>
         {countsLoading || !counts ? (

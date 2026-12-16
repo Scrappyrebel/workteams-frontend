@@ -35,8 +35,44 @@ const guides = [
     ],
   },
   {
-    id: "staffing",
+    id: "work-orders",
     number: "03",
+    title: "Work orders and quality",
+    image: "/workteams/field-operations.webp",
+    description: "Turn a service issue into a task someone can own and follow through.",
+    steps: [
+      ["Record the issue", "Use a work order for the specific location and describe what needs to change. Add an owner and due date when you know them."],
+      ["Follow the queue", "Use priority and status to separate active work from completed requests. The crew opens assigned work from its own account."],
+      ["Verify the result", "Open the work order and review the outcome. Use the inspection record for a separate quality check where the company uses inspections."],
+    ],
+  },
+  {
+    id: "team-training",
+    number: "04",
+    title: "Team and training",
+    image: "/workteams/crew-planning.webp",
+    description: "Give people a clear starting point before their first shift.",
+    steps: [
+      ["Set up access", "A manager opens Team to review membership and the roles that fit the work. Crew members sign in with their own account."],
+      ["Open training", "Use Training to find available instruction and review what a crew member needs to learn before working independently."],
+      ["Keep work moving", "Post practical day-to-day information in the tools your company uses, and make sure new crew members know where to find their schedule and ask questions."],
+    ],
+  },
+  {
+    id: "clients-money",
+    number: "05",
+    title: "Clients, invoices and job costs",
+    image: "/workteams/cleaning-crew.webp",
+    description: "Follow a job from its agreed price to the numbers you review afterward.",
+    steps: [
+      ["Check the paperwork", "Review the agreement and service location before preparing invoices. Make sure amounts and terms reflect the work you agreed to do."],
+      ["Review the invoice", "Use Invoices to review billing records and open drafts. Client access uses its own sign-in and applies only to the information shared with that client."],
+      ["Review what the job cost", "Use Profitability and Money by Location to review the available sales and cost records. Verify hours, supplies, and any missing costs before relying on the result."],
+    ],
+  },
+  {
+    id: "staffing",
+    number: "06",
     title: "Temporary staffing",
     image: "/workteams/crew-planning.webp",
     description: "A separate workflow for temporary staffing agencies.",
@@ -162,7 +198,20 @@ const workplaceExamples = {
     ["Before the shift", "A manager updates the schedule and site instructions from a computer. Crew members use their assigned account on site to see where they’re expected and when."],
     ["After the shift", "Review recorded time and any exceptions before exporting hours. Keep a failed upload separate from a missing punch, and contact your supervisor if a record needs correction."],
   ],
+  "work-orders": [
+    ["Missed service item", "Create one follow-up order for the affected site. Leave it open until the crew completes it and the right person has reviewed the result."],
+  ],
+  "team-training": [
+    ["First week for a new hire", "Use the Team page to check their access, open Training for the relevant instruction, and have the new hire confirm they can see their own schedule."],
+  ],
+  "clients-money": [
+    ["Month-end review", "Compare billed amounts with recorded job costs by location, check for anything missing, then decide whether the next quote needs a different rate."],
+  ],
 };
+
+export function getWorkflowSlugs() {
+  return guides.filter(guide => !guide.hold).map(guide => guide.id);
+}
 
 export function getGuide(workflow) {
   return guides.find(g => g.id === workflow && !g.hold);

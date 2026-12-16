@@ -10,7 +10,7 @@ import EndShiftProof from "../../../../components/EndShiftProof";
 import { chooseAssignedShift, shiftBounds } from "../../../../lib/attendance-shifts.mjs";
 import { dateInTz } from "../../../../lib/dates";
 import { proofRequired, proofFeatureEnabled } from "../../../../lib/proof-policy";
-import { submitConfirmedPunch, UnconfirmedPunchError } from "../../../../lib/direct-punch.mjs";
+import { boundedPunchWait, submitConfirmedPunch, UnconfirmedPunchError } from "../../../../lib/direct-punch.mjs";
 import { inspectLegacyPunches, drainLegacyPunches } from "../../../../lib/legacy-punch-drain.mjs";
 import { vaultCountFor } from "../../../../lib/media-vault.mjs";
 import { DESKTOP_WEB_CHANNEL, MOBILE_APP_CHANNEL } from "../../../../lib/punch-channel.mjs";
@@ -127,12 +127,15 @@ export default function TimeClockPage() {
   const [clockInHat, setClockInHat] = useState("");
   const proofRef = useRef(null);
   const clockedOutEntryIdRef = useRef(null);
-  // Restored direct clocking (owner decision, 2026-12-11): a tap is one
-  // direct awaited POST, settled ONLY by read-back confirmation
+  // Direct clocking uses a bounded POST, with one automatic retry for a
+  // small server-time difference, settled ONLY by read-back confirmation
   // (lib/direct-punch.mjs). A tap that cannot be confirmed stays on
   // screen in failedTap — visibly failed, with its time and a Try again
   // button — and is never silently queued offline.
   const [failedTap, setFailedTap] = useState(null);
+  const [waitingForServerClock, setWaitingForServerClock] = useState(false);
+  const punchAttemptRef = useRef(null);
+  useEffect(() => () => punchAttemptRef.current?.abort(), [company?.id, member?.id]);
   // Legacy offline-outbox leftovers on THIS phone (deliver-on-upgrade
   // drain, lib/legacy-punch-drain.mjs). The restored app never adds to
   // these stores and never deletes them; it only delivers what the old
@@ -499,13 +502,10 @@ export default function TimeClockPage() {
   }
 
   // ---- Direct confirmed submission (restored baseline path) ---------------
-  // Every tap is ONE direct awaited POST through api() (bounded at 15 s),
-  // settled only by read-back confirmation (lib/direct-punch.mjs). The
-  // direct path sends NO punchId and NO tappedAt, so the routes record
-  // server receipt time, exactly as at the pre-offline baseline. The
-  // send/confirm pair below is ALSO what the legacy drain uses — with
-  // punchId/tappedAt attached — to deliver punches the old offline app
-  // left on this phone (see runLegacyDrain).
+  // New taps carry their original punch ID and time. The confirmed
+  // submission helper can resend that same tap once after clock skew.
+  // The legacy drain still calls these low-level send/confirm functions
+  // directly, with its existing behavior.
 
   async function sendPunchDirect(punch) {
     if (punch.type === "out") {
@@ -531,16 +531,24 @@ export default function TimeClockPage() {
   }
 
   // Read-back: the server's own stored row is the only confirmation.
-  async function confirmPunchDirect(punch, _postedEntry) {
+  async function confirmPunchDirect(punch, _postedEntry, { requireRead = false, detectConflict = false } = {}) {
     const sb = supabase();
     const cols = "id,company_id,member_id,clock_in,clock_out,location_id,punch_revision,locations(name)";
     const id = punch.type === "out" ? punch.entryId : punch.id;
     if (!id || !punch.tappedAt) return null;
     const { data, error } = await sb.from("time_entries").select(cols)
       .eq("id", id).eq("company_id", punch.companyId).eq("member_id", punch.memberId).maybeSingle();
+    if (requireRead && error) throw error;
     const saved = punch.type === "out" ? data?.clock_out : data?.clock_in;
-    return !error && data && saved && Date.parse(saved) === Date.parse(punch.tappedAt)
-      && (!punch.locationId || data.location_id === punch.locationId) ? data : null;
+    const matchesLocation = !punch.locationId || data?.location_id === punch.locationId;
+    const matchesTime = saved != null && Date.parse(saved) === Date.parse(punch.tappedAt);
+    if (!error && data && (requireRead || detectConflict) &&
+      (!matchesLocation || (saved != null && !matchesTime))) {
+      const conflict = new Error("The server has a record that does not match this punch. No automatic resend was made. Ask management to review the original time.");
+      conflict.code = "punch_conflict";
+      throw conflict;
+    }
+    return !error && data && matchesTime && matchesLocation ? data : null;
   }
 
   // ---- Legacy drain (deliver-on-upgrade) -----------------------------------
@@ -593,12 +601,13 @@ export default function TimeClockPage() {
   // Busy self-heal: no single action on this page may disable the buttons
   // for longer than the slowest bounded step (GPS ≤10s, request ≤15s).
   useEffect(() => {
-    if (!busy) return;
+    if (!busy || punchAttemptRef.current) return;
     const t = setTimeout(() => setBusy(false), 25000);
     return () => clearTimeout(t);
   }, [busy]);
 
   async function clockIn(original = null) {
+    if (punchAttemptRef.current) return;
     if (shiftLoading || shiftError || !myShifts.some((s) => s.location_id === locationId)) {
       alert("You must have your own assigned shift at this location today. Tap Refresh my shifts or contact management.");
       return;
@@ -609,13 +618,13 @@ export default function TimeClockPage() {
     }
     const tap = original || (failedTap?.type === "in" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), locationId };
     if (tap.locationId !== locationId) { setFailedTap({type:"in", ...tap, message:"The original location changed; contact management."}); return; }
+    const attempt = new AbortController();
+    punchAttemptRef.current = attempt;
     setBusy(true);
     setFailedTap(null);
     try {
-      // Baseline flow: GPS first (friendly client-side geofence
-      // pre-check; the server re-checks authoritatively), then ONE
-      // direct awaited POST. No punchId/tappedAt is sent, so the
-      // server stamps its own receipt time.
+      // GPS first (client pre-check; the server re-checks authoritatively).
+      // Keep the same tap and GPS observation if the time-only retry runs.
       const loc = locations.find((l) => l.id === locationId);
       const fence = geoEnforced && loc && loc.lat != null && loc.lng != null && loc.require_geofence !== false
         ? { lat: parseFloat(loc.lat), lng: parseFloat(loc.lng), radius: parseInt(loc.geofence_radius_m, 10) || 300, name: loc.name }
@@ -635,23 +644,33 @@ export default function TimeClockPage() {
       };
       const entry = await submitConfirmedPunch({
         send: () => sendPunchDirect(punch),
-        confirm: (posted) => confirmPunchDirect(punch, posted),
+        confirm: (posted, options) => confirmPunchDirect(punch, posted, options),
+        onServerTimeWait: () => setWaitingForServerClock(true),
+        signal: attempt.signal,
       });
+      setWaitingForServerClock(false);
       // Confirmed by read-back only now may the screen say clocked in.
       if (entry) setOpen({ ...entry, company_id: company.id, member_id: member.id });
-      await load();
+      await boundedPunchWait(load).catch(() => {});
     } catch (e) {
       // The tap is preserved on screen with its time — never evaporated,
       // never silently queued. Try again re-runs this same tap.
-      setFailedTap({ type: "in", ...tap, message: e.message });
+      if (!attempt.signal.aborted) setFailedTap({ type: "in", ...tap, message: e.message });
+    } finally {
+      if (punchAttemptRef.current === attempt) {
+        punchAttemptRef.current = null;
+        setWaitingForServerClock(false);
+        setBusy(false);
+      }
     }
-    setBusy(false);
   }
 
   async function clockOut(original = null) {
-    if (!open) return;
+    if (punchAttemptRef.current || !open) return;
     const tap = original || (failedTap?.type === "out" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), entryId: open.id };
     if (tap.entryId !== open.id) { setFailedTap({type:"out", ...tap, message:"The original shift changed; contact management."}); return; }
+    const attempt = new AbortController();
+    punchAttemptRef.current = attempt;
     setBusy(true);
     setLastShiftLength(null);
     setFailedTap(null);
@@ -669,8 +688,11 @@ export default function TimeClockPage() {
       };
       const entry = await submitConfirmedPunch({
         send: () => sendPunchDirect(punch),
-        confirm: (posted) => confirmPunchDirect(punch, posted),
+        confirm: (posted, options) => confirmPunchDirect(punch, posted, options),
+        onServerTimeWait: () => setWaitingForServerClock(true),
+        signal: attempt.signal,
       });
+      setWaitingForServerClock(false);
       clockedOutEntryIdRef.current = open.id;
       setOpen(null);
       if (entry?.clock_in && entry?.clock_out) {
@@ -706,13 +728,18 @@ export default function TimeClockPage() {
           setProofNotice(`Finishing time saved — confirmed, and it cannot be lost. ⚠ Your clock-out is NOT complete yet: required shift proof is still pending — ${err.message}. Finish it in the End of shift section below; the shift stays flagged here until the proof verifies.`);
         }
       }
-      await load();
+      await boundedPunchWait(load).catch(() => {});
     } catch (e) {
       // Not confirmed = not clocked out. The tap stays on screen with
       // its time and a Try again button; the shift stays open.
-      setFailedTap({ type: "out", ...tap, message: e.message });
+      if (!attempt.signal.aborted) setFailedTap({ type: "out", ...tap, message: e.message });
+    } finally {
+      if (punchAttemptRef.current === attempt) {
+        punchAttemptRef.current = null;
+        setWaitingForServerClock(false);
+        setBusy(false);
+      }
     }
-    setBusy(false);
   }
 
   // Re-run a tap that could not be confirmed. Safe to repeat: the
@@ -1012,6 +1039,9 @@ export default function TimeClockPage() {
         )}
       </section>
 
+      {waitingForServerClock && (
+        <p role="status">Waiting for the server to confirm your original tap. Keep this screen open; no need to tap again.</p>
+      )}
       {failedTap && (
         <p role="alert" style={{ fontWeight: 700, padding: 12, border: "2px solid #b3261e", background: "#fdecea", borderRadius: 8 }}>
           ⚠ Your {failedTap.type === "out" ? "clock-out" : "clock-in"} tap at {new Date(failedTap.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })} was NOT confirmed: {failedTap.message}{" "}

@@ -1,12 +1,9 @@
 import { notFound } from "next/navigation";
-import { GuidedWorkflowPage, getGuide } from "../../../components/WorkTeamsPublicGuide";
+import { GuidedWorkflowPage, getGuide, getWorkflowSlugs } from "../../../components/WorkTeamsPublicGuide";
 
 export const dynamicParams = false;
 export function generateStaticParams() {
-  return [
-    { workflow: "janitorial" },
-    { workflow: "crew-management" },
-  ];
+  return getWorkflowSlugs().map(workflow => ({ workflow }));
 }
 
 export async function generateMetadata({ params }) {
