@@ -7,6 +7,7 @@ const read = (p) => readFileSync(p, "utf8");
 // Temp Pay is intentionally outside the gate.
 
 const page = read("app/app/[companyId]/temp/page.js");
+const releaseMigration = read("supabase/114_temp_staffing_release_training_gates.sql");
 
 test("staffing release is closed in the dashboard, public pages, and API", async () => {
   const { TEMP_AGENCY_OPEN } = await import("../lib/temp-agency-release.mjs");
@@ -27,6 +28,14 @@ test("temp agency closed: board loading remains explicitly gated", () => {
     page.includes("if (j.isAgency && TEMP_AGENCY_OPEN) { loadAll(); loadConversions(); }"),
     "the board loads only when the agency is open"
   );
+});
+
+test("saved company activation cannot reopen staffing after the global hold", () => {
+  assert.match(releaseMigration, /alter column enabled set default false/);
+  assert.match(releaseMigration, /update public\.temp_agency_config set enabled = false where enabled = true/);
+  assert.ok(page.includes('.insert({ company_id: company.id, enabled: false })'));
+  assert.ok(page.includes("Wendy's release approval is required before it can open."));
+  assert.ok(!page.includes('.insert({ company_id: company.id, enabled: true })'));
 });
 
 test("temp agency closed: the closed-state fallback remains safe for rollback", () => {
