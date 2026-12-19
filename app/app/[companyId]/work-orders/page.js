@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "./WorkOrdersWorkspace.module.css";
 import FieldPractice from "../../../../components/FieldPractice";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -207,172 +208,186 @@ function CompanyWorkOrders() {
       )}
 
       {isManager && (
-        <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
-          <h3 style={{ marginTop: 0 }}>New work order</h3>
-          <form onSubmit={save} style={{ display: "grid", gap: 10, maxWidth: 520 }}>
+        <nav aria-label="Work order shortcuts" className={styles.shortcuts}>
+          <a href="#order-queue">Go to work queue</a>
+          <a href="#new-order">Create a work order</a>
+        </nav>
+      )}
+      <div className={`${styles.workspace} ${isManager ? styles.withForm : ""}`}>
+        <section className={styles.panel} id="order-queue" aria-labelledby="order-queue-title">
+          <p className={styles.kicker}>JOB TRACKING</p>
+          <h3 id="order-queue-title">{isManager ? "Work queue" : "Your work queue"}</h3>
+          <div className={styles.filters}>
             <input
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              placeholder="Title (e.g. Deep clean lobby)"
-              required
-              style={input}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search title, description, location, or assignee"
+              aria-label="Search work orders"
+              className={styles.search}
             />
-            <textarea
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="What needs to be done…"
-              rows={3}
-              style={{ ...input, resize: "vertical" }}
-            />
-            <div style={{ display: "flex", gap: 8 }}>
+            <label style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
+              Sort{" "}
               <select
-                value={form.location_id}
-                onChange={(e) => setForm({ ...form, location_id: e.target.value })}
-                style={{ ...input, flex: 1 }}
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+                aria-label="Sort work orders"
+                className={styles.sort}
               >
-                <option value="">No location</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
+                <option value="newest">Newest first</option>
+                <option value="due_date">Due date (soonest first)</option>
+                <option value="priority">Priority (highest first)</option>
               </select>
-              <select
-                value={form.priority}
-                onChange={(e) => setForm({ ...form, priority: e.target.value })}
-                style={{ ...input, flex: 1 }}
-              >
-                {Object.keys(PRIORITY_LABELS).map((p) => (
-                  <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>
-                ))}
-              </select>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <select
-                value={form.assigned_to}
-                onChange={(e) => setForm({ ...form, assigned_to: e.target.value })}
-                style={{ ...input, flex: 1 }}
-              >
-                <option value="">Unassigned</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>{m.display_name}</option>
-                ))}
-              </select>
-              <label style={{ flex: 1, fontSize: "0.9rem", color: "var(--muted)" }}>
-                Due date
-                <input
-                  type="date"
-                  value={form.due_date}
-                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
-                  style={{ ...input, marginTop: 6 }}
-                />
-              </label>
-              <label style={{ flex: 1, fontSize: "0.9rem", color: "var(--muted)" }}>
-                Price $ (if billable)
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.agreed_price}
-                  onChange={(e) => setForm({ ...form, agreed_price: e.target.value })}
-                  placeholder="0.00"
-                  style={{ ...input, marginTop: 6 }}
-                />
-              </label>
-            </div>
-            <button type="submit" disabled={saving} style={button}>
-              {saving ? "Saving…" : "Create work order"}
-            </button>
-          </form>
-        </section>
-      )}
+            </label>
+          </div>
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search title, description, location, or assignee"
-          aria-label="Search work orders"
-          style={{ ...input, flex: "1 1 240px", width: "auto" }}
-        />
-        <label style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
-          Sort{" "}
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="Sort work orders"
-            style={{ ...input, width: "auto", marginLeft: 4 }}
-          >
-            <option value="newest">Newest first</option>
-            <option value="due_date">Due date (soonest first)</option>
-            <option value="priority">Priority (highest first)</option>
-          </select>
-        </label>
-      </div>
-
-      {orders.length > 0 && (
-        <p style={{ color: "var(--muted)", margin: "0 0 12px" }}>
-          Showing {shown.length} of {orders.length} work orders.
-          {overdueCount > 0 && (
-            <strong style={{ color: "#b3261e" }}> {overdueCount} overdue.</strong>
-          )}
-        </p>
-      )}
-
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-        {["open", "in_progress", "completed", "cancelled", "all", "overdue"].map((s) => (
-          <button
-            key={s}
-            onClick={() => setFilter(s)}
-            style={{
-              ...chip,
-              background: filter === s ? "var(--brand)" : "#fff",
-              color: filter === s ? "#fff" : "var(--ink)",
-            }}
-          >
-            {s === "all" ? "All" : s === "overdue" ? "Overdue" : STATUS_LABELS[s]} (
-            {s === "overdue" ? overdueCount : counts[s]})
-          </button>
-        ))}
-      </div>
-
-      <div style={{ display: "grid", gap: 10 }}>
-        {shown.length === 0 && <p style={{ color: "var(--muted)" }}>{emptyText}</p>}
-        {shown.map((o) => (
-          <Link
-            key={o.id}
-            href={`/app/${company.id}/work-orders/${o.id}`}
-            className="portal-card"
-            style={{ minHeight: 0, padding: "16px 20px", textDecoration: "none", color: "inherit" }}
-          >
-            <span className="card-kicker">
-              {STATUS_LABELS[o.status]} • {PRIORITY_LABELS[o.priority]}
-              {o.priority === "urgent" ? " 🔥" : ""}
-              {o.source === "portal" ? " • 📩 CLIENT REQUEST" : ""}
-            </span>
-            <p style={{ margin: "6px 0 0", fontWeight: 700 }}>{o.title}</p>
-            {o.agreed_price != null && (
-              <p style={{ margin: "4px 0 0", fontWeight: 800, color: "var(--brand-deep)", fontSize: "1.05rem" }}>
-                ${Number(o.agreed_price).toFixed(2)}
-              </p>
-            )}
-            <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: "0.9rem" }}>
-              {o.locations?.name ? `${o.locations.name} • ` : ""}
-              {o.assignee_name}
-              {o.due_date ? ` • due ${o.due_date}` : ""}
+          {orders.length > 0 && (
+            <p role="status" className={styles.results}>
+              Showing {shown.length} of {orders.length} work orders.
+              {overdueCount > 0 && (
+                <strong className={styles.overdue}> {overdueCount} overdue.</strong>
+              )}
             </p>
-            {isWorkOrderOverdue(o, today) && (
-              <p style={{ margin: "4px 0 0", color: "#b3261e", fontWeight: 700, fontSize: "0.9rem" }}>
-                Overdue — {workOrderDaysOverdue(o, today)}{" "}
-                {workOrderDaysOverdue(o, today) === 1 ? "day" : "days"} past due
-              </p>
-            )}
-            {isWorkOrderDueToday(o, today) && (
-              <p style={{ margin: "4px 0 0", color: "#8a5a00", fontWeight: 700, fontSize: "0.9rem" }}>
-                Due today
-              </p>
-            )}
-            <span className="card-link">Open →</span>
-          </Link>
-        ))}
+          )}
+
+          <div className={styles.statusFilters} role="group" aria-label="Filter by order status">
+            {["open", "in_progress", "completed", "cancelled", "all", "overdue"].map((s) => (
+              <button
+                key={s}
+                onClick={() => setFilter(s)}
+                type="button"
+                aria-pressed={filter === s}
+              >
+                {s === "all" ? "All" : s === "overdue" ? "Overdue" : STATUS_LABELS[s]} (
+                {s === "overdue" ? overdueCount : counts[s]})
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "grid", gap: 10 }}>
+            {shown.length === 0 && <p className={styles.results}>{emptyText}</p>}
+            {shown.map((o) => (
+              <Link
+                key={o.id}
+                href={`/app/${company.id}/work-orders/${o.id}`}
+                className={styles.card}
+              >
+                <span className={styles.kicker}>
+                  {STATUS_LABELS[o.status]} • {PRIORITY_LABELS[o.priority]}
+                  {o.priority === "urgent" ? " 🔥" : ""}
+                  {o.source === "portal" ? " • 📩 CLIENT REQUEST" : ""}
+                </span>
+                <p style={{ margin: "6px 0 0", fontWeight: 700 }}>{o.title}</p>
+                {o.agreed_price != null && (
+                  <p className={styles.due}>
+                    ${Number(o.agreed_price).toFixed(2)}
+                  </p>
+                )}
+                <p className={styles.results}>
+                  {o.locations?.name ? `${o.locations.name} • ` : ""}
+                  {o.assignee_name}
+                  {o.due_date ? ` • due ${o.due_date}` : ""}
+                </p>
+                {isWorkOrderOverdue(o, today) && (
+                  <p className={styles.overdue}>
+                    Overdue — {workOrderDaysOverdue(o, today)}{" "}
+                    {workOrderDaysOverdue(o, today) === 1 ? "day" : "days"} past due
+                  </p>
+                )}
+                {isWorkOrderDueToday(o, today) && (
+                  <p className={styles.due}>
+                    Due today
+                  </p>
+                )}
+                <span className={styles.open}>Open →</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+        {isManager && (
+          <section className={styles.panel} id="new-order" aria-labelledby="new-order-title">
+            <p className={styles.kicker}>DISPATCH</p>
+            <h3 id="new-order-title">New work order</h3>
+            <form onSubmit={save} className={styles.form}>
+              <input
+                aria-label="Work order title"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                placeholder="Title (e.g. Deep clean lobby)"
+                required
+                style={input}
+              />
+              <textarea
+                aria-label="Work order description"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                placeholder="What needs to be done…"
+                rows={3}
+                style={{ ...input, resize: "vertical" }}
+              />
+              <div className={styles.formFields}>
+                <select
+                  aria-label="Location"
+                  value={form.location_id}
+                  onChange={(e) => setForm({ ...form, location_id: e.target.value })}
+                  style={{ ...input, flex: 1 }}
+                >
+                  <option value="">No location</option>
+                  {locations.map((l) => (
+                    <option key={l.id} value={l.id}>{l.name}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Priority"
+                  value={form.priority}
+                  onChange={(e) => setForm({ ...form, priority: e.target.value })}
+                  style={{ ...input, flex: 1 }}
+                >
+                  {Object.keys(PRIORITY_LABELS).map((p) => (
+                    <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>
+                  ))}
+                </select>
+              </div>
+              <div className={styles.formFields}>
+                <select
+                  aria-label="Assignee"
+                  value={form.assigned_to}
+                  onChange={(e) => setForm({ ...form, assigned_to: e.target.value })}
+                  style={{ ...input, flex: 1 }}
+                >
+                  <option value="">Unassigned</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>{m.display_name}</option>
+                  ))}
+                </select>
+                <label style={{ flex: 1, fontSize: "0.9rem", color: "var(--muted)" }}>
+                  Due date
+                  <input
+                    type="date"
+                    value={form.due_date}
+                    onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                    style={{ ...input, marginTop: 6 }}
+                  />
+                </label>
+                <label style={{ flex: 1, fontSize: "0.9rem", color: "var(--muted)" }}>
+                  Price $ (if billable)
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.agreed_price}
+                    onChange={(e) => setForm({ ...form, agreed_price: e.target.value })}
+                    placeholder="0.00"
+                    style={{ ...input, marginTop: 6 }}
+                  />
+                </label>
+              </div>
+              <button type="submit" disabled={saving} style={button}>
+                {saving ? "Saving…" : "Create work order"}
+              </button>
+            </form>
+          </section>
+        )}
+
       </div>
     </div>
   );
@@ -394,13 +409,4 @@ const button = {
   color: "#fff",
   fontWeight: 800,
   cursor: "pointer",
-};
-
-const chip = {
-  border: "1px solid var(--line)",
-  borderRadius: 999,
-  padding: "7px 16px",
-  fontWeight: 700,
-  cursor: "pointer",
-  fontSize: "0.85rem",
 };
