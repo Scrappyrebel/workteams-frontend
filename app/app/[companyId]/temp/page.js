@@ -218,14 +218,13 @@ function OpenTempDashboard() {
   async function enableTemp() {
     const { error } = await supabase()
       .from("temp_agency_config")
-      .insert({ company_id: company.id, enabled: true });
+      .insert({ company_id: company.id, enabled: false });
     if (error) {
       setMsg("Enable failed: " + error.message);
       return;
     }
-    setIsAgency(true);
-    setMsg("Temp staffing enabled for this company.");
-    loadAll();
+    setIsAgency(false);
+    setMsg("Staffing setup saved. Wendy's release approval is required before it can open.");
   }
 
   function skillsFor(memberId) {
@@ -447,11 +446,10 @@ function OpenTempDashboard() {
         <section className="panel" style={{ padding: 30 }}>
           <h2>Temp staffing isn't enabled for this company</h2>
           <p style={{ color: "var(--muted)" }}>
-            Turn it on to get job requests, the temp pool, per-assignment pay, and dispatch here.
-            You can enable it for both your cleaning company and your staffing company — each keeps its own rates.
+            Save the company setup for review. Staffing remains closed until Wendy approves release for this company.
           </p>
           <button className="btn-primary" style={{ padding: "10px 20px", marginTop: 12 }} onClick={enableTemp}>
-            Enable temp staffing
+            Save staffing setup
           </button>
           {msg && <p style={{ color: "var(--muted)", fontSize: 14 }}>{msg}</p>}
         </section>
