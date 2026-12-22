@@ -47,6 +47,13 @@ function csvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+// Only an explicit missing invoices relation is a setup-state error.
+// A network error, permissions denial or incomplete read is not a missing migration.
+function missingInvoiceRegister(error) {
+  return !!error && ["42P01", "PGRST205"].includes(error.code) &&
+    /\binvoices\b/i.test(error.message || "");
+}
+
 export default function InvoicesPage() {
   const { company, member, loading } = useCompany();
   const router = useRouter();
@@ -96,7 +103,7 @@ export default function InvoicesPage() {
     if (invoiceResult.error || !Array.isArray(invoiceResult.data)) {
       setInvoices([]);
       setLocations([]);
-      setReadState("failed");
+      setReadState(missingInvoiceRegister(invoiceResult.error) ? "unavailable" : "failed");
       return;
     }
     setInvoices(invoiceResult.data);
@@ -291,7 +298,9 @@ export default function InvoicesPage() {
       {readState !== "ready" ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
           {readState === "loading" ? <p role="status">Checking invoice records…</p> : <>
-            <p role="alert">Invoice records could not be verified. Totals and new invoice controls are unavailable until the records load correctly.</p>
+            <p role="alert">{readState === "unavailable"
+              ? "Invoicing turns on with the latest WorkTeams update. Totals and new invoice controls are unavailable until it is installed."
+              : "Invoice records could not be verified. Totals and new invoice controls are unavailable until the records load correctly."}</p>
             <button type="button" onClick={load}>Retry invoice records</button>
           </>}
         </section>
