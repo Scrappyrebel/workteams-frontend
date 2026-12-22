@@ -10,8 +10,8 @@ const read = (p) => readFileSync(p, "utf8");
 //   total + overdue count. The depth build is expansion-only: search,
 //   a status filter, a per-filter summary, AR aging buckets, a
 //   days-overdue figure and a CSV export, all derived on the client
-//   from those stored fields. No query, form, insert, wording or
-//   total that existed before is changed.
+//   from those stored fields. The register read now verifies an exact count; existing stored
+//   fields, insert semantics and balance calculations are preserved.
 // * Money honesty: every figure is a stored amount or the page's own
 //   balance derivation (total - amount_paid, floored at 0). Nothing
 //   invents a late fee, interest, tax or terms representation.
@@ -24,12 +24,15 @@ const read = (p) => readFileSync(p, "utf8");
 
 const PAGE = "app/app/[companyId]/invoices/page.js";
 
-test("existing load, create form and header figures are unchanged", () => {
+test("verified load preserves existing stored fields, create form and header figures", () => {
   const page = read(PAGE);
   for (const needle of [
-    '.select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid")',
+    '.select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })',
     '.eq("company_id", company.id)',
-    '.order("created_at", { ascending: false })',
+    '.order("created_at", { ascending: false }).order("id")',
+    'readVerifiedRows(() => sb.from("invoices")',
+    'readState !== "ready"',
+    'if (current !== readVersion.current) return;',
     "Create draft invoice",
     "Outstanding: {money(outstanding)}",
     "const outstanding = open.reduce((s, i) => s + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0);",
@@ -108,4 +111,19 @@ test("no writes, no reminder/recurring plumbing, no protected areas", () => {
   for (const banned of ["reminder", "recurring", "late fee", "late_fee", "interest", "time_entries", "shift_videos", "comm_book"]) {
     assert.ok(!page.toLowerCase().includes(banned), `page does not introduce ${banned}`);
   }
+});
+
+
+test("only missing invoice relation is a setup gap; permission and network errors are not", () => {
+  const page = read(PAGE);
+  const helper = page.match(/function missingInvoiceRegister\(error\) \{[\s\S]+?\n\}/)?.[0];
+  assert.ok(helper);
+  const isMissing = new Function(helper + "; return missingInvoiceRegister;")();
+  assert.equal(isMissing({code:"42P01",message:"relation invoices does not exist"}),true);
+  assert.equal(isMissing({code:"PGRST205",message:"Could not find public.invoices"}),true);
+  assert.equal(isMissing({code:"42501",message:"permission denied for table invoices"}),false);
+  assert.equal(isMissing({code:"42P01",message:"relation locations does not exist"}),false);
+  assert.equal(isMissing({message:"network error"}),false);
+  assert.equal(isMissing(null),false);
+  assert.match(page,/setReadState\(missingInvoiceRegister\(invoiceResult.error\) \? "unavailable" : "failed"\)/);
 });
