@@ -67,7 +67,7 @@ export default function SendToBooksButton({ companyId }) {
           out.updated ? `, ${out.updated} updated` : ""
         }. ${out.heldBack} record${
           out.heldBack === 1 ? "" : "s"
-        } on voided invoices were held back.`
+        } excluded from this send.`
       );
     } catch {
       setMessage("The send did not go through. Check your connection and try again.");

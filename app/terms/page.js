@@ -153,7 +153,7 @@ export default function TermsPage() {
           Ridgefront Tech LLC<br />
           29108 State Highway Y, Cabin A<br />
           Jonesburg, MO 63351<br />
-          <a href="mailto:lillybsjanitorial@gmail.com">lillybsjanitorial@gmail.com</a>
+          <a href="mailto:ridgefronttech@gmail.com">ridgefronttech@gmail.com</a>
         </p>
       </div>
 

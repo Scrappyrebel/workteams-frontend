@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {validatePublicPrices} from "../lib/public-pricing.mjs";
+import {PUBLIC_TEXT} from "../lib/public-i18n.mjs";
+import {readFileSync} from "node:fs";
+const rows=[{tier:"starter",price:"30.00"},{tier:"plus",price:150},{tier:"pro",price:225}];
+test("advertises exact current values, not example values",()=>assert.deepEqual(validatePublicPrices(rows),{starter:30,plus:150,pro:225}));
+test("missing or duplicate tier prices are unverified",()=>{for(const value of [null,[],rows.slice(0,2),[...rows,rows[0]]])assert.equal(validatePublicPrices(value),null)});
+test("malformed prices are never shown",()=>{for(const price of ["",null,true,"NaN",Infinity,0,-1,"1e5","2.0001",12.345])assert.equal(validatePublicPrices([{...rows[0],price},...rows.slice(1)]),null)});
+test("both languages display pending and unavailable states; public links wait for valid prices",()=>{for(const lang of ["en","es"]){assert.ok(PUBLIC_TEXT[lang].pricing.loadingPrice);assert.ok(PUBLIC_TEXT[lang].pricing.unavailablePrice);}const landing=readFileSync("components/LandingContent.js","utf8");assert.doesNotMatch(landing,/tier\.examplePrice/);assert.match(landing,/price !== null && <Link/);assert.match(landing,/getPublicTierPrices\(\)/)});

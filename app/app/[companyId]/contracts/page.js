@@ -37,6 +37,9 @@ function CompanyContracts(){
   const [showForm, setShowForm] = useState(false);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [bidImportBusy, setBidImportBusy] = useState(false);
+  const [bidImportError, setBidImportError] = useState("");
+  const bidImportVersion = useRef(0);
   const [amendFor, setAmendFor] = useState(null);
   const [amendForm, setAmendForm] = useState({ title: "", description: "", price_per_visit: "", visits_per_week: "", end_date: "" });
   const [amendBusy, setAmendBusy] = useState(false);
@@ -88,8 +91,61 @@ function CompanyContracts(){
     };
   }
 
+  async function importAcceptedBid(bidId) {
+    const request = ++bidImportVersion.current;
+    setBidImportError("");
+    if (!bidId) {
+      setForm(previous => ({ ...previous, bid_id: "" }));
+      setBidImportBusy(false);
+      return;
+    }
+    const bid = bids.find(x => x.id === bidId);
+    if (!bid) {
+      setBidImportError("Accepted bid could not be verified. Choose another bid or use a manual contract.");
+      return;
+    }
+    // The stored visits_per_week column is an integer. Do not silently
+    // truncate an accepted biweekly/monthly schedule to zero.
+    if (["biweekly", "monthly"].includes(bid.frequency)) {
+      setBidImportError("This bid uses a biweekly or monthly schedule that the current weekly-visits contract field cannot represent. Do not create a contract with an incorrect frequency.");
+      return;
+    }
+    setBidImportBusy(true);
+    try {
+      let perVisit;
+      const mode = bid.pricing_mode || "line_items";
+      const numeric = value => value !== "" && value != null && Number.isFinite(Number(value)) && Number(value) >= 0;
+      if (mode === "hourly" || mode === "sqft") {
+        const pair = mode === "hourly" ? [bid.hours, bid.hourly_rate] : [bid.square_footage, bid.rate_per_sqft];
+        if (!pair.every(numeric)) throw Error("The accepted bid has an unverified rate or quantity.");
+        perVisit = Number(pair[0]) * Number(pair[1]);
+      } else if (mode === "line_items") {
+        const { data: items, error, count } = await supabase().from("bid_items")
+          .select("quantity, unit_price", { count: "exact" }).eq("bid_id", bidId);
+        if (error || !Array.isArray(items) || items.length === 0 || count !== items.length || !items.every(i => numeric(i.quantity) && numeric(i.unit_price))) {
+          throw Error("The accepted bid's line-item prices could not be verified.");
+        }
+        perVisit = items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unit_price), 0);
+      } else throw Error("The accepted bid's pricing mode could not be verified.");
+      if (!Number.isFinite(perVisit) || perVisit < 0) throw Error("The accepted bid's total could not be verified.");
+      if (request !== bidImportVersion.current) return;
+      const visitsPerWeek = { weekly: 1, "2x-week": 2, "3x-week": 3, "5x-week": 5 }[bid.frequency] || "";
+      setForm(previous => ({
+        ...previous, bid_id: bidId, client_name: bid.client_name || "", location_id: bid.location_id || "",
+        scope: bid.description || "", price_per_visit: String(Math.round(perVisit * 100) / 100),
+        visits_per_week: visitsPerWeek === "" ? "" : String(visitsPerWeek),
+      }));
+      setPreview(null);
+    } catch (error) {
+      if (request === bidImportVersion.current) setBidImportError(error.message + " No bid details were imported.");
+    } finally {
+      if (request === bidImportVersion.current) setBidImportBusy(false);
+    }
+  }
+
   async function saveContract(e) {
     e.preventDefault();
+    if (bidImportBusy || bidImportError) return;
     if (!form.client_name.trim() || !form.start_date) {
       alert("Client name and start date are required.");
       return;
@@ -250,37 +306,13 @@ function CompanyContracts(){
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <form onSubmit={saveContract} style={{ display: "grid", gap: 10, maxWidth: 560 }}>
             {bids.length > 0 && (
-              <select value={form.bid_id} onChange={async (e) => {
-                const bidId = e.target.value;
-                const b = bids.find((x) => x.id === bidId);
-                if (!b) { setForm({ ...form, bid_id: "" }); return; }
-                // Pre-fill the contract from the accepted bid.
-                let perVisit = b.pricing_mode === "hourly"
-                  ? (Number(b.hours) || 0) * (Number(b.hourly_rate) || 0)
-                  : b.pricing_mode === "sqft"
-                  ? (Number(b.square_footage) || 0) * (Number(b.rate_per_sqft) || 0)
-                  : 0;
-                if (!perVisit) {
-                  // line_items (the default mode): total the bid's line items.
-                  const { data: items } = await supabase().from("bid_items")
-                    .select("quantity, unit_price").eq("bid_id", bidId);
-                  perVisit = (items || []).reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
-                }
-                const visitsPerWeek = { weekly: 1, "2x-week": 2, "3x-week": 3, "5x-week": 5, biweekly: 0.5, monthly: 0.23 }[b.frequency] || "";
-                setForm({
-                  ...form,
-                  bid_id: bidId,
-                  client_name: b.client_name || "",
-                  location_id: b.location_id || "",
-                  scope: b.description || "",
-                  price_per_visit: perVisit ? String(Math.round(perVisit * 100) / 100) : "",
-                  visits_per_week: visitsPerWeek === "" ? "" : String(visitsPerWeek),
-                });
-              }} style={input}>
+              <select value={form.bid_id} onChange={(e) => importAcceptedBid(e.target.value)} disabled={bidImportBusy} style={input}>
                 <option value="">From accepted bid… (optional)</option>
                 {bids.map((b) => <option key={b.id} value={b.id}>{b.title} — {b.client_name}</option>)}
               </select>
             )}
+            {bidImportError && <div role="alert"><p>{bidImportError}</p><button type="button" onClick={() => importAcceptedBid("")}>Clear the bid selection and enter a manual contract</button></div>}
+            {bidImportBusy && <p role="status">Checking accepted bid details…</p>}
             <div style={{ display: "flex", gap: 8 }}>
               <input required placeholder="Client name" value={form.client_name} onChange={(e) => setForm({ ...form, client_name: e.target.value })} style={{ ...input, flex: 1 }} />
               <input placeholder="Client email" type="email" value={form.client_email} onChange={(e) => setForm({ ...form, client_email: e.target.value })} style={{ ...input, flex: 1 }} />
@@ -304,8 +336,8 @@ function CompanyContracts(){
               <label style={lbl}>Yearly increase % <input type="number" min="0" step="0.1" value={form.yearly_increase_pct} onChange={(e) => setForm({ ...form, yearly_increase_pct: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={() => setPreview(buildContractText(formToContract()))} style={secondaryButton}>Preview terms</button>
-              <button type="submit" disabled={busy} style={button}>{busy ? "Saving…" : "Create contract"}</button>
+              <button type="button" disabled={bidImportBusy || Boolean(bidImportError)} onClick={() => setPreview(buildContractText(formToContract()))} style={secondaryButton}>Preview terms</button>
+              <button type="submit" disabled={busy || bidImportBusy || Boolean(bidImportError)} style={button}>{busy ? "Saving…" : "Create contract"}</button>
             </div>
           </form>
           {preview && (

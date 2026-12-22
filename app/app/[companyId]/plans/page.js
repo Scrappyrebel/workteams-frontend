@@ -47,7 +47,7 @@ export default function PlansPage() {
   const tier = billing?.tier || company?.tier || "starter";
   // A live billing relationship exists when Stripe reports one; the raw
   // Stripe subscription ID is never sent to the browser.
-  const hasSubscription = !!billing?.subscription_status && billing.subscription_status !== "none";
+  const hasSubscription = !!billing?.subscription_status && !["none", "canceled", "incomplete_expired"].includes(billing.subscription_status);
   const status = billing?.subscription_status || "none";
   // Owner exemption (Wendy, 2026-11-16): a complimentary company — the
   // product owner's own — is on the owner plan (Pro Plus). It has no
@@ -137,9 +137,10 @@ export default function PlansPage() {
     setBillingNotice("");
     try {
       const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
-      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
+      if (res.status !== "trialing" && res.status !== "active") throw new Error("Subscription state could not be verified. Reload the Plans page.");
+      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status }));
       const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
-      setBillingNotice(
+      setBillingNotice(res.status === "active" ? `Your ${TIERS[key].name} subscription is active.` :
         `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
       );
       setCardFormOpen(true);
@@ -271,7 +272,7 @@ export default function PlansPage() {
           )}
         </section>
       )}
-      {isOwner && !isComplimentary && hasSubscription && status === "active" && (
+      {isOwner && !isComplimentary && hasSubscription && (status === "active" || status === "trialing") && (
         cancelInfo?.cancelAtPeriodEnd ? (
           <p style={{ color: "var(--muted)", marginTop: 12 }}>
             Subscription ends {periodEndDate()}. You keep full access until then.

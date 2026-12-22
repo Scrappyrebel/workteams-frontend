@@ -57,6 +57,7 @@ function CompanyWorkOrder({ orderId }) {
   const [signoffName, setSignoffName] = useState("");
   const [completionNote, setCompletionNote] = useState("");
   const [cancelReason, setCancelReason] = useState("");
+  const [recordWarnings, setRecordWarnings] = useState([]);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "workorders", member?.role);
@@ -85,7 +86,7 @@ function CompanyWorkOrder({ orderId }) {
       }
       const cmts = await sb
         .from("work_order_comments")
-        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
+        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name:display_name)")
         .eq("work_order_id", orderId)
         .order("created_at", { ascending: true });
       if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
@@ -145,21 +146,29 @@ function CompanyWorkOrder({ orderId }) {
     if (patch.status && order && patch.status !== order.status) {
       const sb2 = supabase();
       const base = { orderId, companyId: company.id, actorId: member.id, fromStatus: order.status, toStatus: patch.status };
-      await recordWorkOrderEvent(sb2, { ...base, eventType: "status" });
+      const warnings = [];
+      const statusRecorded = await recordWorkOrderEvent(sb2, { ...base, eventType: "status" });
+      if (!statusRecorded) warnings.push("Status changed, but saving the status history was not confirmed.");
       if (patch.status === "completed") {
         const parts = [];
         if (signoffName.trim()) parts.push(`Signed off by ${signoffName.trim()}`);
         if (completionNote.trim()) parts.push(completionNote.trim());
         if (parts.length > 0) {
-          await recordWorkOrderEvent(sb2, { ...base, eventType: "completion", detail: parts.join(" — ") });
-          setSignoffName("");
-          setCompletionNote("");
+          const detail = parts.join(" — ");
+          const confirmed = await recordWorkOrderEvent(sb2, { ...base, eventType: "completion", detail });
+          if (confirmed) {
+            setSignoffName("");
+            setCompletionNote("");
+          } else warnings.push("Completion record not confirmed saved. Keep a copy: " + detail);
         }
       }
       if (patch.status === "cancelled" && cancelReason.trim()) {
-        await recordWorkOrderEvent(sb2, { ...base, eventType: "cancellation", detail: cancelReason.trim() });
-        setCancelReason("");
+        const detail = cancelReason.trim();
+        const confirmed = await recordWorkOrderEvent(sb2, { ...base, eventType: "cancellation", detail });
+        if (confirmed) setCancelReason("");
+        else warnings.push("Cancellation reason not confirmed saved. Keep a copy: " + detail);
       }
+      if (warnings.length) setRecordWarnings(previous => [...previous, ...warnings]);
     }
     // Fire notifications (best effort). The notify endpoint derives
     // who acted from the sign-in, so the session goes with the call.
@@ -278,6 +287,11 @@ function CompanyWorkOrder({ orderId }) {
         </section>
       )}
 
+      {recordWarnings.length > 0 && <section className="panel" role="alert" style={{ marginTop: 12 }}>
+        <h3>Work order history requires review</h3>
+        {recordWarnings.map((warning, i) => <p key={i}>{warning}</p>)}
+        <p>Check the recorded history before retrying; do not change the status just to resend a note.</p>
+      </section>}
       {/* Work order record — stored facts only (D-WT-30) */}
       {(() => {
         const completion = latestCompletionRecord(events);
@@ -438,7 +452,7 @@ function CompanyWorkOrder({ orderId }) {
                 />
               </label>
               <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "6px 0 0" }}>
-                If you fill these in, they are saved with the record when you mark this order Completed.
+                These details are recorded when you mark this order Completed. Check the completion record to confirm they were saved.
               </p>
             </div>
           )}
@@ -454,7 +468,7 @@ function CompanyWorkOrder({ orderId }) {
                 />
               </label>
               <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "6px 0 0" }}>
-                If you fill this in, it is saved with the record when you mark this order Cancelled.
+                This reason is recorded when you mark this order Cancelled. Check the cancellation record to confirm it was saved.
               </p>
             </div>
           )}

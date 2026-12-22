@@ -347,16 +347,28 @@ function CompanySupplies() {
     if (!requireClockedIn(clockedIn, "adjust inventory")) return;
     const item = items.find((i) => i.id === id);
     if (!item) return;
-    const next = Math.max(0, Number(item.quantity_on_hand) + delta);
-    const { error } = await supabase().from("supplies").update({ quantity_on_hand: next }).eq("id", id);
-    if (error) alert("Could not adjust: " + error.message);
-    else {
-      const applied = next - Number(item.quantity_on_hand);
-      if (applied !== 0) {
-        await recordMovement(id, applied > 0 ? "in" : "out", applied, next, null, null);
-      }
+    const previous = Number(item.quantity_on_hand);
+    const next = Math.max(0, previous + delta);
+    if (!Number.isFinite(previous) || !Number.isFinite(next)) {
+      alert("The current stock count is unavailable. Refresh before adjusting.");
       load();
+      return;
     }
+    if (next === previous) return;
+    // Compare against the observed count in the same database update. A
+    // second manager cannot overwrite an adjustment made since our read.
+    const { data: confirmed, error } = await supabase().from("supplies")
+      .update({ quantity_on_hand: next }).eq("company_id", company.id)
+      .eq("id", id).eq("quantity_on_hand", previous).select("id").maybeSingle();
+    if (error) {
+      alert("Stock adjustment not confirmed. Refresh and check the count before retrying.");
+    } else if (!confirmed) {
+      alert("The stock count changed or is unavailable. Refresh and review it before adjusting again.");
+    } else {
+      const applied = next - previous;
+      await recordMovement(id, applied > 0 ? "in" : "out", applied, next, null, null);
+    }
+    load();
   }
 
   async function removeItem(id, name) {
@@ -484,7 +496,7 @@ function CompanySupplies() {
     }
     const qty = parseFloat(checkoutForm.quantity) || 0;
     if (qty <= 0) {
-      alert("Quantity must be at least 1.");
+      alert("Enter a quantity greater than zero.");
       return;
     }
     const { error } = await supabase().from("supply_assignments").insert({
@@ -554,7 +566,7 @@ function CompanySupplies() {
     }
     const qty = parseFloat(requestForm.quantity) || 0;
     if (qty <= 0) {
-      alert("Quantity must be at least 1.");
+      alert("Enter a quantity greater than zero.");
       return;
     }
     setRequestSaving(true);
@@ -617,10 +629,18 @@ function CompanySupplies() {
     // stored SKU (UPC-A vs EAN-13), so compare with leading zeros off
     // as well as exactly.
     const strip = (s) => String(s || "").replace(/^0+/, "");
-    const found = items.find((i) => {
+    const exact = items.filter(i => String(i.sku || "").trim() === code);
+    const normalized = exact.length ? exact : items.filter(i => {
       const sku = String(i.sku || "").trim();
-      return sku && (sku === code || strip(sku) === strip(code));
+      return sku && strip(sku) === strip(code);
     });
+    if (normalized.length > 1) {
+      setScanItem(null);
+      setScanMiss("");
+      setScanMsg("More than one supply matches this barcode. Search by item name and stock location to select the correct item.");
+      return;
+    }
+    const found = normalized[0];
     if (found) {
       setScanItem(found);
       setScanMiss("");
@@ -674,7 +694,7 @@ function CompanySupplies() {
       <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
         <h3 style={{ marginTop: 0 }}>📷 Scan a barcode</h3>
         <p style={{ color: "var(--muted)", marginTop: 0 }}>
-          Scan the barcode on a chemical or supply and what it is comes right up.
+          Scan or enter a barcode to look for a matching SKU in your own supply register.
         </p>
         {!scanOpen ? (
           <button type="button" onClick={() => void startScan()} style={button}>Scan a barcode</button>
@@ -819,9 +839,7 @@ function CompanySupplies() {
             </select>
           </label>
           <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--muted)" }}>
-            Urgent means someone gets it there that evening. Running low means it's
-            needed within the next couple of days. Low means there's at least a week
-            of runway.
+            Urgent requests flag an immediate need; running low suggests the next couple of days, and low suggests at least a week of supply remaining. Delivery depends on manager approval and stock availability.
           </p>
           <input
             value={requestForm.note}

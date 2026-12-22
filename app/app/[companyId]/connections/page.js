@@ -58,11 +58,10 @@ export default function ConnectionsPage() {
         <div className="portal-card" style={{ minHeight: 0, padding: 22 }}>
           <span className="card-kicker">Gusto</span>
           <p style={{ ...statusBadge }}>🔜 Coming soon -- partner approval pending</p>
-          <p style={{ marginTop: 8 }}>Hand off your hour reports for payroll runs.</p>
+          <p style={{ marginTop: 8 }}>Use exported hour reports with your payroll provider.</p>
           <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
             Gusto connections need Gusto's partner approval before they can switch on, so
-            there's no connect button yet. Your Gusto payroll keeps working exactly as it
-            does today -- this will simply link up when approval lands.
+            there is no WorkTeams connection or connect button. Use your own payroll process until an integration is approved and verified.
           </p>
         </div>
         {PAYROLL_PROVIDERS.map((p) => (
@@ -105,16 +104,14 @@ export default function ConnectionsPage() {
       </p>
       <section className="panel" style={{ padding: 24 }}>
         <p className="eyebrow">RIDGEFRONT ACCOUNTING</p>
-        <p style={{ ...statusBadge }}>🟢 Available — from the makers of WorkTeams</p>
+        <p style={{ ...statusBadge }}>Separate app — connection depends on company setup</p>
         <p>
           Ridgefront Accounting is our own bookkeeping app, made by the same team
           as WorkTeams. Your books live there — income, expenses, reports, and
-          year-end numbers, in plain words — and WorkTeams invoices you send from
-          the Invoices page can go straight into it.
+          year-end numbers, in plain words. When the connection is configured for your company, recorded invoice payments from the last 45 days can be sent from WorkTeams. This is not a full invoice sync.
         </p>
         <p>
-          New to Ridgefront Accounting? It is a separate monthly subscription from
-          WorkTeams. Sign up on its own site:
+          Ridgefront Accounting is separate from WorkTeams. Visit its own site for release and subscription information:
         </p>
         <a href="https://ridgefront-accounting.pages.dev" target="_blank" rel="noopener noreferrer" style={primaryLink}>
           Open Ridgefront Accounting ↗
@@ -165,13 +162,10 @@ export default function ConnectionsPage() {
           <span className="card-kicker">Ridgefront Office</span>
           <p style={{ ...statusBadge }}>🔜 Coming soon</p>
           <p style={{ marginTop: 8 }}>
-            Documents, spreadsheets, slides, business email on your own domain,
-            calendar, and file storage under one sign-in — in plain words, with
-            only the features a small business actually uses.
+            Documents, spreadsheets, presentations and other office tools. Availability and individual features are subject to the separate Ridgefront Office release.
           </p>
           <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
-            Ridgefront Office is still being finished, so there's no sign-up yet.
-            It will be offered here when it's ready.
+            Ridgefront Office is not offered through this screen. Check its release status separately.
           </p>
         </div>
       </div>

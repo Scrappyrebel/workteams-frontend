@@ -62,9 +62,22 @@ function statusFor(stripeStatus) {
   return stripeStatus;
 }
 
-async function updateCompany(sb, companyId, patch) {
-  const { error } = await sb.from("companies").update(patch).eq("id", companyId);
+// Events from a previous subscription may arrive after a replacement.
+// Never overwrite the current company subscription with an older event.
+async function updateCompany(sb, companyId, patch, subscription) {
+  const { data, error } = await sb.from("companies").update(patch).eq("id", companyId)
+    .eq("stripe_subscription_id", subscription.id).select("id");
   if (error) throw new Error("companies update failed: " + error.message);
+  // The initial API response can be lost or the webhook can arrive before
+  // the durable attempt is committed. Retry that specific event rather
+  // than silently discarding it. Old events from unrelated attempts
+  // never update a newer subscription or hold up its webhook.
+  if (!data?.length && subscription.metadata?.billing_attempt_id) {
+    const {data:pending,error:pendingErr}=await sb.from("billing_subscription_attempts")
+      .select("attempt_id").eq("company_id",companyId)
+      .eq("attempt_id",subscription.metadata.billing_attempt_id).maybeSingle();
+    if (pendingErr || pending) throw new Error("subscription attempt not yet committed");
+  }
 }
 
 export async function POST(req) {
@@ -182,25 +195,33 @@ export async function POST(req) {
         const companyId = subscription.metadata?.company_id || session.metadata?.company_id;
         const tier = await tierForSubscription(subscription, sb, stripe);
         if (companyId && tier) {
-          await updateCompany(sb, companyId, {
+          const customerId = typeof session.customer === "string" ? session.customer : session.customer?.id;
+          // Legacy subscription sessions may complete after the in-app
+          // route replaces them. Only attach if the company still has
+          // no subscription or already names this same one. Never grant
+          // active status to a trial or terminal subscription.
+          if (!customerId || subscription.status === "canceled" || subscription.status === "incomplete_expired") break;
+          const {error} = await sb.from("companies").update({
             tier,
-            stripe_customer_id: typeof session.customer === "string" ? session.customer : session.customer?.id,
+            stripe_customer_id: customerId,
             stripe_subscription_id: subscription.id,
-            subscription_status: "active",
-          });
+            subscription_status: statusFor(subscription.status),
+          }).eq("id",companyId).eq("stripe_customer_id",customerId)
+            .or(`stripe_subscription_id.is.null,stripe_subscription_id.eq.${subscription.id}`);
+          if (error) throw new Error("checkout company update failed: " + error.message);
         } else if (companyId) {
           console.error(`stripe webhook: checkout.session.completed for company ${companyId} with unresolvable tier`);
         }
         break;
       }
       case "customer.subscription.updated": {
-        const subscription = event.data.object;
+        const subscription = await stripe.subscriptions.retrieve(event.data.object.id);
         const companyId = await companyIdFor(subscription, sb);
         if (companyId) {
           const tier = await tierForSubscription(subscription, sb, stripe);
           const patch = { subscription_status: statusFor(subscription.status) };
-          if (tier) patch.tier = tier;
-          await updateCompany(sb, companyId, patch);
+          if (tier && ['active','trialing'].includes(subscription.status)) patch.tier = tier;
+          await updateCompany(sb, companyId, patch, subscription);
         }
         break;
       }
@@ -212,7 +233,7 @@ export async function POST(req) {
             tier: "starter",
             stripe_subscription_id: null,
             subscription_status: "canceled",
-          });
+          }, subscription);
         }
         break;
       }
@@ -225,7 +246,7 @@ export async function POST(req) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
           const companyId = await companyIdFor(subscription, sb);
           if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "past_due" });
+            await updateCompany(sb, companyId, { subscription_status: statusFor(subscription.status) },subscription);
           }
         }
         break;
@@ -239,7 +260,7 @@ export async function POST(req) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
           const companyId = await companyIdFor(subscription, sb);
           if (companyId) {
-            await updateCompany(sb, companyId, { subscription_status: "active" });
+            await updateCompany(sb, companyId, { subscription_status: statusFor(subscription.status) },subscription);
           }
         }
         break;

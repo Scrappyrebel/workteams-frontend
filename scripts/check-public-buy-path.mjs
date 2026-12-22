@@ -22,18 +22,16 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 test("landing staffing section is honest about the temp agency's status", () => {
   const landing = read("components/LandingContent.js");
+  const copy = read("lib/public-i18n.mjs");
   for (const needle of [
-    "🚧 <strong>Under construction:</strong> the temp agency is still being",
-    "It is not part of the December 15 launch",
+    "the temp agency is still being built and tested",
+    "Temporary staffing remains closed",
     "available at a later date",
-    "being built on this same app, from client requests",
-  ]) {
-    assert.ok(landing.includes(needle), `landing keeps: ${needle}`);
-  }
-  assert.ok(
-    !landing.includes("runs on this same app") && !landing.includes("runs on\n            this same app"),
-    "the temp service is never sold as already running"
-  );
+    "They are not available for use yet",
+    "El servicio de personal temporal sigue cerrado",
+  ]) assert.ok(copy.includes(needle), `staffing copy keeps: ${needle}`);
+  assert.ok(landing.includes("s.constructionText"), "landing renders the closed message");
+  assert.ok(!copy.includes("runs on this same app"), "staffing not sold as running");
 });
 
 test("pricing buttons carry the chosen tier to signup", () => {

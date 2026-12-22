@@ -48,15 +48,15 @@ for (const [name, text] of Object.entries(pages)) {
   );
 }
 
-// As-found contact emails — pinned exactly, so a change is a
-// reviewed event, never a silent drift.
+// Contact-only draft correction for review: use the owner-approved Dec 1
+// Ridgefront Tech support address. Attorney-review and other legal pins remain unchanged.
 check(
-  pages.terms.includes('href="mailto:lillybsjanitorial@gmail.com"'),
-  "terms: contact email as found (lillybsjanitorial@gmail.com)"
+  pages.terms.includes('href="mailto:ridgefronttech@gmail.com"'),
+  "terms: approved contact email (ridgefronttech@gmail.com)"
 );
 check(
-  pages.privacy.includes('href="mailto:lillybsjanitorial@gmail.com"'),
-  "privacy: contact email as found (lillybsjanitorial@gmail.com)"
+  pages.privacy.includes('href="mailto:ridgefronttech@gmail.com"'),
+  "privacy: approved contact email (ridgefronttech@gmail.com)"
 );
 
 // As-found version stamps (each document amends on its own

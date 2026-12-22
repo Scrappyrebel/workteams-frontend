@@ -3,13 +3,14 @@
 import FieldPractice from "../../../../components/FieldPractice";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { getUser } from "../../../../lib/session";
 import { chicagoToday } from "../../../../lib/dates";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
+import { readSupplyRows as readVerifiedRows } from "../../../../lib/supply-register-read.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -51,7 +52,9 @@ export default function InvoicesPage() {
   const router = useRouter();
   const [invoices, setInvoices] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [unavailable, setUnavailable] = useState(false);
+  const [readState, setReadState] = useState("loading");
+  const [locationsUnavailable, setLocationsUnavailable] = useState(false);
+  const readVersion = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -75,31 +78,36 @@ export default function InvoicesPage() {
   }, [company?.timezone]);
 
   async function load() {
+    const current = ++readVersion.current;
+    setReadState("loading");
+    setLocationsUnavailable(false);
     const sb = supabase();
-    // Migration 061 creates the invoices table. Until the owner runs it,
-    // the query errors — show a calm "not switched on yet" state instead
-    // of breaking the page (the app must work before the migration).
-    const { data, error: invError } = await sb
-      .from("invoices")
-      .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if (invError) {
-      setUnavailable(true);
+    const [invoiceResult, locationResult] = await Promise.all([
+      readVerifiedRows(() => sb.from("invoices")
+        .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
+        .eq("company_id", company.id)
+        .order("created_at", { ascending: false }).order("id")),
+      readVerifiedRows(() => sb.from("locations")
+        .select("id, name, client_name, client_phone", { count: "exact" })
+        .eq("company_id", company.id)
+        .order("name").order("id")),
+    ]);
+    if (current !== readVersion.current) return;
+    if (invoiceResult.error || !Array.isArray(invoiceResult.data)) {
+      setInvoices([]);
+      setLocations([]);
+      setReadState("failed");
       return;
     }
-    setUnavailable(false);
-    setInvoices(data || []);
-    const { data: locs } = await sb
-      .from("locations")
-      .select("id, name, client_name, client_phone")
-      .eq("company_id", company.id)
-      .order("name");
-    setLocations(locs || []);
+    setInvoices(invoiceResult.data);
+    setLocations(locationResult.error || !Array.isArray(locationResult.data) ? [] : locationResult.data);
+    setLocationsUnavailable(Boolean(locationResult.error) || !Array.isArray(locationResult.data));
+    setReadState("ready");
   }
 
   useEffect(() => {
     if (!loading && company && member && isManager) load();
+    return () => { readVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company, member]);
 
@@ -116,6 +124,7 @@ export default function InvoicesPage() {
   async function createInvoice(e) {
     e.preventDefault();
     setError("");
+    if (readState !== "ready") return;
     if (!form.client_name.trim()) {
       setError("Give the invoice a client name (pick a location or type one).");
       return;
@@ -279,20 +288,18 @@ export default function InvoicesPage() {
       <SendToBooksButton companyId={company.id} />
       <FieldPractice initial="invoice" />
 
-      {unavailable ? (
+      {readState !== "ready" ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
-          <p style={{ margin: 0 }}>
-            <strong>Invoicing isn't switched on yet.</strong>
-          </p>
-          <p style={{ color: "var(--muted)", marginBottom: 0 }}>
-            Invoicing turns on with the latest WorkTeams update. Until then, this page
-            stays empty — nothing else in the app is affected.
-          </p>
+          {readState === "loading" ? <p role="status">Checking invoice records…</p> : <>
+            <p role="alert">Invoice records could not be verified. Totals and new invoice controls are unavailable until the records load correctly.</p>
+            <button type="button" onClick={load}>Retry invoice records</button>
+          </>}
         </section>
       ) : (
         <>
           <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
             <h3 style={{ marginTop: 0 }}>New invoice</h3>
+            {locationsUnavailable && <p role="status">Client locations could not be verified. Enter the client details manually, or retry the location list before choosing a site. <button type="button" onClick={load}>Retry</button></p>}
             <form onSubmit={createInvoice} style={{ display: "grid", gap: 10 }}>
               <label style={labelStyle}>
                 Client location (optional)
