@@ -123,3 +123,63 @@ test("the depth additions perform no writes and read no protected area", () => {
     "exactly one invoice delete path (the original delete-draft)",
   );
 });
+
+test("invoice detail refuses missing, truncated, duplicate or wrong-company child evidence", async () => {
+  const { readInvoiceDetail } = await import("../lib/invoice-detail-read.mjs");
+  const invoice = { id: "inv-a", company_id: "co-a", total: 100, amount_paid: 30 };
+  const child = { id: "row-a", company_id: "co-a", invoice_id: "inv-a" };
+  const calls = [];
+  function fixture(overrides = {}) {
+    const defaults = {
+      invoices: { data: invoice, error: null },
+      invoice_line_items: { data: [child], count: 1, error: null },
+      invoice_payments: { data: [{...child,id:"pay-a",amount:30}], count: 1, error: null },
+      locations: { data: [{id:"loc-a",company_id:"co-a"}], count: 1, error: null },
+      ...overrides,
+    };
+    return { from(table) {
+      const eqs = {}, orders = [];
+      const q = {
+        select(_cols, opts) { if (table !== "invoices") assert.equal(opts?.count, "exact"); return q; },
+        eq(field,value) { eqs[field]=value; return q; },
+        order(field) { orders.push(field); return q; },
+        maybeSingle() { calls.push({table,eqs});return Promise.resolve(defaults[table]); },
+        range(start) { calls.push({table,eqs,orders,start});
+          assert.equal(orders.at(-1),"id");
+          const response=defaults[table];
+          return Promise.resolve(start===0?response:{data:[],count:response.count,error:null});
+        }
+      };
+      return q;
+    }};
+  }
+  const read = (overrides) => readInvoiceDetail(fixture(overrides),"co-a","inv-a");
+  const ready=await read();
+  assert.equal(ready.state,"ready"); assert.equal(ready.payments[0].amount,30);
+  assert.ok(calls.every(c=>c.eqs.company_id==="co-a"));
+  for (const c of calls.filter(c=>c.table==="invoice_line_items"||c.table==="invoice_payments")) assert.equal(c.eqs.invoice_id,"inv-a");
+  assert.equal((await read({invoices:{data:null,error:null}})).state,"notFound");
+  assert.equal((await read({invoices:{error:{code:"PGRST205",message:"Could not find public.invoices"}}})).state,"unavailable");
+  assert.equal((await read({invoices:{error:{code:"42501",message:"permission denied"}}})).state,"failed");
+  assert.equal((await read({invoices:{data:{...invoice,company_id:"co-b"},error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{error:{message:"network fail"},data:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[child],count:2,error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[child,child],count:2,error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[{...child,company_id:"co-b"}],count:1,error:null}})).state,"failed");
+  assert.equal((await read({invoice_line_items:{error:{code:"42P01",message:"relation invoice_line_items does not exist"}}})).state,"unavailable");
+  assert.equal((await read({locations:{error:{code:"42P01",message:"relation locations does not exist"}}})).state,"failed");
+  const empty=await read({invoice_payments:{data:[],count:0,error:null}});
+  assert.equal(empty.state,"ready");assert.deepEqual(empty.payments,[]);
+});
+
+test("read state and exact company/invoice scope gate the entire actionable detail UI", () => {
+  const page=read(PAGE);
+  assert.match(page,/if \(verifiedScope !== scope \|\| readState === "loading"\)/);
+  assert.match(page,/current !== readVersion.current \|\| activeScope.current !== requestedScope/);
+  assert.match(page,/if \(!scope \|\| activeScope.current !== scope\) return/);
+  assert.match(page,/return \(\) => \{ activeScope.current = null; readVersion.current\+\+; \}/);
+  assert.match(page,/Totals and invoice actions are unavailable until verified/);
+  assert.match(page,/setEmailTo\(data.client_contact && data.client_contact.includes\("@"\) \? data.client_contact : ""\)/);
+  const gate=page.indexOf('if (readState !== "ready" || !invoice || !header)');
+  assert.ok(gate>0&&gate<page.indexOf('Send or print this invoice'));
+});

@@ -32,11 +32,11 @@ test("verified load preserves existing stored fields, create form and header fig
     '.order("created_at", { ascending: false }).order("id")',
     'readVerifiedRows(() => sb.from("invoices")',
     'readState !== "ready"',
-    'if (current !== readVersion.current) return;',
+    'if (current !== readVersion.current || activeCompany.current !== requestedCompanyId) return;',
     "Create draft invoice",
     "Outstanding: {money(outstanding)}",
     "const outstanding = open.reduce((s, i) => s + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0);",
-    "const overdue = open.filter((i) => i.due_date && i.due_date < chicagoToday(company?.timezone)).length;",
+    "const overdue = open.filter((i) => balanceOf(i) > 0 && i.due_date && i.due_date < chicagoToday(company?.timezone)).length;",
     "No invoices yet. Create the first draft above.",
     "Invoices are a financial record — owners and managers only.",
   ]) {
@@ -91,10 +91,12 @@ test("CSV export carries stored fields only, with formula-injection-safe cells",
   const page = read(PAGE);
   for (const needle of [
     "Download CSV of the invoices shown",
-    '"Invoice number", "Client", "Status", "Issue date", "Due date", "Total", "Amount paid", "Balance"',
+    '"Invoice number", "Client", "Status", "Issue date", "Due date", "Recorded invoice amount (all statuses)", "Recorded payments (all statuses)", "Outstanding (issued only)"',
     "function csvCell(value)",
+    '(inv.status === "issued" ? balanceOf(inv) : 0).toFixed(2)',
+    "shownOutstanding.toFixed(2)",
     '"workteams-invoices.csv"',
-    '"Totals for the invoices shown"',
+    '"Recorded totals (all shown statuses); outstanding is issued only"',
   ]) {
     assert.ok(page.includes(needle), `csv export adds: ${needle}`);
   }
@@ -126,4 +128,41 @@ test("only missing invoice relation is a setup gap; permission and network error
   assert.equal(isMissing({message:"network error"}),false);
   assert.equal(isMissing(null),false);
   assert.match(page,/setReadState\(missingInvoiceRegister\(invoiceResult.error\) \? "unavailable" : "failed"\)/);
+});
+
+test("CSV outstanding only counts issued balances, never draft or void face amounts", async () => {
+  const page=read(PAGE);
+  const visible=[
+    {invoice_number:1,status:"draft",total:100,amount_paid:0,client_name:"=formula"},
+    {invoice_number:2,status:"issued",total:100,amount_paid:30},
+    {invoice_number:3,status:"paid",total:100,amount_paid:100},
+    {invoice_number:4,status:"void",total:100,amount_paid:10},
+    {invoice_number:5,status:"issued",total:100,amount_paid:100},
+  ];
+  const helpers=page.slice(page.indexOf("function balanceOf"),page.indexOf("// Only an explicit missing invoices relation"));
+  const summary=page.slice(page.indexOf("const shownTotal"),page.indexOf("const countByStatus"));
+  const exportBody=page.slice(page.indexOf("  function exportCsv()"),page.indexOf("  return (\n    <div>",page.indexOf("  function exportCsv()")));
+  let captured;
+  const url={createObjectURL(blob){captured=blob;return "fake:csv";},revokeObjectURL(){}};
+  const document={createElement(){return {click(){},remove(){}};},body:{appendChild(){}}};
+  new Function("visible","STATUS_LABELS","URL","document","Blob",helpers+summary+exportBody+"\nexportCsv();")(visible,{draft:"Draft",issued:"Issued",paid:"Paid",void:"Void"},url,document,Blob);
+  const csv=await captured.text();
+  const rows=csv.trim().split("\r\n");
+  assert.match(rows[0],/"Outstanding \(issued only\)"$/);
+  assert.match(rows[1],/"100.00","0.00","0.00"$/);
+  assert.match(rows[1],/"'=formula"/);
+  assert.match(rows[2],/"100.00","30.00","70.00"$/);
+  assert.match(rows[3],/"100.00","100.00","0.00"$/);
+  assert.match(rows[4],/"100.00","10.00","0.00"$/);
+  assert.match(rows[5],/"100.00","100.00","0.00"$/);
+  assert.match(rows[6],/"500.00","240.00","70.00"$/);
+  assert.match(page,/inv.status === "issued" && inv.due_date && inv.due_date < today && balanceOf\(inv\) > 0/);
+});
+
+test("company changes cannot render an old invoice register or submit its old form", () => {
+ const page=read(PAGE);
+ assert.match(page,/if \(verifiedCompanyId && verifiedCompanyId !== company.id\) return/);
+ assert.match(page,/current !== readVersion.current \|\| activeCompany.current !== requestedCompanyId/);
+ assert.match(page,/if \(readState !== "ready" \|\| verifiedCompanyId !== company.id\) return/);
+ assert.match(page,/setForm\(\{ location_id: "", client_name: "", client_contact: ""/);
 });

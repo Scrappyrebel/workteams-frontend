@@ -62,6 +62,8 @@ export default function InvoicesPage() {
   const [readState, setReadState] = useState("loading");
   const [locationsUnavailable, setLocationsUnavailable] = useState(false);
   const readVersion = useRef(0);
+  const activeCompany = useRef(null);
+  const [verifiedCompanyId, setVerifiedCompanyId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -85,8 +87,11 @@ export default function InvoicesPage() {
   }, [company?.timezone]);
 
   async function load() {
+    if (!company?.id || activeCompany.current !== company.id) return;
+    const requestedCompanyId = company.id;
     const current = ++readVersion.current;
     setReadState("loading");
+    setVerifiedCompanyId(null);
     setLocationsUnavailable(false);
     const sb = supabase();
     const [invoiceResult, locationResult] = await Promise.all([
@@ -99,7 +104,8 @@ export default function InvoicesPage() {
         .eq("company_id", company.id)
         .order("name").order("id")),
     ]);
-    if (current !== readVersion.current) return;
+    if (current !== readVersion.current || activeCompany.current !== requestedCompanyId) return;
+    setVerifiedCompanyId(requestedCompanyId);
     if (invoiceResult.error || !Array.isArray(invoiceResult.data)) {
       setInvoices([]);
       setLocations([]);
@@ -113,8 +119,16 @@ export default function InvoicesPage() {
   }
 
   useEffect(() => {
+    setForm({ location_id: "", client_name: "", client_contact: "", issue_date: company?.timezone ? chicagoToday(company.timezone) : "", due_date: "", tax_rate: "", notes: "" });
+    setQuery("");
+    setStatusFilter("all");
+    setError("");
+  }, [company?.id]);
+
+  useEffect(() => {
+    activeCompany.current = company?.id ?? null;
     if (!loading && company && member && isManager) load();
-    return () => { readVersion.current++; };
+    return () => { activeCompany.current = null; readVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company, member]);
 
@@ -131,7 +145,7 @@ export default function InvoicesPage() {
   async function createInvoice(e) {
     e.preventDefault();
     setError("");
-    if (readState !== "ready") return;
+    if (readState !== "ready" || verifiedCompanyId !== company.id) return;
     if (!form.client_name.trim()) {
       setError("Give the invoice a client name (pick a location or type one).");
       return;
@@ -183,15 +197,17 @@ export default function InvoicesPage() {
     );
   }
 
+  if (verifiedCompanyId && verifiedCompanyId !== company.id) return <p role="status">Checking invoice records…</p>;
+
   const open = invoices.filter((i) => i.status === "issued");
   const outstanding = open.reduce((s, i) => s + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0);
-  const overdue = open.filter((i) => i.due_date && i.due_date < chicagoToday(company?.timezone)).length;
+  const overdue = open.filter((i) => balanceOf(i) > 0 && i.due_date && i.due_date < chicagoToday(company?.timezone)).length;
 
   const today = chicagoToday(company?.timezone);
   const q = query.trim().toLowerCase();
   const visible = invoices.filter((inv) => {
     if (statusFilter === "overdue") {
-      if (!(inv.status === "issued" && inv.due_date && inv.due_date < today)) return false;
+      if (!(inv.status === "issued" && inv.due_date && inv.due_date < today && balanceOf(inv) > 0)) return false;
     } else if (statusFilter === "partial") {
       if (!(inv.status === "issued" && (Number(inv.amount_paid) || 0) > 0 && balanceOf(inv) > 0)) return false;
     } else if (statusFilter !== "all" && inv.status !== statusFilter) {
@@ -209,7 +225,6 @@ export default function InvoicesPage() {
   // the same stored fields the cards display.
   const shownTotal = visible.reduce((s, i) => s + (Number(i.total) || 0), 0);
   const shownPaid = visible.reduce((s, i) => s + (Number(i.amount_paid) || 0), 0);
-  const shownBalance = visible.reduce((s, i) => s + balanceOf(i), 0);
   const shownOutstanding = visible
     .filter((i) => i.status === "issued")
     .reduce((s, i) => s + balanceOf(i), 0);
@@ -258,7 +273,7 @@ export default function InvoicesPage() {
   }
 
   function exportCsv() {
-    const header = ["Invoice number", "Client", "Status", "Issue date", "Due date", "Total", "Amount paid", "Balance"];
+    const header = ["Invoice number", "Client", "Status", "Issue date", "Due date", "Recorded invoice amount (all statuses)", "Recorded payments (all statuses)", "Outstanding (issued only)"];
     const rows = visible.map((inv) => [
       inv.invoice_number ?? "",
       inv.client_name || "",
@@ -267,9 +282,9 @@ export default function InvoicesPage() {
       inv.due_date || "",
       (Number(inv.total) || 0).toFixed(2),
       (Number(inv.amount_paid) || 0).toFixed(2),
-      balanceOf(inv).toFixed(2),
+      (inv.status === "issued" ? balanceOf(inv) : 0).toFixed(2),
     ]);
-    rows.push(["", "", "", "", "Totals for the invoices shown", shownTotal.toFixed(2), shownPaid.toFixed(2), shownBalance.toFixed(2)]);
+    rows.push(["", "", "", "", "Recorded totals (all shown statuses); outstanding is issued only", shownTotal.toFixed(2), shownPaid.toFixed(2), shownOutstanding.toFixed(2)]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -444,7 +459,7 @@ export default function InvoicesPage() {
                   Draft: {countByStatus("draft")} • Issued: {countByStatus("issued")} • Paid: {countByStatus("paid")} • Void: {countByStatus("void")}
                 </p>
                 <p style={{ margin: "4px 0" }}>
-                  Total on the invoices shown: {money(shownTotal)} • Paid so far: {money(shownPaid)} • Still outstanding on issued invoices shown: {money(shownOutstanding)}
+                  Recorded invoice amounts (all shown statuses, including drafts and voids): {money(shownTotal)} • Recorded payments (all shown statuses, not net receipts): {money(shownPaid)} • Still outstanding on issued invoices shown: {money(shownOutstanding)}
                 </p>
                 <div>
                   <button type="button" onClick={exportCsv} disabled={visible.length === 0} style={button}>
@@ -482,7 +497,7 @@ export default function InvoicesPage() {
             {visible.map((inv) => {
               const balance = Math.max(0, (Number(inv.total) || 0) - (Number(inv.amount_paid) || 0));
               const isOverdue =
-                inv.status === "issued" && inv.due_date && inv.due_date < chicagoToday(company?.timezone);
+                inv.status === "issued" && balance > 0 && inv.due_date && inv.due_date < chicagoToday(company?.timezone);
               const daysLate = isOverdue ? daysPastDue(inv.due_date, today) : 0;
               return (
                 <Link
