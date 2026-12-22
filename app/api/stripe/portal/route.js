@@ -47,13 +47,17 @@ export async function POST(req) {
     // as an owner of this company above via their own member row.
     const { data: company } = await createClient(SUPABASE_URL, SERVICE_KEY)
       .from("companies")
-      .select("stripe_customer_id")
+      .select("stripe_customer_id,stripe_subscription_id")
       .eq("id", companyId)
       .single();
     if (!company?.stripe_customer_id) {
       return NextResponse.json({ error: "No billing account yet" }, { status: 400 });
     }
 
+    if (company.stripe_subscription_id) {
+      const sub = await stripe.subscriptions.retrieve(company.stripe_subscription_id);
+      if (sub.status === "trialing") return NextResponse.json({error:"This existing billing arrangement requires support review."},{status:409});
+    }
     const APP_URL = getAppUrl();
     const session = await stripe.billingPortal.sessions.create({
       customer: company.stripe_customer_id,

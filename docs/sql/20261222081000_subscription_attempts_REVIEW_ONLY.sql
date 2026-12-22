@@ -68,7 +68,7 @@ begin
  return true;
 end $$;
 
-create function public.wt_billing_finish(p_company uuid,p_attempt uuid,p_lease uuid,p_customer text,p_subscription text,p_status text)
+create function public.wt_billing_finish(p_company uuid,p_attempt uuid,p_lease uuid,p_customer text,p_subscription text,p_status text,p_paid_invoice text)
 returns boolean language plpgsql security invoker set search_path = '' as $$
 declare a public.billing_subscription_attempts%rowtype; c public.companies%rowtype; patch public.companies%rowtype;
 begin
@@ -77,8 +77,11 @@ begin
  if not found or a.attempt_id <> p_attempt or a.lease_token is distinct from p_lease or a.lease_until <= clock_timestamp() then return false; end if;
  if c.stripe_customer_id is distinct from p_customer then return false; end if;
  if c.stripe_subscription_id is not null and c.stripe_subscription_id is distinct from a.initial_subscription_id and c.stripe_subscription_id is distinct from p_subscription then return false; end if;
+ -- Defense in depth: the service must supply a verified provider invoice
+ -- identifier before finishing a new active subscription.
+ if p_status = 'active' and (p_paid_invoice is null or p_paid_invoice !~ '^in_[A-Za-z0-9_]+$') then return false; end if;
  patch := jsonb_populate_record(null::public.companies,jsonb_build_object('tier',a.tier,'subscription_status',p_status));
- update public.companies set tier=case when p_status in ('active','trialing') then patch.tier else c.tier end,stripe_subscription_id=p_subscription,subscription_status=patch.subscription_status where id=p_company;
+ update public.companies set tier=case when p_status = 'active' then patch.tier else c.tier end,stripe_subscription_id=p_subscription,subscription_status=patch.subscription_status where id=p_company;
  delete from public.billing_subscription_attempts where company_id=p_company;
  return true;
 end $$;
@@ -93,5 +96,5 @@ begin
  update public.billing_subscription_attempts set lease_token=null,lease_until=null where company_id=p_company and attempt_id=p_attempt and lease_token=p_lease;
  return found;
 end $$;
-revoke all on function public.wt_billing_claim(uuid,text,text,text), public.wt_billing_authorize_create(uuid,uuid,uuid), public.wt_billing_save_customer(uuid,uuid,uuid,text), public.wt_billing_finish(uuid,uuid,uuid,text,text,text), public.wt_billing_release(uuid,uuid,uuid,boolean) from public, anon, authenticated;
-grant execute on function public.wt_billing_claim(uuid,text,text,text), public.wt_billing_authorize_create(uuid,uuid,uuid), public.wt_billing_save_customer(uuid,uuid,uuid,text), public.wt_billing_finish(uuid,uuid,uuid,text,text,text), public.wt_billing_release(uuid,uuid,uuid,boolean) to service_role;
+revoke all on function public.wt_billing_claim(uuid,text,text,text), public.wt_billing_authorize_create(uuid,uuid,uuid), public.wt_billing_save_customer(uuid,uuid,uuid,text), public.wt_billing_finish(uuid,uuid,uuid,text,text,text,text), public.wt_billing_release(uuid,uuid,uuid,boolean) from public, anon, authenticated;
+grant execute on function public.wt_billing_claim(uuid,text,text,text), public.wt_billing_authorize_create(uuid,uuid,uuid), public.wt_billing_save_customer(uuid,uuid,uuid,text), public.wt_billing_finish(uuid,uuid,uuid,text,text,text,text), public.wt_billing_release(uuid,uuid,uuid,boolean) to service_role;

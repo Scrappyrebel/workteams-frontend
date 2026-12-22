@@ -39,11 +39,9 @@ export default function TermsPage() {
       </div>
 
       <div style={section}>
-        <h2 style={h}>3. Free trial</h2>
+        <h2 style={h}>3. Subscriptions</h2>
         <p style={p}>
-          New subscriptions include a 7-day free trial. No payment card is required to
-          start the trial. When the 7 days end, the trial expires automatically — to keep
-          using paid features, pick a tier and complete checkout before the trial ends.
+          WorkTeams does not offer free trials. Paid features require an active subscription or an explicitly authorized complimentary plan.
           If you do not subscribe, your company returns to the default Starter access.
         </p>
       </div>

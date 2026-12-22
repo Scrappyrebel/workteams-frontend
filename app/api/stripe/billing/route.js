@@ -98,11 +98,11 @@ export async function GET(req) {
 
     const item = sub.items?.data?.[0] || null;
     const price = item?.price || null;
-    const nextCharge = !sub.cancel_at_period_end && (sub.status === "active" || sub.status === "trialing") && price
+    const nextCharge = !sub.cancel_at_period_end && sub.status === "active" && price
       ? {
           amountCents: price.unit_amount ?? null,
           currency: price.currency || "usd",
-          date: sub.status === "trialing" && sub.trial_end ? sub.trial_end : sub.current_period_end || null,
+          date: sub.current_period_end || null,
         }
       : null;
 
@@ -110,7 +110,6 @@ export async function GET(req) {
       status: sub.status,
       cancelAtPeriodEnd: !!sub.cancel_at_period_end,
       currentPeriodEnd: sub.current_period_end || null,
-      trialEnd: sub.trial_end || null,
       card: cardSummary(pm),
       nextCharge,
     });

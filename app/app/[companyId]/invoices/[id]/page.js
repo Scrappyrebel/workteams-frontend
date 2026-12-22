@@ -396,7 +396,7 @@ export default function InvoiceDetailPage() {
           </p>
           <p style={{ color: "var(--muted)", marginBottom: 0 }}>
             {readState === "unavailable"
-              ? "The latest WorkTeams update is required before invoices can be opened."
+              ? "Invoicing turns on with the latest WorkTeams update."
               : "The invoice, line items, payment history or client locations did not load completely. Totals and invoice actions are unavailable until verified."}
             <br /><button type="button" onClick={load}>Retry invoice records</button>
           </p>

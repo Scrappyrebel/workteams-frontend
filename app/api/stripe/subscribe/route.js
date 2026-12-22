@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
+import { confirmedPaidInvoice } from "../../../../lib/stripe-paid-invoice.mjs";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -17,16 +18,9 @@ function authedClient(token) {
   });
 }
 
-// POST { companyId, tier } -> { ok, tier, status, trialEnd }  (owner only)
-// In-app first purchase (Wendy, 2026-11-06; W25, 2026-11-29): the
-// subscription is created through the Stripe API and the trial starts
-// on the Plans page — the customer is never sent to hosted checkout.
-// Terms are identical to the hosted flow this replaces: 7-day trial,
-// and if no payment method is on file when the trial ends, the
-// subscription cancels (trial_settings end_behavior). Activation
-// writes the same four companies fields the webhook writes on
-// checkout.session.completed; customer.subscription.updated keeps
-// the row in sync from there, exactly as with a hosted purchase.
+// POST { companyId, tier, confirmPayment } (owner only). No free trials.
+// Prepare the billing customer without a charge when confirmPayment is absent.
+// A confirmed purchase requires a saved payment method; only active provider status with a positive paid invoice unlocks new paid access.
 const terminal = (status) => status === "canceled" || status === "incomplete_expired";
 const knownStatus = new Set(["trialing", "active", "past_due", "unpaid", "canceled", "incomplete", "incomplete_expired", "paused"]);
 const statusFor = (status) => status === "unpaid" ? "past_due" : status;
@@ -64,7 +58,7 @@ export async function POST(req) {
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, { timeout: 15_000, maxNetworkRetries: 0 });
     let body;
     try { body = await req.json(); } catch { return NextResponse.json({ error: "Bad request" }, { status: 400 }); }
-    const { companyId, tier } = body || {};
+    const { companyId, tier, confirmPayment, confirmedAmountCents } = body || {};
     if (!companyId || !["starter", "plus", "pro"].includes(tier)) {
       return NextResponse.json({ error: "Bad request" }, { status: 400 });
     }
@@ -136,28 +130,52 @@ export async function POST(req) {
       if(matches.length>1 || others.length>0) return unavailable();
       let subscription=matches[0];
       if (!subscription) {
+        // A billing account may be prepared without charging. A prior
+        // subscription, including a historical trial, is reconciled above.
+        const customer = await stripe.customers.retrieve(customerId);
+        if (!customer || customer.deleted) return unavailable();
+        const defaultMethod = customer.invoice_settings?.default_payment_method;
+        const methodId = typeof defaultMethod === "string" ? defaultMethod : defaultMethod?.id;
+        if (confirmPayment !== true || !methodId) {
+          return NextResponse.json({error:"Save a card and explicitly confirm the paid subscription before purchase.",setupRequired:!methodId,confirmationRequired:true},{status:409});
+        }
+        const price = await stripe.prices.retrieve(a.price_id);
+        if (price.active !== true || price.currency !== "usd" || price.recurring?.interval !== "month" ||
+            price.recurring?.interval_count !== 1 || !Number.isSafeInteger(confirmedAmountCents) ||
+            confirmedAmountCents <= 0 || price.unit_amount !== confirmedAmountCents) {
+          return NextResponse.json({error:"The confirmed monthly price could not be verified. Reload Plans before purchasing."},{status:409});
+        }
+        const method = await stripe.paymentMethods.retrieve(methodId);
+        if ((typeof method.customer === "string" ? method.customer : method.customer?.id) !== customerId || method.type !== "card") return unavailable();
         // Provider keys can be pruned after 24h. Never create with an
         // expired key; a positive reconciliation is still allowed.
         if (!claim.can_create || !await rpc(db,"wt_billing_authorize_create",lock)) return unavailable();
         subscription=await stripe.subscriptions.create({
           customer:customerId,
           items:[{price:a.price_id}],
-          trial_period_days:7,
-          trial_settings:{end_behavior:{missing_payment_method:"cancel"}},
+          default_payment_method:methodId,
+          payment_behavior:"error_if_incomplete",
           metadata:{company_id:companyId,tier:a.tier,billing_attempt_id:a.attempt_id},
         },{idempotencyKey:`wt-subscribe-${a.attempt_id}`});
       }
       // Re-read the authoritative current subscription before writing.
       // A lifecycle event can race even the successful creation response.
-      subscription=await stripe.subscriptions.retrieve(subscription.id);
+      const expectedSubscriptionId=subscription.id;
+      subscription=await stripe.subscriptions.retrieve(expectedSubscriptionId);
       // Do not trust a mismatched provider response or stale tier.
-      if (!knownStatus.has(subscription.status) || customerOf(subscription)!==customerId ||
+      if (subscription.id!==expectedSubscriptionId || !knownStatus.has(subscription.status) || customerOf(subscription)!==customerId ||
           priceOf(subscription)!==a.price_id || subscription.metadata?.billing_attempt_id!==a.attempt_id ||
           subscription.metadata?.company_id!==companyId) return unavailable();
-      if (!await rpc(db,"wt_billing_finish",{...lock,p_customer:customerId,p_subscription:subscription.id,p_status:statusFor(subscription.status)})) return unavailable();
       const status=statusFor(subscription.status);
-      if(status!=="active" && status!=="trialing") return NextResponse.json({error:"Subscription is not active. Check the Plans page before trying again.",status},{status:409});
-      return NextResponse.json({ok:true,tier:a.tier,status,trialEnd:subscription.trial_end || null});
+      const paidInvoice = status === "active" ? await confirmedPaidInvoice(stripe, subscription, customerId, a.price_id) : null;
+      if (status === "active" && !paidInvoice) {
+        // Keep the durable attempt. Retries reconcile this exact provider
+        // subscription rather than creating another one or granting access.
+        return NextResponse.json({error:"Payment has not been confirmed. Contact support or retry the original plan; no paid access has been granted.",status:"payment_unverified"},{status:409});
+      }
+      if (!await rpc(db,"wt_billing_finish",{...lock,p_customer:customerId,p_subscription:subscription.id,p_status:status,p_paid_invoice:paidInvoice})) return unavailable();
+      if(status!=="active") return NextResponse.json({error:"Subscription is not active. Check the Plans page before trying again.",status},{status:409});
+      return NextResponse.json({ok:true,tier:a.tier,status});
     } catch (e) {
       console.error("subscribe: billing reconciliation required",e?.type || "unknown");
       return unavailable();

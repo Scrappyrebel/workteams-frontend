@@ -29,7 +29,7 @@ jobs:
       - name: Run inventory recovery regression
         run: node --test scripts/check-supplies-item-identity.mjs
       - name: Run isolated subscription concurrency and webhook repair fixtures
-        run: node scripts/check-subscription-attempts.mjs && node scripts/check-subscription-webhook-scope.mjs
+        run: node scripts/check-subscription-attempts.mjs && node scripts/check-subscription-webhook-scope.mjs && node scripts/check-no-trial-entitlement.mjs
       - name: Run public pricing regression
         run: node --test tests/public-pricing.test.mjs
       - name: Run full production build and prebuild safeguards

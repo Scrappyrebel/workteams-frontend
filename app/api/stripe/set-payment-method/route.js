@@ -81,6 +81,10 @@ export async function POST(req) {
     if (v.error) return v.error;
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    if (v.company.stripe_subscription_id) {
+      const current = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id);
+      if (current.status === "trialing") return NextResponse.json({error:"This existing billing arrangement requires support review before card changes."},{status:409});
+    }
     let pm = await stripe.paymentMethods.retrieve(paymentMethodId);
     if (pm.customer !== v.company.stripe_customer_id) {
       pm = await stripe.paymentMethods.attach(paymentMethodId, {

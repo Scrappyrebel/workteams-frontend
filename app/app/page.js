@@ -228,7 +228,7 @@ export default function CompaniesPage() {
               )}
               {m.companies?.subscription_status && m.companies.subscription_status !== "active" && m.role !== "owner" && !m.companies?.is_complimentary && (
                 <span style={{ display: "block", color: "#92400e", fontWeight: 700, fontSize: "0.85rem", margin: "0 0 4px" }}>
-                  ⚠ Subscription {m.companies.subscription_status} — check with the owner before relying on this company.
+                  ⚠ Subscription {m.companies.subscription_status === "trialing" ? "requires billing review" : m.companies.subscription_status} — check with the owner before relying on this company.
                 </span>
               )}
               {m.companies?.is_complimentary && (

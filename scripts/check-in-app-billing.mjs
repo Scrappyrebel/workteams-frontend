@@ -17,9 +17,8 @@
 //     to the Stripe portal.
 //   * PIN REVISION (2026-11-29, W25): the first purchase is in-app
 //     too — POST /api/stripe/subscribe creates the subscription
-//     through the API on the same trial terms the hosted checkout
-//     used, and the trial starts on this page. The hosted
-//     /api/stripe/checkout route remains in place, unused by this
+//     only after card setup and explicit paid confirmation. The retired
+//     /api/stripe/checkout route cannot create purchases and is unused by this
 //     page. "subscribe" joins the owner-gated routes pinned below.
 //   * Card numbers never touch our server: the form is Stripe
 //     Elements (components/BillingCardForm.js), confirmed in the

@@ -45,20 +45,27 @@ test("signup names and remembers the picked tier", () => {
     'new URLSearchParams(window.location.search).get("tier")',
     'localStorage.setItem("workteams:chosen-tier", key)',
     "You picked <strong>{TIERS[pickedTier].name}</strong>",
-    "the Plans page will",
+    "Creating an account does not activate paid features",
   ]) {
     assert.ok(signup.includes(needle), `signup keeps: ${needle}`);
   }
 });
 
-test("plans page arms the remembered pick and clears it once subscribed", () => {
+test("plans page remembers the pick without pre-arming payment consent and clears it once subscribed", () => {
   const page = read("app/app/[companyId]/plans/page.js");
   for (const needle of [
     'localStorage.getItem("workteams:chosen-tier")',
     'localStorage.removeItem("workteams:chosen-tier")',
-    "setConfirmKey(key)",
+    "Never pre-arm the explicit paid-purchase confirmation.",
     "You picked <strong>{TIERS[homePick].name}</strong> on the home page",
   ]) {
     assert.ok(page.includes(needle), `plans keeps: ${needle}`);
   }
+});
+
+test("a remembered plan cannot automatically arm paid confirmation", () => {
+  const page = read("app/app/[companyId]/plans/page.js");
+  const pick = page.slice(page.indexOf('const key = localStorage.getItem'), page.indexOf('// eslint-disable-next-line react-hooks/exhaustive-deps'));
+  assert.ok(!pick.includes("setConfirmKey"));
+  assert.ok(page.includes("confirmPayment: true, confirmedAmountCents:"));
 });
