@@ -50,13 +50,16 @@ const PAGE = "app/app/[companyId]/bids/page.js";
 const DETAIL = "app/app/[companyId]/bids/[id]/page.js";
 const TODAY = "2026-11-03";
 
-test("existing load selects, create payload, filters and wording are unchanged", () => {
+test("complete read selectors, create payload, filters and wording remain pinned", () => {
   const page = read(PAGE);
   for (const needle of [
-    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")',
-    '.from("bid_items").select("bid_id, quantity, unit_price")',
+    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)", { count: "exact" })',
+    '.select("id, bid_id, quantity, unit_price", { count: "exact" })',
     '.eq("company_id", company.id)',
-    '.order("created_at", { ascending: false })',
+    '.order("created_at", { ascending: false }).order("id")',
+    'readVerifiedRows(() => sb.from("locations")',
+    'readVerifiedRows(() => sb.from("rate_areas")',
+    '!allowedIds.has(it.bid_id) || itemIds.has(it.id)',
     'status: "draft"',
     'pricing_mode: pm',
     'canUseWithRole(company?.effectiveTier || company?.tier, "bidding", member?.role)',
