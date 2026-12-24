@@ -8,6 +8,7 @@ import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { chicagoToday } from "../../../../lib/dates";
+import { loadWorkOrderRegister } from "../../../../lib/work-order-register-read.mjs";
 import {
   isWorkOrderOverdue,
   isWorkOrderDueToday,
@@ -16,6 +17,8 @@ import {
   countOverdueWorkOrders,
   searchWorkOrders,
   sortWorkOrders,
+  validWorkOrderDate,
+  workOrderPriceLabel,
 } from "../../../../lib/work-order-list.mjs";
 
 const emptyForm = {
@@ -68,40 +71,11 @@ function CompanyWorkOrders() {
     const current = ++request.current;
     setReadState("loading");
     try {
-      const sb = supabase();
-      let q = sb
-        .from("work_orders")
-        .select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")
-        .eq("company_id", company.id)
-        .order("created_at", { ascending: false });
-      // Employees only see their own assigned work orders.
-      if (!isManager) q = q.eq("assigned_to", member.id);
-      const { data, error } = await q;
-      if (error || !Array.isArray(data)) throw new Error("Work orders unavailable");
-      const rows = data;
-      const ids = [...new Set(rows.map((r) => r.assigned_to).filter(Boolean))];
-      let names = {};
-      if (ids.length > 0) {
-        const result = await sb.from("team_directory").select("id, display_name").in("id", ids);
-        if (result.error || !Array.isArray(result.data)) throw new Error("Assignees unavailable");
-        for (const m of result.data) names[m.id] = m.display_name;
-      }
-      let nextLocations = [], nextMembers = [];
-      if (isManager) {
-        const [locs, ms] = await Promise.all([
-          sb.from("locations").select("id, name").eq("company_id", company.id).order("name"),
-          sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name"),
-        ]);
-        if (locs.error || ms.error || !Array.isArray(locs.data) || !Array.isArray(ms.data)) {
-          throw new Error("Work order supporting records unavailable");
-        }
-        nextLocations = locs.data;
-        nextMembers = ms.data;
-      }
+      const result = await loadWorkOrderRegister(supabase(), company.id, member.id, isManager);
       if (current !== request.current) return;
-      setOrders(rows.map((r) => ({ ...r, assignee_name: r.assigned_to ? names[r.assigned_to] || "Assigned team member" : "Unassigned" })));
-      setLocations(nextLocations);
-      setMembers(nextMembers);
+      setOrders(result.orders);
+      setLocations(result.locations);
+      setMembers(result.members);
       setReadState("ready");
     } catch {
       if (current === request.current) setReadState("failed");
@@ -167,15 +141,16 @@ function CompanyWorkOrders() {
   }
 
   if (readState === "loading") return <p role="status">Loading work orders…</p>;
-  if (readState === "failed") return <div role="alert">Work orders or supporting records could not load. <button type="button" onClick={load}>Retry</button></div>;
+  if (readState === "failed") return <div role="alert">Complete work orders or supporting records could not be verified. <button type="button" onClick={load}>Retry</button></div>;
 
-  // Depth (D-WT-29): triage derived on the client from the rows the
-  // load above already returned — no query, insert, or save changes.
+  // Triage is derived from the complete, verified register above.
   // "today" is the company's own day (the invoices pages' pattern), so
   // an overdue flag turns over at the company's midnight, not UTC's.
   const today = chicagoToday(company?.timezone);
   const counts = countWorkOrdersByStatus(orders);
   const overdueCount = countOverdueWorkOrders(orders, today);
+  const datesNeedReview = orders.filter(o => o.due_date != null && !validWorkOrderDate(o.due_date)).length;
+  const statusesNeedReview = counts.all - counts.open - counts.in_progress - counts.completed - counts.cancelled;
   const byFilter =
     filter === "all"
       ? orders
@@ -192,7 +167,9 @@ function CompanyWorkOrders() {
       : query.trim()
         ? `No work orders match "${query.trim()}".`
         : filter === "overdue"
-          ? "No overdue work orders."
+          ? (datesNeedReview || statusesNeedReview || !validWorkOrderDate(today)
+              ? "Overdue status needs review; a date or status could not be verified."
+              : "No overdue work orders.")
           : filter === "all"
             ? "No work orders here."
             : `No ${STATUS_LABELS[filter].toLowerCase()} work orders.`;
@@ -316,6 +293,11 @@ function CompanyWorkOrders() {
           )}
         </p>
       )}
+      {(datesNeedReview > 0 || statusesNeedReview > 0 || !validWorkOrderDate(today)) && (
+        <p role="status" style={{ color: "#8a5a00" }}>
+          Some dates or work-order statuses need review. Overdue and status counts include only verified classifications.
+        </p>
+      )}
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
         {["open", "in_progress", "completed", "cancelled", "all", "overdue"].map((s) => (
@@ -344,20 +326,21 @@ function CompanyWorkOrders() {
             style={{ minHeight: 0, padding: "16px 20px", textDecoration: "none", color: "inherit" }}
           >
             <span className="card-kicker">
-              {STATUS_LABELS[o.status]} • {PRIORITY_LABELS[o.priority]}
+              {Object.hasOwn(STATUS_LABELS, o.status) ? STATUS_LABELS[o.status] : "Status needs review"} • {Object.hasOwn(PRIORITY_LABELS, o.priority) ? PRIORITY_LABELS[o.priority] : "Priority needs review"}
               {o.priority === "urgent" ? " 🔥" : ""}
               {o.source === "portal" ? " • 📩 CLIENT REQUEST" : ""}
             </span>
             <p style={{ margin: "6px 0 0", fontWeight: 700 }}>{o.title}</p>
             {o.agreed_price != null && (
               <p style={{ margin: "4px 0 0", fontWeight: 800, color: "var(--brand-deep)", fontSize: "1.05rem" }}>
-                ${Number(o.agreed_price).toFixed(2)}
+                {workOrderPriceLabel(o.agreed_price)}
               </p>
             )}
             <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: "0.9rem" }}>
               {o.locations?.name ? `${o.locations.name} • ` : ""}
               {o.assignee_name}
-              {o.due_date ? ` • due ${o.due_date}` : ""}
+              {o.due_date != null && !validWorkOrderDate(o.due_date) ? " • Due date needs review" : ""}
+              {validWorkOrderDate(o.due_date) ? ` • due ${o.due_date}` : ""}
             </p>
             {isWorkOrderOverdue(o, today) && (
               <p style={{ margin: "4px 0 0", color: "#b3261e", fontWeight: 700, fontSize: "0.9rem" }}>

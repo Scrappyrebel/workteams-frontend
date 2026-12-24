@@ -34,13 +34,17 @@ const read = (p) => readFileSync(p, "utf8");
 const PAGE = "app/app/[companyId]/work-orders/page.js";
 const TODAY = "2026-11-02";
 
-test("existing load, create form, clock-in gate and notify path are unchanged", () => {
+test("counted read preserves scope, and create form, clock-in gate and notify path are unchanged", () => {
   const page = read(PAGE);
+  const reader = read("lib/work-order-register-read.mjs");
   for (const needle of [
-    '.select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")',
-    '.eq("company_id", company.id)',
-    '.order("created_at", { ascending: false })',
-    'if (!isManager) q = q.eq("assigned_to", member.id);',
+    '.select("id, company_id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)", { count: "exact" })',
+    '.eq("company_id", companyId)',
+    '.order("created_at", { ascending: false }).order("id")',
+    'if (!isManager) q = q.eq("assigned_to", memberId);',
+  ]) assert.ok(reader.includes(needle), `work order read keeps: ${needle}`);
+  for (const needle of [
+    "loadWorkOrderRegister(supabase(), company.id, member.id, isManager)",
     'if (!requireClockedIn(clockedIn, "create a work order")) return;',
     "Price $ (if billable)",
     "Create work order",
@@ -51,7 +55,7 @@ test("existing load, create form, clock-in gate and notify path are unchanged", 
     'Authorization: `Bearer ${session.access_token}`',
     "Showing work orders assigned to you.",
     '{o.source === "portal" ? " • 📩 CLIENT REQUEST" : ""}',
-    '{o.due_date ? ` • due ${o.due_date}` : ""}',
+    '{validWorkOrderDate(o.due_date) ? ` • due ${o.due_date}` : ""}',
   ]) {
     assert.ok(page.includes(needle), `work orders page keeps: ${needle}`);
   }
