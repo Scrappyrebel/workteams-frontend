@@ -1,3 +1,4 @@
+import "./check-location-read-privacy.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -78,7 +79,7 @@ test("money and bids are queried only for managers, on the invoicing basis", () 
   assert.ok(block.indexOf('from("bids")') > gate, "bids read sits inside the manager gate");
   assert.ok(block.indexOf('from("invoices")') > gate, "invoices read sits inside the manager gate");
   assert.ok(block.includes('.in("status", ["issued", "paid"])'), "invoice figures count issued/paid only");
-  assert.ok(block.includes("Number(i.amount_paid)"), "still-owed derives from stored amount_paid");
+  assert.ok(block.includes("moneyCents(i.amount_paid)"), "still-owed derives from stored amount_paid");
 });
 
 test("search filters displayed cards by stored fields only", () => {

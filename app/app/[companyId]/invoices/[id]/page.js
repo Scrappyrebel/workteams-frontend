@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
 import { getUser } from "../../../../../lib/session";
 import { chicagoToday } from "../../../../../lib/dates";
+import { readInvoiceDetail } from "../../../../../lib/invoice-detail-read.mjs";
+import { invoiceCents, formatInvoiceCents, sumInvoiceCents, invoiceBalanceCents } from "../../../../../lib/invoice-read-evidence.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -18,8 +20,7 @@ const STATUS_LABELS = {
 const METHODS = ["", "Cash", "Card", "Check", "Bank transfer", "Other"];
 
 function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
+  return `$${formatInvoiceCents(invoiceCents(n))}`;
 }
 
 function dollarsToNumber(s) {
@@ -30,6 +31,12 @@ function dollarsToNumber(s) {
 }
 
 export default function InvoiceDetailPage() {
+  const { company, member, loading } = useCompany();
+  const params = useParams();
+  const key = JSON.stringify([company?.id, member?.user_id, member?.role, params.id, loading]);
+  return <InvoiceDetailContent key={key} />;
+}
+function InvoiceDetailContent() {
   const params = useParams();
   const router = useRouter();
   const invoiceId = params.id;
@@ -38,8 +45,10 @@ export default function InvoiceDetailPage() {
   const [items, setItems] = useState([]);
   const [payments, setPayments] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [unavailable, setUnavailable] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+  const [readState, setReadState] = useState("loading");
+  const [verifiedScope, setVerifiedScope] = useState(null);
+  const readVersion = useRef(0);
+  const activeScope = useRef(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -54,30 +63,33 @@ export default function InvoiceDetailPage() {
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const isDraft = invoice?.status === "draft";
-  const balance = invoice ? Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0)) : 0;
+  const balance = invoice ? invoiceBalanceCents(invoice) / 100 : 0;
+
+  const scope = company?.id && invoiceId ? JSON.stringify([company.id, invoiceId]) : null;
 
   async function load() {
-    const sb = supabase();
-    const { data, error: invError } = await sb
-      .from("invoices")
-      .select("*")
-      .eq("id", invoiceId)
-      .eq("company_id", company.id)
-      .single();
-    if (invError) {
-      // A missing table (migration 061 not run yet) reads the same as a
-      // load failure from here; show the calm state, never a crash.
-      setUnavailable(true);
+    if (!scope || activeScope.current !== scope) return;
+    if (!isManager) return;
+    const current = ++readVersion.current;
+    const requestedScope = scope;
+    setReadState("loading");
+    setVerifiedScope(null);
+    const result = await readInvoiceDetail(supabase(), company.id, invoiceId);
+    if (current !== readVersion.current || activeScope.current !== requestedScope) return;
+    setVerifiedScope(requestedScope);
+    if (result.state !== "ready") {
+      setInvoice(null);
+      setHeader(null);
+      setItems([]);
+      setPayments([]);
+      setLocations([]);
+      setEmailTo("");
+      setReadState(result.state);
       return;
     }
-    if (!data) {
-      setNotFound(true);
-      return;
-    }
+    const data = result.invoice;
     setInvoice(data);
-    if (data.client_contact && data.client_contact.includes("@")) {
-      setEmailTo(data.client_contact);
-    }
+    setEmailTo(data.client_contact && data.client_contact.includes("@") ? data.client_contact : "");
     setHeader({
       location_id: data.location_id || "",
       client_name: data.client_name || "",
@@ -87,20 +99,27 @@ export default function InvoiceDetailPage() {
       tax_rate: data.tax_rate != null ? String(data.tax_rate) : "",
       notes: data.notes || "",
     });
-    const [{ data: itemRows }, { data: payRows }, { data: locs }] = await Promise.all([
-      sb.from("invoice_line_items").select("*").eq("company_id", company.id).eq("invoice_id", invoiceId).order("sort_order").order("created_at"),
-      sb.from("invoice_payments").select("*").eq("company_id", company.id).eq("invoice_id", invoiceId).order("payment_date", { ascending: false }).order("created_at", { ascending: false }),
-      sb.from("locations").select("id, name, client_name, client_phone").eq("company_id", company.id).order("name"),
-    ]);
-    setItems(itemRows || []);
-    setPayments(payRows || []);
-    setLocations(locs || []);
+    setItems(result.items);
+    setPayments(result.payments);
+    setLocations(result.locations);
+    setReadState("ready");
   }
 
   useEffect(() => {
-    if (!loading && company && member && isManager) load();
+    setError("");
+    setSentMsg("");
+    setItemForm({ description: "", quantity: "1", unit_price: "" });
+    setPayForm({ amount: "", payment_date: company?.timezone ? chicagoToday(company.timezone) : "", method: "", reference: "", note: "" });
+    setVoidPayment({ id: null, reason: "" });
+    setVoidInvoice({ open: false, reason: "" });
+  }, [scope]);
+
+  useEffect(() => {
+    activeScope.current = scope;
+    if (!loading && company && member && isManager && invoiceId) load();
+    return () => { activeScope.current = null; readVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
+  }, [loading, company, member, invoiceId, scope]);
 
   useEffect(() => {
     if (company?.timezone && !payForm.payment_date) {
@@ -372,24 +391,28 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (unavailable) {
+  if (verifiedScope !== scope || readState === "loading") return <p role="status">Checking invoice and payment records…</p>;
+
+  if (readState === "unavailable" || readState === "failed") {
     return (
       <div>
         <Link href={`/app/${company.id}/invoices`} className="back-link">← Back to invoices</Link>
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
           <p style={{ margin: 0 }}>
-            <strong>Invoicing isn't switched on yet.</strong>
+            <strong>{readState === "unavailable" ? "Invoicing isn't switched on yet." : "Invoice records could not be verified."}</strong>
           </p>
           <p style={{ color: "var(--muted)", marginBottom: 0 }}>
-            Invoicing turns on with the latest WorkTeams update. Until then, invoices
-            can't be opened — nothing else in the app is affected.
+            {readState === "unavailable"
+              ? "Invoicing turns on with the latest WorkTeams update."
+              : "The invoice, line items, payment history or client locations did not load completely. Totals and invoice actions are unavailable until verified."}
+            <br /><button type="button" onClick={load}>Retry invoice records</button>
           </p>
         </section>
       </div>
     );
   }
 
-  if (notFound) {
+  if (readState === "notFound") {
     return (
       <div>
         <Link href={`/app/${company.id}/invoices`} className="back-link">← Back to invoices</Link>
@@ -398,7 +421,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (!invoice || !header) return <p>Loading…</p>;
+  if (readState !== "ready" || !invoice || !header) return <p>Checking invoice records…</p>;
 
   const activePayments = payments.filter((p) => !p.voided_at);
 
@@ -409,6 +432,7 @@ export default function InvoiceDetailPage() {
   // already performs. Nothing here writes or recomputes an amount.
   const isOverdue =
     invoice.status === "issued" &&
+    balance > 0 &&
     invoice.due_date &&
     invoice.due_date < chicagoToday(company?.timezone);
   const siteLocation =
@@ -577,7 +601,7 @@ export default function InvoiceDetailPage() {
         )}
         <div style={{ borderTop: "1px solid var(--line)", marginTop: 14, paddingTop: 10, display: "grid", gap: 4, justifyItems: "end" }}>
           <span>Subtotal: <strong>{money(invoice.subtotal)}</strong></span>
-          <span>Tax ({Number(invoice.tax_rate) || 0}%): <strong>{money(invoice.tax_amount)}</strong></span>
+          <span>Tax ({Number(invoice.tax_rate)}%): <strong>{money(invoice.tax_amount)}</strong></span>
           <span style={{ fontSize: "1.1rem" }}>Total: <strong>{money(invoice.total)}</strong></span>
           {invoice.status !== "draft" && (
             <>
@@ -702,7 +726,7 @@ export default function InvoiceDetailPage() {
           </div>
           {activePayments.length > 0 && (
             <p style={{ fontWeight: 800, marginTop: 12, marginBottom: 0 }}>
-              Total paid: {money(activePayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))}
+              Total paid: ${formatInvoiceCents(sumInvoiceCents(activePayments, p => invoiceCents(p.amount)))}
             </p>
           )}
         </section>

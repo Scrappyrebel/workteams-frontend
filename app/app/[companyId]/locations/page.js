@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { isManagerRole, isSupervisorRole } from "../../../../lib/roles";
 import { chicagoToday, chicagoDaysAgo } from "../../../../lib/dates";
 import { validateLocationGeofence } from "../../../../lib/location-geofence-validation.mjs";
+import { readSupplyRows as readVerifiedRows, missingSupplyReadColumn } from "../../../../lib/supply-register-read.mjs";
 
 const emptyForm = { name: "", address: "", client_name: "", client_phone: "", notes: "", lat: "", lng: "", geofence_radius_m: 100, require_geofence: true, require_walkthrough_video: true, require_book_photo: true, employee_clock_mode: "mobile_app", rate_area_id: "" };
+
+function moneyCents(value) {
+  if (typeof value !== "string" && typeof value !== "number") throw new Error("Unverified invoice amount");
+  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  if (!m) throw new Error("Unverified invoice amount");
+  const cents = Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) throw new Error("Unverified invoice amount");
+  return cents;
+}
 
 async function geocodeAddress(address) {
   const url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(address);
@@ -21,6 +31,15 @@ async function geocodeAddress(address) {
 
 export default function LocationsPage() {
   const { company, member, loading } = useCompany();
+  // Unmount the previous viewer's local page state, including any old
+  // form/verification display, without changing verification or save logic.
+  const key = JSON.stringify([company?.id, member?.user_id, member?.role,
+    company?.effectiveTier || company?.tier, company?.timezone, loading]);
+  return <LocationsContent key={key} />;
+}
+
+function LocationsContent() {
+  const { company, member, loading } = useCompany();
   const [locations, setLocations] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
@@ -28,6 +47,11 @@ export default function LocationsPage() {
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [loadedScope, setLoadedScope] = useState(null);
+  const [errorScope, setErrorScope] = useState(null);
+  const activeScope = useRef(null);
+  const readVersion = useRef(0);
+  const activityVersion = useRef(0);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [verifyStart, setVerifyStart] = useState(() => chicagoDaysAgo(7));
   const [verifyEnd, setVerifyEnd] = useState(() => chicagoToday());
@@ -67,42 +91,79 @@ export default function LocationsPage() {
   const ratesAllowed = canUseWithRole(company?.effectiveTier || company?.tier, "bidding", member?.role);
   const [geoBusy, setGeoBusy] = useState(false);
 
-  async function load() {
-    const sb = supabase();
-    const { data, error: locError } = await sb
-      .from("locations")
-      .select("*")
-      .eq("company_id", company.id)
-      .order("name");
-    if (locError) {
-      setLoadError("Could not load locations: " + locError.message);
-      setLoaded(true);
-      return;
+  // A report/list snapshot belongs to exactly one viewer, company and role.
+  // Scope identity changes even if the user leaves and later returns.
+  const scopeKey = !loading && company && canView && member?.user_id
+    ? JSON.stringify([company.id, member.user_id, member.role, ratesAllowed, company.timezone]) : null;
+  if (activeScope.current?.key !== scopeKey) activeScope.current = scopeKey ? { key: scopeKey } : null;
+  const scope = activeScope.current;
+
+  async function scopedRows(query, locationId = null, stillCurrent = () => activeScope.current === scope) {
+    const result = await readVerifiedRows(() => {
+      if (!stillCurrent()) throw new Error("Location read no longer current");
+      return query();
+    });
+    if (result.error || !Array.isArray(result.data) || result.data.some(r =>
+        r.company_id !== company.id || (locationId !== null && r.location_id !== locationId))) {
+      throw new Error("Location records could not be verified");
     }
-    // Sensitive access details live in location_private (managers only).
-    const { data: priv } = await sb
-      .from("location_private")
-      .select("location_id, client_phone, notes")
-      .eq("company_id", company.id);
-    const privByLoc = {};
-    for (const p of priv || []) privByLoc[p.location_id] = p;
-    setLocations((data || []).map((l) => ({
-      ...l,
-      client_phone: privByLoc[l.id]?.client_phone || "",
-      notes: privByLoc[l.id]?.notes || "",
-    })));
-    setLoaded(true);
-    setLoadError("");
-    if (ratesAllowed && canManage) {
-      const { data: ra } = await sb.from("rate_areas").select("id, name").eq("company_id", company.id).order("name");
-      setRateAreas(ra || []);
+    return result.data;
+  }
+
+  async function load() {
+    if (!scope || activeScope.current !== scope) return;
+    const version = ++readVersion.current;
+    const current = () => activeScope.current === scope && readVersion.current === version;
+    setLoaded(false); setLoadedScope(null); setLoadError(""); setErrorScope(null);
+    activityVersion.current++;
+    setActivityOpen(null); setActivityByLoc({});
+    try {
+      const sb = supabase();
+      const data = await scopedRows(() => sb.from("locations")
+        .select("id, company_id, name, address, client_name, lat, lng, geofence_radius_m, require_geofence, require_walkthrough_video, require_book_photo, employee_clock_mode, rate_area_id", { count: "exact" }).eq("company_id", company.id).order("name").order("id"), null, current);
+      if (!current()) return;
+      const privByLoc = Object.create(null);
+      const locIds = new Set(data.map(l => l.id));
+      // Managers alone may request or render private client contact/access
+      // details. A failed read cannot masquerade as blank editable notes.
+      if (canManage) {
+        const priv = await scopedRows(() => sb.from("location_private")
+          .select("id:location_id, location_id, company_id, client_phone, notes", { count: "exact" })
+          .eq("company_id", company.id).order("location_id"), null, current);
+        for (const p of priv) {
+          if (p.id !== p.location_id || !locIds.has(p.location_id)) throw new Error("Unverified private site row");
+          privByLoc[p.location_id] = p;
+        }
+      }
+      if (!current()) return;
+      const ra = ratesAllowed && canManage ? await scopedRows(() => sb.from("rate_areas")
+        .select("id, name, company_id", { count: "exact" })
+        .eq("company_id", company.id).order("name").order("id"), null, current) : [];
+      if (!current()) return;
+      setLocations(data.map(l => ({
+        ...l,
+        client_phone: canManage ? privByLoc[l.id]?.client_phone || "" : "",
+        notes: canManage ? privByLoc[l.id]?.notes || "" : "",
+      })));
+      setRateAreas(ra);
+      setLoadedScope(scope);
+      setLoaded(true);
+    } catch {
+      if (!current()) return;
+      setLocations([]); setRateAreas([]);
+      setLoadedScope(null); setErrorScope(scope);
+      setLoadError("Location records couldn't be verified. Retry before viewing or editing.");
+      setLoaded(true);
     }
   }
 
   useEffect(() => {
-    if (!loading && company) load();
+    // An old location edit cannot carry private values into a new viewer's form.
+    setForm(emptyForm); setEditing(null); setConfirmDelete(null); setSearch("");
+    if (scope) load();
+    return () => { readVersion.current++; activityVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company]);
+  }, [scope]);
 
   async function save(e) {
     e.preventDefault();
@@ -172,82 +233,112 @@ export default function LocationsPage() {
     setBusy(false);
   }
 
-  // --- Site activity (depth D-WT-18) -----------------------------------
-  // Everything below reads rows the app already stores, keyed by
-  // location_id and scoped to this company, under the caller's own
-  // session. Every read is fail-soft: if one fails, that section simply
-  // does not render and the card stays exactly as it has always been.
-  // Money and bid reads run only for managers (owner/admin) — the same
-  // roles those tables' own access rules already restrict them to.
-  // This block adds no writes of any kind.
+  // --- Site activity: read-only, scoped and refreshable -----------------
   async function loadActivity(locId) {
-    if (activityByLoc[locId]) return;
-    const sb = supabase();
-    const out = {};
-    const today = chicagoToday(company?.timezone);
-    // Upcoming shifts at this site, soonest first.
-    const shiftCols = "id, member_id, shift_date, start_time, end_time";
-    let shiftsRes = await sb.from("shifts").select(shiftCols + ", department, position_name")
-      .eq("company_id", company.id).eq("location_id", locId)
-      .gte("shift_date", today).order("shift_date").order("start_time").limit(25);
-    if (shiftsRes.error) {
-      shiftsRes = await sb.from("shifts").select(shiftCols)
+    if (!scope || activeScope.current !== scope || loadedScope !== scope ||
+        !locations.some(l => l.id === locId)) return;
+    const version = ++activityVersion.current;
+    const current = () => activeScope.current === scope && activityVersion.current === version;
+    setActivityByLoc({});
+    const out = { issues: [] };
+    try {
+      const sb = supabase();
+      const today = chicagoToday(company?.timezone);
+      const sample = (res, label) => {
+        if (res.error || !Array.isArray(res.data) || !Number.isSafeInteger(res.count) ||
+            res.count < 0 || res.data.length !== Math.min(3, res.count) ||
+            new Set(res.data.map(r => r.id)).size !== res.data.length ||
+            res.data.some(r => !r.id || r.company_id !== company.id || r.location_id !== locId)) {
+          out.issues.push(label);
+          return null;
+        }
+        return res.data;
+      };
+      // Only three displayed records are needed; exact count comes from the
+      // same scoped query, not the size of a silently capped result.
+      const shiftCols = "id, company_id, location_id, member_id, shift_date, start_time, end_time";
+      let shiftsRes = await sb.from("shifts").select(shiftCols + ", department, position_name", { count: "exact" })
         .eq("company_id", company.id).eq("location_id", locId)
-        .gte("shift_date", today).order("shift_date").order("start_time").limit(25);
-    }
-    if (!shiftsRes.error && shiftsRes.data) {
-      const memberIds = [...new Set(shiftsRes.data.map((s) => s.member_id).filter(Boolean))];
-      const nameById = {};
-      if (memberIds.length) {
-        const { data: dir } = await sb.from("team_directory").select("id, display_name").in("id", memberIds);
-        for (const d of dir || []) nameById[d.id] = d.display_name;
+        .gte("shift_date", today).order("shift_date").order("start_time").order("id").limit(3);
+      if (!current()) return;
+      if (missingSupplyReadColumn(shiftsRes.error, ["department", "position_name"])) {
+        shiftsRes = await sb.from("shifts").select(shiftCols, { count: "exact" })
+          .eq("company_id", company.id).eq("location_id", locId)
+          .gte("shift_date", today).order("shift_date").order("start_time").order("id").limit(3);
       }
-      out.shifts = shiftsRes.data.map((s) => ({ ...s, who: s.member_id ? (nameById[s.member_id] || "Team member") : "Unassigned — open shift" }));
-    }
-    // Work orders still open at this site.
-    const { data: wos, error: woErr } = await sb.from("work_orders")
-      .select("id, title, status, priority, due_date")
-      .eq("company_id", company.id).eq("location_id", locId)
-      .in("status", ["open", "in_progress"]).order("due_date", { ascending: true, nullsFirst: false }).limit(25);
-    if (!woErr && wos) out.workOrders = wos;
-    // Inspections at this site: how many, and the most recent.
-    const { data: insps, error: inspErr } = await sb.from("inspections")
-      .select("id, inspection_date, score")
-      .eq("company_id", company.id).eq("location_id", locId)
-      .order("inspection_date", { ascending: false }).order("created_at", { ascending: false }).limit(25);
-    if (!inspErr && insps) out.inspections = insps;
-    if (canManage) {
-      // Bids tied to this site, counted by their stored status.
-      const { data: bids, error: bidErr } = await sb.from("bids")
-        .select("status").eq("company_id", company.id).eq("location_id", locId).limit(500);
-      if (!bidErr && bids) {
-        const counts = { accepted: 0, sent: 0, draft: 0, declined: 0 };
-        for (const b of bids) if (counts[b.status] !== undefined) counts[b.status] += 1;
-        out.bidCounts = counts;
+      if (!current()) return;
+      const shifts = sample(shiftsRes, "Scheduled shift records");
+      if (shifts) {
+        const memberIds = [...new Set(shifts.map(s => s.member_id).filter(Boolean))];
+        const requested = new Set(memberIds);
+        const nameById = Object.create(null);
+        if (memberIds.length) {
+          try {
+            const dir = await scopedRows(() => sb.from("team_directory")
+              .select("id, company_id, display_name", { count: "exact" })
+              .eq("company_id", company.id).in("id", memberIds).order("id"), null, current);
+            if (dir.some(d => !requested.has(d.id))) throw new Error("Unverified directory row");
+            for (const d of dir) nameById[d.id] = d.display_name;
+            if (dir.length !== memberIds.length) out.issues.push("Some team member names");
+          } catch { out.issues.push("Team member names"); }
+        }
+        out.shiftCount = shiftsRes.count;
+        out.shifts = shifts.map(s => ({ ...s, who: s.member_id
+          ? (nameById[s.member_id] || "Team member (name unverified)") : "Unassigned — open shift" }));
       }
-      // Invoices billed to this site (locations double as invoicing
-      // clients). Issued/paid only — drafts are not billed yet and
-      // voided invoices are excluded, the same basis as invoicing
-      // itself. Totals come from the stored total / amount_paid.
-      const { data: invs, error: invErr } = await sb.from("invoices")
-        .select("id, invoice_number, status, total, amount_paid, issue_date")
+      if (!current()) return;
+      const woRes = await sb.from("work_orders")
+        .select("id, company_id, location_id, title, status, priority, due_date", { count: "exact" })
         .eq("company_id", company.id).eq("location_id", locId)
-        .in("status", ["issued", "paid"]).order("issue_date", { ascending: false }).limit(500);
-      if (!invErr && invs) {
-        out.invoices = {
-          count: invs.length,
-          invoiced: invs.reduce((a, i) => a + (Number(i.total) || 0), 0),
-          owed: invs.reduce((a, i) => a + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0),
-          latest: invs[0] || null,
-        };
+        .in("status", ["open", "in_progress"]).order("due_date", { ascending: true, nullsFirst: false }).order("id").limit(3);
+      const wos = sample(woRes, "Open work orders");
+      if (wos) { out.workOrders = wos; out.workOrderCount = woRes.count; }
+      if (!current()) return;
+      const inspRes = await sb.from("inspections")
+        .select("id, company_id, location_id, inspection_date, score", { count: "exact" })
+        .eq("company_id", company.id).eq("location_id", locId)
+        .order("inspection_date", { ascending: false }).order("created_at", { ascending: false }).order("id").limit(3);
+      const insps = sample(inspRes, "Inspections");
+      if (insps) { out.inspections = insps; out.inspectionCount = inspRes.count; }
+      if (!current()) return;
+      if (canManage) {
+        // Financial details are fetched only for a current manager scope,
+        // and only published after fully verified exact-count pagination.
+        try {
+          const bids = await scopedRows(() => sb.from("bids")
+            .select("id, company_id, location_id, status", { count: "exact" })
+            .eq("company_id", company.id).eq("location_id", locId).order("id"), locId, current);
+          const counts = { accepted: 0, sent: 0, draft: 0, declined: 0 };
+          for (const b of bids) {
+            if (!Object.hasOwn(counts, b.status)) throw new Error("Unverified bid status");
+            counts[b.status]++;
+          }
+          out.bidCounts = counts;
+        } catch { out.issues.push("Bids"); }
+        if (!current()) return;
+        try {
+          const invs = await scopedRows(() => sb.from("invoices")
+            .select("id, company_id, location_id, invoice_number, status, total, amount_paid, issue_date", { count: "exact" })
+            .eq("company_id", company.id).eq("location_id", locId)
+            .in("status", ["issued", "paid"]).order("issue_date", { ascending: false }).order("id"), locId, current);
+          let invoiced = 0, owed = 0;
+          for (const i of invs) {
+            if (!["issued", "paid"].includes(i.status)) throw new Error("Unverified invoice status");
+            const total = moneyCents(i.total), paid = moneyCents(i.amount_paid);
+            invoiced += total; owed += Math.max(0, total - paid);
+            if (!Number.isSafeInteger(invoiced) || !Number.isSafeInteger(owed)) throw new Error("Unverified invoice total");
+          }
+          out.invoices = { count: invs.length, invoiced: invoiced / 100, owed: owed / 100, latest: invs[0] || null };
+        } catch { out.issues.push("Invoices"); }
       }
-    }
-    setActivityByLoc((prev) => ({ ...prev, [locId]: out }));
+    } catch { out.issues.push("Site activity"); }
+    if (current()) setActivityByLoc({ [locId]: out });
   }
 
   function toggleActivity(locId) {
     if (activityOpen === locId) {
-      setActivityOpen(null);
+      activityVersion.current++;
+      setActivityOpen(null); setActivityByLoc({});
       return;
     }
     setActivityOpen(locId);
@@ -311,6 +402,13 @@ export default function LocationsPage() {
 
   if (loading || !company) return <p>Loading…</p>;
   if (!canView) return <p>Your role can't view locations. Ask your manager.</p>;
+  if (!scope || loadedScope !== scope) return (
+    <section className="panel" style={{ padding: 18 }}>
+      {errorScope === scope && loadError
+        ? <><p role="alert">{loadError}</p><button type="button" onClick={load} style={ghostButton}>Retry locations</button></>
+        : <p>Loading locations…</p>}
+    </section>
+  );
 
   return (
     <div>
@@ -461,15 +559,15 @@ export default function LocationsPage() {
         {loaded && locations.length > 0 && visibleLocations.length === 0 && <p style={{ color: "var(--muted)" }}>No locations match your search.</p>}
         {visibleLocations.map((l) => {
           const hasFence = l.lat != null && l.lng != null;
-          const raName = rateAreas.find((r) => r.id === l.rate_area_id)?.name;
+          const raName = canManage ? rateAreas.find((r) => r.id === l.rate_area_id)?.name : null;
           return (
           <div key={l.id} className="portal-card" style={{ minHeight: 0, padding: "16px 20px" }}>
             <span className="card-kicker">{l.require_geofence === false ? "Geofence off — no location check to clock in" : hasFence ? `📍 ${l.geofence_radius_m}m geofence` : "No geofence"}</span>
             <h3 style={{ margin: "6px 0" }}>{l.name}</h3>
             {l.address && <p style={{ color: "var(--muted)", margin: 0 }}>{l.address}</p>}
             {raName && <p style={{ margin: "4px 0 0", fontSize: "0.9rem" }}>💲 Rate area: {raName}</p>}
-            {l.client_name && <p style={{ margin: "4px 0 0" }}>Client: {l.client_name}{l.client_phone ? ` • ${l.client_phone}` : ""}</p>}
-            {l.notes && <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>{l.notes}</p>}
+            {l.client_name && <p style={{ margin: "4px 0 0" }}>Client: {l.client_name}{canManage && l.client_phone ? ` • ${l.client_phone}` : ""}</p>}
+            {canManage && l.notes && <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>{l.notes}</p>}
             <div style={{ marginTop: 8 }}>
               <button onClick={() => toggleActivity(l.id)} style={ghostButton}>
                 {activityOpen === l.id ? "Hide site activity" : "Site activity"}
@@ -478,12 +576,18 @@ export default function LocationsPage() {
             {activityOpen === l.id && (
               <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 12 }}>
                 {!activityByLoc[l.id] && <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.9rem" }}>Loading site activity…</p>}
+                {activityByLoc[l.id] && (
+                  <div>
+                    {activityByLoc[l.id].issues.length > 0 && <p role="status">Unverified: {activityByLoc[l.id].issues.join(", ")}. These sections are not shown as zero.</p>}
+                    <button type="button" onClick={() => loadActivity(l.id)} style={ghostButton}>Refresh site activity</button>
+                  </div>
+                )}
                 {activityByLoc[l.id]?.shifts && (
                   <div>
                     <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "0.92rem" }}>
-                      Upcoming shifts: {activityByLoc[l.id].shifts.length === 25 ? "25+" : activityByLoc[l.id].shifts.length}
+                      Scheduled shift records from today: {activityByLoc[l.id].shiftCount}
                     </p>
-                    {activityByLoc[l.id].shifts.length === 0 && <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--muted)" }}>No upcoming shifts scheduled at this site.</p>}
+                    {activityByLoc[l.id].shifts.length === 0 && <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--muted)" }}>No shift records dated today or later at this site.</p>}
                     {activityByLoc[l.id].shifts.slice(0, 3).map((s) => (
                       <p key={s.id} style={{ margin: "2px 0", fontSize: "0.9rem" }}>
                         {new Date(`${s.shift_date}T12:00:00`).toLocaleDateString()} • {String(s.start_time || "").slice(0, 5)}–{String(s.end_time || "").slice(0, 5)} • {s.who}
@@ -496,7 +600,7 @@ export default function LocationsPage() {
                 {activityByLoc[l.id]?.workOrders && (
                   <div>
                     <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "0.92rem" }}>
-                      Work orders still open: {activityByLoc[l.id].workOrders.length === 25 ? "25+" : activityByLoc[l.id].workOrders.length}
+                      Work orders still open: {activityByLoc[l.id].workOrderCount}
                     </p>
                     {activityByLoc[l.id].workOrders.slice(0, 3).map((o) => (
                       <p key={o.id} style={{ margin: "2px 0", fontSize: "0.9rem" }}>
@@ -510,7 +614,7 @@ export default function LocationsPage() {
                 {activityByLoc[l.id]?.inspections && (
                   <div>
                     <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "0.92rem" }}>
-                      Inspections: {activityByLoc[l.id].inspections.length === 25 ? "25+" : activityByLoc[l.id].inspections.length}
+                      Inspections: {activityByLoc[l.id].inspectionCount}
                     </p>
                     {activityByLoc[l.id].inspections.length === 0 && <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--muted)" }}>No inspections recorded at this site yet.</p>}
                     {activityByLoc[l.id].inspections[0] && (
@@ -524,7 +628,7 @@ export default function LocationsPage() {
                     )}
                   </div>
                 )}
-                {activityByLoc[l.id]?.bidCounts && (
+                {canManage && activityByLoc[l.id]?.bidCounts && (
                   <div>
                     <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "0.92rem" }}>Bids for this site</p>
                     <p style={{ margin: "2px 0", fontSize: "0.9rem" }}>
@@ -532,7 +636,7 @@ export default function LocationsPage() {
                     </p>
                   </div>
                 )}
-                {activityByLoc[l.id]?.invoices && (
+                {canManage && activityByLoc[l.id]?.invoices && (
                   <div>
                     <p style={{ margin: "0 0 4px", fontWeight: 700, fontSize: "0.92rem" }}>Invoices for this site</p>
                     {activityByLoc[l.id].invoices.count === 0 && <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--muted)" }}>No invoices issued to this site yet.</p>}

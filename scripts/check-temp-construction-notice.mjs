@@ -13,7 +13,7 @@ const read=p=>readFileSync(p,"utf8");
 // only and is unchanged.
 test("The temp agency carries its under-construction tag (Wendy, 2026-11-21)",()=>{
  const notice=read("components/TempAgencyConstructionNotice.js");
- for(const value of ["UNDER CONSTRUCTION — TEMP AGENCY","still being built and tested","not part of the December 15 launch","available at a later date"])
+ for(const value of ["UNDER CONSTRUCTION — TEMP AGENCY","still being built and tested","Temporary staffing remains closed","available at a later date"])
   assert.ok(notice.includes(value),value);
  for(const p of ["app/app/[companyId]/temp/page.js","app/app/[companyId]/temp-pay/page.js","app/temp/TempLandingClient.js","app/temp/book/page.js","app/temp/apply/page.js"])
   assert.ok(read(p).includes("<TempAgencyConstructionNotice />"),p);

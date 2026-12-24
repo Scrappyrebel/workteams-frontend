@@ -1,3 +1,6 @@
+import "./check-invoice-read-evidence.mjs";
+import "./check-invoice-evidence-db.mjs";
+import "./check-invoice-location-read.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,9 +35,9 @@ const PAGE = "app/app/[companyId]/invoices/[id]/page.js";
 test("existing money behaviour is unchanged", () => {
   const page = read(PAGE);
   for (const needle of [
-    "const balance = invoice ? Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0)) : 0;",
+    "const balance = invoice ? invoiceBalanceCents(invoice) / 100 : 0;",
     "Subtotal: <strong>{money(invoice.subtotal)}</strong>",
-    "Tax ({Number(invoice.tax_rate) || 0}%): <strong>{money(invoice.tax_amount)}</strong>",
+    "Tax ({Number(invoice.tax_rate)}%): <strong>{money(invoice.tax_amount)}</strong>",
     "Total: <strong>{money(invoice.total)}</strong>",
     "Paid: <strong>{money(invoice.amount_paid)}</strong>",
     "if (amount > balance) {",
@@ -95,7 +98,7 @@ test("payment cards show the recorded date and the void timestamp", () => {
     "voided payment shows its reason and its void timestamp",
   );
   assert.ok(
-    page.includes("Total paid: {money(activePayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))}"),
+    page.includes("Total paid: ${formatInvoiceCents(sumInvoiceCents(activePayments, p => invoiceCents(p.amount)))}"),
     "total paid still sums active payments only",
   );
 });
@@ -122,4 +125,65 @@ test("the depth additions perform no writes and read no protected area", () => {
     1,
     "exactly one invoice delete path (the original delete-draft)",
   );
+});
+
+test("invoice detail refuses missing, truncated, duplicate or wrong-company child evidence", async () => {
+  const { readInvoiceDetail } = await import("../lib/invoice-detail-read.mjs");
+  const invoice = { id: "inv-a", company_id: "co-a", status:"issued", issue_date:"2026-12-01", due_date:null, updated_at:"2026-12-01T12:00:00Z", subtotal:100, tax_rate:0, tax_amount:0, total: 100, amount_paid: 30 };
+  const child = { id: "row-a", company_id: "co-a", invoice_id: "inv-a", quantity:1,unit_price:100,amount:100 };
+  const calls = [];
+  function fixture(overrides = {}) {
+    const defaults = {
+      invoices: { data: invoice, error: null },
+      invoice_line_items: { data: [child], count: 1, error: null },
+      invoice_payments: { data: [{...child,id:"pay-a",amount:30,payment_date:"2026-12-02",voided_at:null}], count: 1, error: null },
+      locations: { data: [{id:"loc-a",company_id:"co-a"}], count: 1, error: null },
+      ...overrides,
+    };
+    return { from(table) {
+      const eqs = {}, orders = [];
+      const q = {
+        select(_cols, opts) { if (table !== "invoices") assert.equal(opts?.count, "exact"); return q; },
+        eq(field,value) { eqs[field]=value; return q; },
+        order(field) { orders.push(field); return q; },
+        maybeSingle() { calls.push({table,eqs});return Promise.resolve(defaults[table]); },
+        range(start) { calls.push({table,eqs,orders,start});
+          assert.equal(orders.at(-1),"id");
+          const response=defaults[table];
+          return Promise.resolve(start===0?response:{data:[],count:response.count,error:null});
+        }
+      };
+      return q;
+    }};
+  }
+  const read = (overrides) => readInvoiceDetail(fixture(overrides),"co-a","inv-a");
+  const ready=await read();
+  assert.equal(ready.state,"ready"); assert.equal(ready.payments[0].amount,30);
+  assert.ok(calls.every(c=>c.eqs.company_id==="co-a"));
+  for (const c of calls.filter(c=>c.table==="invoice_line_items"||c.table==="invoice_payments")) assert.equal(c.eqs.invoice_id,"inv-a");
+  assert.equal((await read({invoices:{data:null,error:null}})).state,"notFound");
+  assert.equal((await read({invoices:{error:{code:"PGRST205",message:"Could not find public.invoices"}}})).state,"unavailable");
+  assert.equal((await read({invoices:{error:{code:"42501",message:"permission denied"}}})).state,"failed");
+  assert.equal((await read({invoices:{data:{...invoice,company_id:"co-b"},error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{error:{message:"network fail"},data:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[child],count:2,error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[child,child],count:2,error:null}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[{...child,company_id:"co-b"}],count:1,error:null}})).state,"failed");
+  assert.equal((await read({invoice_line_items:{error:{code:"42P01",message:"relation invoice_line_items does not exist"}}})).state,"unavailable");
+  assert.equal((await read({locations:{error:{code:"42P01",message:"relation locations does not exist"}}})).state,"failed");
+  assert.equal((await read({invoice_payments:{data:[],count:0,error:null}})).state,"failed", "active ledger mismatch");
+  const empty=await read({invoices:{data:{...invoice,amount_paid:0},error:null},invoice_payments:{data:[],count:0,error:null}});
+  assert.equal(empty.state,"ready");assert.deepEqual(empty.payments,[]);
+});
+
+test("read state and exact company/invoice scope gate the entire actionable detail UI", () => {
+  const page=read(PAGE);
+  assert.match(page,/if \(verifiedScope !== scope \|\| readState === "loading"\)/);
+  assert.match(page,/current !== readVersion.current \|\| activeScope.current !== requestedScope/);
+  assert.match(page,/if \(!scope \|\| activeScope.current !== scope\) return/);
+  assert.match(page,/return \(\) => \{ activeScope.current = null; readVersion.current\+\+; \}/);
+  assert.match(page,/Totals and invoice actions are unavailable until verified/);
+  assert.match(page,/setEmailTo\(data.client_contact && data.client_contact.includes\("@"\) \? data.client_contact : ""\)/);
+  const gate=page.indexOf('if (readState !== "ready" || !invoice || !header)');
+  assert.ok(gate>0&&gate<page.indexOf('Send or print this invoice'));
 });

@@ -94,6 +94,7 @@ export async function POST(req) {
 
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     const sub = await stripe.subscriptions.retrieve(v.company.stripe_subscription_id);
+    if (sub.status === "trialing") return NextResponse.json({error:"This existing billing arrangement requires support review before plan changes."},{status:409});
     const item = sub.items?.data?.[0];
     if (!item) {
       return NextResponse.json({ error: "Subscription has no plan item to change" }, { status: 400 });

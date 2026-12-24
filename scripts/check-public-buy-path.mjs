@@ -22,18 +22,16 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 test("landing staffing section is honest about the temp agency's status", () => {
   const landing = read("components/LandingContent.js");
+  const copy = read("lib/public-i18n.mjs");
   for (const needle of [
-    "🚧 <strong>Under construction:</strong> the temp agency is still being",
-    "It is not part of the December 15 launch",
+    "the temp agency is still being built and tested",
+    "Temporary staffing remains closed",
     "available at a later date",
-    "being built on this same app, from client requests",
-  ]) {
-    assert.ok(landing.includes(needle), `landing keeps: ${needle}`);
-  }
-  assert.ok(
-    !landing.includes("runs on this same app") && !landing.includes("runs on\n            this same app"),
-    "the temp service is never sold as already running"
-  );
+    "They are not available for use yet",
+    "El servicio de personal temporal sigue cerrado",
+  ]) assert.ok(copy.includes(needle), `staffing copy keeps: ${needle}`);
+  assert.ok(landing.includes("s.constructionText"), "landing renders the closed message");
+  assert.ok(!copy.includes("runs on this same app"), "staffing not sold as running");
 });
 
 test("pricing buttons carry the chosen tier to signup", () => {
@@ -47,20 +45,27 @@ test("signup names and remembers the picked tier", () => {
     'new URLSearchParams(window.location.search).get("tier")',
     'localStorage.setItem("workteams:chosen-tier", key)',
     "You picked <strong>{TIERS[pickedTier].name}</strong>",
-    "the Plans page will",
+    "Creating an account does not activate paid features",
   ]) {
     assert.ok(signup.includes(needle), `signup keeps: ${needle}`);
   }
 });
 
-test("plans page arms the remembered pick and clears it once subscribed", () => {
+test("plans page remembers the pick without pre-arming payment consent and clears it once subscribed", () => {
   const page = read("app/app/[companyId]/plans/page.js");
   for (const needle of [
     'localStorage.getItem("workteams:chosen-tier")',
     'localStorage.removeItem("workteams:chosen-tier")',
-    "setConfirmKey(key)",
+    "Never pre-arm the explicit paid-purchase confirmation.",
     "You picked <strong>{TIERS[homePick].name}</strong> on the home page",
   ]) {
     assert.ok(page.includes(needle), `plans keeps: ${needle}`);
   }
+});
+
+test("a remembered plan cannot automatically arm paid confirmation", () => {
+  const page = read("app/app/[companyId]/plans/page.js");
+  const pick = page.slice(page.indexOf('const key = localStorage.getItem'), page.indexOf('// eslint-disable-next-line react-hooks/exhaustive-deps'));
+  assert.ok(!pick.includes("setConfirmKey"));
+  assert.ok(page.includes("confirmPayment: true, confirmedAmountCents:"));
 });

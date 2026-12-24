@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { supabase } from "../../../../lib/supabase";
+import { readInvoiceCustomerCopy, customerCopyStatus, copyMoney as money } from "../../../../lib/invoice-customer-copy.mjs";
+import { formatInvoiceCents } from "../../../../lib/invoice-read-evidence.mjs";
 
 // Printable invoice view — the "save as PDF" path is the browser's own
 // Print → Save as PDF. This page is a read-only rendering of the stored
@@ -21,60 +23,48 @@ import { supabase } from "../../../../lib/supabase";
 // fields are omitted, never placeholdered. Internal ledger-integrity
 // wording belongs on the manager screens, not on this customer sheet.
 
-const STATUS_LABELS = {
-  draft: "Draft",
-  issued: "Issued",
-  paid: "Paid",
-  void: "Void",
-};
-
-function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
-}
-
 export default function InvoicePrintPage() {
   const params = useParams();
-  const invoiceId = params.id;
+  return <InvoicePrintContent key={params.id} invoiceId={params.id} />;
+}
+
+function InvoicePrintContent({invoiceId}) {
   const [state, setState] = useState("loading"); // loading | signin | missing | unavailable | ready
   const [invoice, setInvoice] = useState(null);
   const [items, setItems] = useState([]);
   const [payments, setPayments] = useState([]);
   const [companyName, setCompanyName] = useState("");
+  const [location, setLocation] = useState(null);
   const printedRef = useRef(false);
 
   useEffect(() => {
-    (async () => {
-      const sb = supabase();
-      const { data: { user } } = await sb.auth.getUser();
-      if (!user) {
-        setState("signin");
-        return;
+    let cancelled = false;
+    const load=async () => {
+      try {
+        const sb = supabase();
+        const {data:{user}}=await sb.auth.getUser();
+        if(cancelled) return;
+        if(!user){setState("signin");return;}
+        const {data,error}=await sb.from("invoices").select("*").eq("id",invoiceId).maybeSingle();
+        if(cancelled) return;
+        if(error){setState("unavailable");return;}
+        if(!data){setState("missing");return;}
+        if(data.id!==invoiceId){setState("unavailable");return;}
+        const copy=await readInvoiceCustomerCopy(sb,data,{includeAddress:true});
+        if(cancelled) return;
+        if(copy.state!=="ready"){setState("unavailable");return;}
+        setInvoice(copy.invoice);
+        setItems(copy.items);
+        setPayments(copy.payments);
+        setCompanyName(copy.companyName);
+        setLocation(copy.location);
+        setState("ready");
+      } catch {
+        if(!cancelled) setState("unavailable");
       }
-      const { data, error } = await sb
-        .from("invoices")
-        .select("*, locations(name, address)")
-        .eq("id", invoiceId)
-        .maybeSingle();
-      if (error) {
-        setState("unavailable");
-        return;
-      }
-      if (!data) {
-        setState("missing");
-        return;
-      }
-      setInvoice(data);
-      const [{ data: itemRows }, { data: payRows }, { data: comp }] = await Promise.all([
-        sb.from("invoice_line_items").select("*").eq("company_id", data.company_id).eq("invoice_id", invoiceId).order("sort_order").order("created_at"),
-        sb.from("invoice_payments").select("*").eq("company_id", data.company_id).eq("invoice_id", invoiceId).order("payment_date", { ascending: true }).order("created_at", { ascending: true }),
-        sb.from("companies").select("name").eq("id", data.company_id).maybeSingle(),
-      ]);
-      setItems(itemRows || []);
-      setPayments((payRows || []).filter((p) => !p.voided_at));
-      setCompanyName(comp?.name || "");
-      setState("ready");
-    })();
+    };
+    load();
+    return ()=>{cancelled=true;};
   }, [invoiceId]);
 
   useEffect(() => {
@@ -100,8 +90,8 @@ export default function InvoicePrintPage() {
   if (state === "unavailable") {
     return (
       <div style={pageMsg}>
-        <p><strong>Invoicing isn't switched on yet.</strong></p>
-        <p>Invoicing turns on with the latest WorkTeams update.</p>
+        <p><strong>This invoice could not be verified.</strong></p>
+        <p>No customer copy has been prepared. Refresh the invoice and try again.</p>
       </div>
     );
   }
@@ -115,7 +105,7 @@ export default function InvoicePrintPage() {
     );
   }
 
-  const balance = Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0));
+  const {balance,label:statusLabel} = customerCopyStatus(invoice);
 
   return (
     <div style={pageWrap}>
@@ -133,9 +123,9 @@ export default function InvoicePrintPage() {
       </div>
 
       <header style={{ borderBottom: "3px solid #111827", paddingBottom: 12, marginBottom: 16 }}>
-        <p style={{ fontSize: "1.5rem", fontWeight: 800, margin: 0 }}>{companyName || "Invoice"}</p>
+        <p style={{ fontSize: "1.5rem", fontWeight: 800, margin: 0 }}>{companyName}</p>
         <p style={{ margin: "4px 0 0", color: "#4b5563" }}>
-          INVOICE #{invoice.invoice_number} • {STATUS_LABELS[invoice.status] || invoice.status}
+          INVOICE #{invoice.invoice_number} • {statusLabel}
         </p>
       </header>
 
@@ -144,8 +134,8 @@ export default function InvoicePrintPage() {
           <p style={docLabel}>Billed to</p>
           <p style={{ margin: "2px 0", fontWeight: 700 }}>{invoice.client_name || "—"}</p>
           {invoice.client_contact && <p style={{ margin: "2px 0" }}>{invoice.client_contact}</p>}
-          {invoice.locations?.name && <p style={{ margin: "2px 0" }}>{invoice.locations.name}</p>}
-          {invoice.locations?.address && <p style={{ margin: "2px 0" }}>{invoice.locations.address}</p>}
+          {location?.name && <p style={{ margin: "2px 0" }}>{location.name}</p>}
+          {location?.address && <p style={{ margin: "2px 0" }}>{location.address}</p>}
         </div>
         <div style={{ flex: "1 1 160px" }}>
           <p style={docLabel}>Dates</p>
@@ -180,7 +170,7 @@ export default function InvoicePrintPage() {
 
       <div style={{ display: "grid", gap: 3, justifyItems: "end", marginTop: 10 }}>
         <span>Subtotal: <strong>{money(invoice.subtotal)}</strong></span>
-        <span>Tax ({Number(invoice.tax_rate) || 0}%): <strong>{money(invoice.tax_amount)}</strong></span>
+        <span>Tax ({Number(invoice.tax_rate)}%): <strong>{money(invoice.tax_amount)}</strong></span>
         <span style={{ fontSize: "1.15rem" }}>Total: <strong>{money(invoice.total)}</strong></span>
       </div>
 
@@ -199,10 +189,10 @@ export default function InvoicePrintPage() {
       )}
 
       <p style={{ fontSize: "1.25rem", marginTop: 18, borderTop: "2px solid #111827", paddingTop: 10 }}>
-        Balance due: <strong>{money(balance)}</strong>
+        {balance===null ? <strong>{statusLabel}</strong> : <>Balance due: <strong>${formatInvoiceCents(balance)}</strong></>}
       </p>
 
-      {balance > 0 && invoice.status !== "void" && invoice.due_date && (
+      {balance !== null && balance > 0 && invoice.due_date && (
         <p style={{ fontSize: "1.05rem", fontWeight: 700, margin: "4px 0 0" }}>
           Payment due {invoice.due_date}
         </p>

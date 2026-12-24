@@ -3,13 +3,16 @@
 import FieldPractice from "../../../../components/FieldPractice";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { getUser } from "../../../../lib/session";
 import { chicagoToday } from "../../../../lib/dates";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
+import { readSupplyRows as readVerifiedRows } from "../../../../lib/supply-register-read.mjs";
+import { readInvoiceLocations } from "../../../../lib/invoice-location-read.mjs";
+import { invoiceCents, formatInvoiceCents, sumInvoiceCents, invoiceBalanceCents, invoiceRegisterVerified, validInvoiceDate } from "../../../../lib/invoice-read-evidence.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -19,21 +22,24 @@ const STATUS_LABELS = {
 };
 
 function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
+  return moneyCents(invoiceCents(n));
+}
+function moneyCents(cents) {
+  return `$${formatInvoiceCents(cents)}`;
 }
 
+// All derived amounts in this register are integer cents.
 function balanceOf(inv) {
-  return Math.max(0, (Number(inv.total) || 0) - (Number(inv.amount_paid) || 0));
+  return invoiceBalanceCents(inv);
 }
 
 // Whole days a due date is past the given today (both "YYYY-MM-DD").
 // Noon-UTC parsing keeps the count free of timezone/DST drift.
 function daysPastDue(dueDate, today) {
-  if (!dueDate || !today) return 0;
+  if (!validInvoiceDate(dueDate) || !validInvoiceDate(today)) throw new Error("Unverified invoice date");
   const due = Date.parse(`${dueDate}T12:00:00Z`);
   const now = Date.parse(`${today}T12:00:00Z`);
-  if (Number.isNaN(due) || Number.isNaN(now)) return 0;
+  if (!Number.isFinite(due) || !Number.isFinite(now)) throw new Error("Unverified invoice date");
   return Math.max(0, Math.round((now - due) / 86400000));
 }
 
@@ -46,12 +52,28 @@ function csvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+// Only an explicit missing invoices relation is a setup-state error.
+// A network error, permissions denial or incomplete read is not a missing migration.
+function missingInvoiceRegister(error) {
+  return !!error && ["42P01", "PGRST205"].includes(error.code) &&
+    /\binvoices\b/i.test(error.message || "");
+}
+
 export default function InvoicesPage() {
+  const { company, member, loading } = useCompany();
+  const key = JSON.stringify([company?.id, member?.user_id, member?.role, loading]);
+  return <InvoicesContent key={key} />;
+}
+function InvoicesContent() {
   const { company, member, loading } = useCompany();
   const router = useRouter();
   const [invoices, setInvoices] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [unavailable, setUnavailable] = useState(false);
+  const [readState, setReadState] = useState("loading");
+  const [locationsUnavailable, setLocationsUnavailable] = useState(false);
+  const readVersion = useRef(0);
+  const activeCompany = useRef(null);
+  const [verifiedCompanyId, setVerifiedCompanyId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -75,31 +97,50 @@ export default function InvoicesPage() {
   }, [company?.timezone]);
 
   async function load() {
+    if (!isManager || !company?.id || activeCompany.current !== company.id) return;
+    const requestedCompanyId = company.id;
+    const current = ++readVersion.current;
+    setReadState("loading");
+    setVerifiedCompanyId(null);
+    setLocationsUnavailable(false);
     const sb = supabase();
-    // Migration 061 creates the invoices table. Until the owner runs it,
-    // the query errors — show a calm "not switched on yet" state instead
-    // of breaking the page (the app must work before the migration).
-    const { data, error: invError } = await sb
-      .from("invoices")
-      .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if (invError) {
-      setUnavailable(true);
+    const [invoiceResult, locationResult] = await Promise.all([
+      readVerifiedRows(() => sb.from("invoices")
+        .select("id, company_id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
+        .eq("company_id", company.id)
+        .order("created_at", { ascending: false }).order("id")),
+      readInvoiceLocations(sb, company.id),
+    ]);
+    if (current !== readVersion.current || activeCompany.current !== requestedCompanyId) return;
+    setVerifiedCompanyId(requestedCompanyId);
+    if (invoiceResult.error || !invoiceRegisterVerified(invoiceResult.data) || invoiceResult.data.some(r => r.company_id !== requestedCompanyId)) {
+      setInvoices([]);
+      setLocations([]);
+      setReadState(missingInvoiceRegister(invoiceResult.error) ? "unavailable" : "failed");
       return;
     }
-    setUnavailable(false);
-    setInvoices(data || []);
-    const { data: locs } = await sb
-      .from("locations")
-      .select("id, name, client_name, client_phone")
-      .eq("company_id", company.id)
-      .order("name");
-    setLocations(locs || []);
+    setInvoices(invoiceResult.data);
+    const sitesAvailable = !locationResult.error && Array.isArray(locationResult.data);
+    setLocations(sitesAvailable ? locationResult.data : []);
+    setLocationsUnavailable(!sitesAvailable);
+    // Manual entry remains available. Never leave a previously selected site
+    // id hidden in the form if the refreshed location list cannot verify it.
+    const siteIds = new Set(sitesAvailable ? locationResult.data.map(r => r.id) : []);
+    setForm(f => f.location_id && !siteIds.has(f.location_id) ? { ...f, location_id: "" } : f);
+    setReadState("ready");
   }
 
   useEffect(() => {
+    setForm({ location_id: "", client_name: "", client_contact: "", issue_date: company?.timezone ? chicagoToday(company.timezone) : "", due_date: "", tax_rate: "", notes: "" });
+    setQuery("");
+    setStatusFilter("all");
+    setError("");
+  }, [company?.id]);
+
+  useEffect(() => {
+    activeCompany.current = company?.id ?? null;
     if (!loading && company && member && isManager) load();
+    return () => { activeCompany.current = null; readVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company, member]);
 
@@ -116,6 +157,11 @@ export default function InvoicesPage() {
   async function createInvoice(e) {
     e.preventDefault();
     setError("");
+    if (readState !== "ready" || verifiedCompanyId !== company.id) return;
+    if (!isManager || (form.location_id && !locations.some(l => l.id === form.location_id))) {
+      setError("Choose a verified client location or type the client details manually.");
+      return;
+    }
     if (!form.client_name.trim()) {
       setError("Give the invoice a client name (pick a location or type one).");
       return;
@@ -167,17 +213,19 @@ export default function InvoicesPage() {
     );
   }
 
+  if (verifiedCompanyId && verifiedCompanyId !== company.id) return <p role="status">Checking invoice records…</p>;
+
   const open = invoices.filter((i) => i.status === "issued");
-  const outstanding = open.reduce((s, i) => s + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0);
-  const overdue = open.filter((i) => i.due_date && i.due_date < chicagoToday(company?.timezone)).length;
+  const outstanding = sumInvoiceCents(open, balanceOf);
+  const overdue = open.filter((i) => balanceOf(i) > 0 && i.due_date && i.due_date < chicagoToday(company?.timezone)).length;
 
   const today = chicagoToday(company?.timezone);
   const q = query.trim().toLowerCase();
   const visible = invoices.filter((inv) => {
     if (statusFilter === "overdue") {
-      if (!(inv.status === "issued" && inv.due_date && inv.due_date < today)) return false;
+      if (!(inv.status === "issued" && inv.due_date && inv.due_date < today && balanceOf(inv) > 0)) return false;
     } else if (statusFilter === "partial") {
-      if (!(inv.status === "issued" && (Number(inv.amount_paid) || 0) > 0 && balanceOf(inv) > 0)) return false;
+      if (!(inv.status === "issued" && invoiceCents(inv.amount_paid) > 0 && balanceOf(inv) > 0)) return false;
     } else if (statusFilter !== "all" && inv.status !== statusFilter) {
       return false;
     }
@@ -191,12 +239,9 @@ export default function InvoicesPage() {
 
   // Summary over the invoices currently shown (the filtered set), from
   // the same stored fields the cards display.
-  const shownTotal = visible.reduce((s, i) => s + (Number(i.total) || 0), 0);
-  const shownPaid = visible.reduce((s, i) => s + (Number(i.amount_paid) || 0), 0);
-  const shownBalance = visible.reduce((s, i) => s + balanceOf(i), 0);
-  const shownOutstanding = visible
-    .filter((i) => i.status === "issued")
-    .reduce((s, i) => s + balanceOf(i), 0);
+  const shownTotal = sumInvoiceCents(visible, i => invoiceCents(i.total));
+  const shownPaid = sumInvoiceCents(visible, i => invoiceCents(i.amount_paid));
+  const shownOutstanding = sumInvoiceCents(visible.filter(i => i.status === "issued"), balanceOf);
   const countByStatus = (st) => visible.filter((i) => i.status === st).length;
 
   // Aging of every open (issued) balance, whether or not the list
@@ -242,18 +287,18 @@ export default function InvoicesPage() {
   }
 
   function exportCsv() {
-    const header = ["Invoice number", "Client", "Status", "Issue date", "Due date", "Total", "Amount paid", "Balance"];
+    const header = ["Invoice number", "Client", "Status", "Issue date", "Due date", "Recorded invoice amount (all statuses)", "Recorded payments (all statuses)", "Outstanding (issued only)"];
     const rows = visible.map((inv) => [
       inv.invoice_number ?? "",
       inv.client_name || "",
       STATUS_LABELS[inv.status] || inv.status || "",
       inv.issue_date || "",
       inv.due_date || "",
-      (Number(inv.total) || 0).toFixed(2),
-      (Number(inv.amount_paid) || 0).toFixed(2),
-      balanceOf(inv).toFixed(2),
+      formatInvoiceCents(invoiceCents(inv.total)),
+      formatInvoiceCents(invoiceCents(inv.amount_paid)),
+      formatInvoiceCents(inv.status === "issued" ? balanceOf(inv) : 0),
     ]);
-    rows.push(["", "", "", "", "Totals for the invoices shown", shownTotal.toFixed(2), shownPaid.toFixed(2), shownBalance.toFixed(2)]);
+    rows.push(["", "", "", "", "Recorded totals (all shown statuses); outstanding is issued only", formatInvoiceCents(shownTotal), formatInvoiceCents(shownPaid), formatInvoiceCents(shownOutstanding)]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -279,20 +324,20 @@ export default function InvoicesPage() {
       <SendToBooksButton companyId={company.id} />
       <FieldPractice initial="invoice" />
 
-      {unavailable ? (
+      {readState !== "ready" ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
-          <p style={{ margin: 0 }}>
-            <strong>Invoicing isn't switched on yet.</strong>
-          </p>
-          <p style={{ color: "var(--muted)", marginBottom: 0 }}>
-            Invoicing turns on with the latest WorkTeams update. Until then, this page
-            stays empty — nothing else in the app is affected.
-          </p>
+          {readState === "loading" ? <p role="status">Checking invoice records…</p> : <>
+            <p role="alert">{readState === "unavailable"
+              ? "Invoicing turns on with the latest WorkTeams update. Totals and new invoice controls are unavailable until it is installed."
+              : "Invoice records could not be verified. Totals and new invoice controls are unavailable until the records load correctly."}</p>
+            <button type="button" onClick={load}>Retry invoice records</button>
+          </>}
         </section>
       ) : (
         <>
           <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
             <h3 style={{ marginTop: 0 }}>New invoice</h3>
+            {locationsUnavailable && <p role="status">Client locations could not be verified. Enter the client details manually, or retry the location list before choosing a site. <button type="button" onClick={load}>Retry</button></p>}
             <form onSubmit={createInvoice} style={{ display: "grid", gap: 10 }}>
               <label style={labelStyle}>
                 Client location (optional)
@@ -382,7 +427,7 @@ export default function InvoicesPage() {
 
           {invoices.length > 0 && (
             <p style={{ fontWeight: 800 }}>
-              Outstanding: {money(outstanding)}
+              Outstanding: {moneyCents(outstanding)}
               {overdue > 0 && (
                 <span style={{ color: "#9b2d15" }}> • {overdue} overdue</span>
               )}
@@ -428,7 +473,7 @@ export default function InvoicesPage() {
                   Draft: {countByStatus("draft")} • Issued: {countByStatus("issued")} • Paid: {countByStatus("paid")} • Void: {countByStatus("void")}
                 </p>
                 <p style={{ margin: "4px 0" }}>
-                  Total on the invoices shown: {money(shownTotal)} • Paid so far: {money(shownPaid)} • Still outstanding on issued invoices shown: {money(shownOutstanding)}
+                  Recorded invoice amounts (all shown statuses, including drafts and voids): {moneyCents(shownTotal)} • Recorded payments (all shown statuses, not net receipts): {moneyCents(shownPaid)} • Still outstanding on issued invoices shown: {moneyCents(shownOutstanding)}
                 </p>
                 <div>
                   <button type="button" onClick={exportCsv} disabled={visible.length === 0} style={button}>
@@ -444,12 +489,12 @@ export default function InvoicesPage() {
                 </p>
                 {agingBuckets.map((b) => (
                   <p key={b.key} style={{ margin: "4px 0" }}>
-                    {b.label}: {b.count} invoice{b.count === 1 ? "" : "s"} • {money(b.balance)}
+                    {b.label}: {b.count} invoice{b.count === 1 ? "" : "s"} • {moneyCents(b.balance)}
                   </p>
                 ))}
                 {noDueDateCount > 0 && (
                   <p style={{ margin: "4px 0" }}>
-                    Of the current balance, {noDueDateCount} invoice{noDueDateCount === 1 ? " has" : "s have"} no due date ({money(noDueDateBalance)}).
+                    Of the current balance, {noDueDateCount} invoice{noDueDateCount === 1 ? " has" : "s have"} no due date ({moneyCents(noDueDateBalance)}).
                   </p>
                 )}
               </section>
@@ -464,9 +509,9 @@ export default function InvoicesPage() {
               <p style={{ color: "var(--muted)" }}>No invoices match your search or status. Clear the search or pick a different status to see the rest.</p>
             )}
             {visible.map((inv) => {
-              const balance = Math.max(0, (Number(inv.total) || 0) - (Number(inv.amount_paid) || 0));
+              const balance = balanceOf(inv);
               const isOverdue =
-                inv.status === "issued" && inv.due_date && inv.due_date < chicagoToday(company?.timezone);
+                inv.status === "issued" && balance > 0 && inv.due_date && inv.due_date < chicagoToday(company?.timezone);
               const daysLate = isOverdue ? daysPastDue(inv.due_date, today) : 0;
               return (
                 <Link
@@ -486,7 +531,7 @@ export default function InvoicesPage() {
                     Issued {inv.issue_date || "—"}
                     {inv.due_date && <> • Due {inv.due_date}</>}
                     {inv.status === "issued" && (
-                      <> • Balance {money(balance)}{isOverdue && <span style={{ color: "#9b2d15", fontWeight: 700 }}> • Overdue ({daysLate} day{daysLate === 1 ? "" : "s"})</span>}</>
+                      <> • Balance {moneyCents(balance)}{isOverdue && <span style={{ color: "#9b2d15", fontWeight: 700 }}> • Overdue ({daysLate} day{daysLate === 1 ? "" : "s"})</span>}</>
                     )}
                     {inv.status === "paid" && <> • Paid in full</>}
                   </div>

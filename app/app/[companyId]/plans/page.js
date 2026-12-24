@@ -2,12 +2,11 @@
 // Cache-bust redeploy 2026-12-09: force recompilation of this page so the merged PR #317 owner-exemption code is what production serves (the 06:40 build served a stale copy of this page).
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import BillingCardForm from "../../../../components/BillingCardForm";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { TIERS } from "../../../../lib/tiers";
-import { getTierPrices } from "../../../../lib/product";
+import { getPublicTierPrices } from "../../../../lib/product";
 
 export default function PlansPage() {
   const { company, member, loading } = useCompany();
@@ -16,7 +15,7 @@ export default function PlansPage() {
   const [billing, setBilling] = useState(null);
   // Two-tap inline confirmation for subscribing. Native window.confirm()
   // is unreliable in some mobile browsers, so the first tap arms the
-  // button ("Tap again to confirm") and the second tap starts checkout.
+  // button with the confirmed monthly price and the second tap requests payment.
   const [confirmKey, setConfirmKey] = useState(null);
   // In-app cancellation state. cancelInfo is null until checked; then
   // { cancelAtPeriodEnd, currentPeriodEnd }.
@@ -35,30 +34,29 @@ export default function PlansPage() {
       headers: { Authorization: `Bearer ${session?.access_token || ""}` },
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || "Request failed");
+    if (!res.ok) throw Object.assign(new Error(json.error || "Request failed"), {setupRequired: json.setupRequired});
     return json;
   }
 
   useEffect(() => {
-    getTierPrices().then(setPrices);
+    getPublicTierPrices().then(setPrices);
   }, []);
 
   const isOwner = member && member.role === "owner";
   const tier = billing?.tier || company?.tier || "starter";
   // A live billing relationship exists when Stripe reports one; the raw
   // Stripe subscription ID is never sent to the browser.
-  const hasSubscription = !!billing?.subscription_status && billing.subscription_status !== "none";
+  const hasSubscription = !!billing?.subscription_status && !["none", "canceled", "incomplete_expired"].includes(billing.subscription_status);
   const status = billing?.subscription_status || "none";
   // Owner exemption (Wendy, 2026-11-16): a complimentary company — the
   // product owner's own — is on the owner plan (Pro Plus). It has no
   // subscription to manage, cancel, or pay for, whatever an old
-  // trial's leftover subscription_status says.
+  // billing record's subscription_status says.
   const isComplimentary = !!(billing?.is_complimentary ?? company?.is_complimentary);
 
   // A tier picked on the home page / signup is remembered on this
-  // device; when this company's owner has no subscription yet, arm
-  // that plan's subscribe button so buying takes one more tap, and
-  // say plainly why it is armed. Cleared once a subscription exists.
+  // device; when this company's owner has no subscription yet, show
+  // the selected plan, without pre-arming paid-purchase consent. Cleared once a subscription exists.
   const [homePick, setHomePick] = useState(null);
   useEffect(() => {
     if (!isOwner) return;
@@ -70,7 +68,7 @@ export default function PlansPage() {
       }
       if (key && TIERS[key]) {
         setHomePick(key);
-        setConfirmKey(key);
+        // Never pre-arm the explicit paid-purchase confirmation.
       }
     } catch { /* no remembered pick */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,7 +113,7 @@ export default function PlansPage() {
       body: JSON.stringify(body),
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || "Request failed");
+    if (!res.ok) throw Object.assign(new Error(json.error || "Request failed"), {setupRequired: json.setupRequired});
     return json;
   }
 
@@ -125,9 +123,8 @@ export default function PlansPage() {
     // Starter tier buying Starter). With an active subscription, plan
     // changes happen in-app below (changePlan) — the owner is never
     // sent off-site. The first purchase is in-app too (W25): the API
-    // creates the subscription and the trial starts on this page;
-    // the card is then added with the billing section's own form.
-    if (!isOwner || (key === tier && hasSubscription)) return;
+    // prepares billing if a card is missing; paid purchase is confirmed separately.
+    if (!isOwner || !prices || !Number.isFinite(prices[key]) || (key === tier && hasSubscription)) return;
     if (confirmKey !== key) {
       setConfirmKey(key);
       return;
@@ -136,15 +133,15 @@ export default function PlansPage() {
     setBusy(true);
     setBillingNotice("");
     try {
-      const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
-      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
-      const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
-      setBillingNotice(
-        `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
-      );
-      setCardFormOpen(true);
+      const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key, confirmPayment: true, confirmedAmountCents: Math.round(prices[key] * 100) });
+      if (res.status !== "active") throw new Error("Subscription state could not be verified. Reload the Plans page.");
+      setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status }));
+      setBillingNotice(`Your ${TIERS[key].name} subscription is active.`);
     } catch (e) {
-      alert("Could not start your subscription: " + e.message);
+      if (e.setupRequired) {
+        setCardFormOpen(true);
+        setBillingNotice("Save a card first. Saving the card does not purchase a subscription. Confirm the plan separately afterward.");
+      } else alert("Could not start your subscription: " + e.message);
     }
     setBusy(false);
   }
@@ -213,22 +210,18 @@ export default function PlansPage() {
         {isComplimentary
           ? "Your company is on the owner plan — Pro Plus. Everything is included, and there is no subscription or card to manage."
           : hasSubscription
-            ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
-            : "Pick a tier to subscribe — your trial starts right here on this page, and your card is added here too."}
+            ? `Subscription status: ${status === "trialing" ? "existing arrangement requiring review" : status}. ${status === "trialing" ? " Contact support before changing your billing arrangement." : " Your plan and card are managed right here on this page."}`
+            : "Pick a paid plan. A payment card and explicit confirmation are required before purchase."}
       </p>
       {!isComplimentary && !hasSubscription && (
-        <p style={{
-          background: "var(--primary-bg)",
-          border: "1px solid var(--primary)",
-          borderRadius: 8,
-          padding: "10px 14px",
-          marginTop: 8,
-          fontSize: "0.92rem",
-        }}>
-          🎁 <strong>7-day free trial</strong> for new customers on every tier. No card required
-          to start — add one before the trial ends to keep your features.
-          See our <Link href="/terms">Terms</Link> for details.
-        </p>
+        <section className="panel" style={{padding:20, marginTop:16}}>
+          <p>No free trials are offered.</p>
+          {billingNotice && <p role="status">{billingNotice}</p>}
+          {isOwner && cardFormOpen && <BillingCardForm companyId={company.id} onSaved={cardSaved} onCancel={() => setCardFormOpen(false)} />}
+        </section>
+      )}
+      {!isComplimentary && status === "trialing" && (
+        <p role="status">This existing billing arrangement requires support review. It does not unlock paid features. You can review or cancel the subscription below.</p>
       )}
       {isOwner && !isComplimentary && hasSubscription && (
         <section className="panel" style={{ padding: 20, marginTop: 16, textAlign: "center" }}>
@@ -254,7 +247,7 @@ export default function PlansPage() {
           ) : (
             <p style={{ color: "var(--muted)", margin: "6px 0" }}>Loading your billing details…</p>
           )}
-          {cardFormOpen ? (
+          {status !== "trialing" && (cardFormOpen ? (
             <BillingCardForm
               companyId={company.id}
               onSaved={cardSaved}
@@ -268,13 +261,13 @@ export default function PlansPage() {
             >
               {billingSummary?.card ? "Update card" : "Add a card"}
             </button>
-          )}
+          ))}
         </section>
       )}
-      {isOwner && !isComplimentary && hasSubscription && status === "active" && (
+      {isOwner && !isComplimentary && hasSubscription && (status === "active" || status === "trialing") && (
         cancelInfo?.cancelAtPeriodEnd ? (
           <p style={{ color: "var(--muted)", marginTop: 12 }}>
-            Subscription ends {periodEndDate()}. You keep full access until then.
+            Subscription ends {periodEndDate()}.{status === "active" ? " You keep full access until then." : ""}
           </p>
         ) : (
           <div style={{ marginTop: 12 }}>
@@ -287,7 +280,7 @@ export default function PlansPage() {
             </button>
             {cancelArmed && (
               <p style={{ color: "var(--muted)", fontSize: "0.88rem", marginTop: 8 }}>
-                Your subscription will end at the end of the billing period. You keep full access until then.
+                Your subscription will end at the end of the billing period.{status === "active" ? " You keep full access until then." : ""}
               </p>
             )}
           </div>
@@ -296,7 +289,7 @@ export default function PlansPage() {
 
       {!isComplimentary && homePick && !hasSubscription && TIERS[homePick] && (
         <p role="status" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", marginTop: 16, fontSize: "0.92rem" }}>
-          🎁 You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start your trial.
+          You picked <strong>{TIERS[homePick].name}</strong> on the home page. Review its price and confirm payment below.
         </p>
       )}
 
@@ -309,7 +302,7 @@ export default function PlansPage() {
           // honestly instead of "CURRENT". A complimentary (owner) company
           // is current on Pro — its owner plan, Pro Plus — by exemption,
           // not by payment.
-          const isPaidCurrent = (hasSubscription || isComplimentary) && isCurrent;
+          const isPaidCurrent = ((hasSubscription && status === "active") || isComplimentary) && isCurrent;
           const isDefaultTier = !isComplimentary && !hasSubscription && isCurrent;
           return (
             <div
@@ -319,7 +312,7 @@ export default function PlansPage() {
             >
               <span className="card-kicker">{t.name}{isPaidCurrent ? " • CURRENT" : isDefaultTier ? " • DEFAULT ACCESS" : ""}</span>
               <h2 style={{ margin: "8px 0" }}>
-                ${prices ? prices[key] : t.examplePrice}
+                {prices ? `$${prices[key]}` : "Price unavailable"}
                 <span style={{ fontSize: "1rem", fontWeight: 400, color: "var(--muted)" }}>/mo</span>
               </h2>
               <p>{t.tagline}</p>
@@ -336,7 +329,7 @@ export default function PlansPage() {
                 </p>
               ) : isOwner ? (
                 hasSubscription ? (
-                  isCurrent ? (
+                  status === "trialing" ? <p>Contact support about your existing billing arrangement.</p> : isCurrent ? (
                     <p style={{ color: "var(--muted)", fontSize: "0.88rem" }}>This is your current plan.</p>
                   ) : (
                     <button onClick={() => changePlan(key)} disabled={busy} style={button}>
@@ -346,11 +339,11 @@ export default function PlansPage() {
                 ) : (
                   <button
                     onClick={() => subscribe(key)}
-                    disabled={busy}
+                    disabled={busy || cardFormOpen || !prices || !Number.isFinite(prices[key])}
                     style={button}
                   >
                     {confirmKey === key
-                      ? "Tap again to confirm"
+                      ? `Confirm paid subscription ($${prices?.[key]}/mo)`
                       : `Subscribe to ${t.name}`}
                   </button>
                 )

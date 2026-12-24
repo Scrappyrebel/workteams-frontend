@@ -24,7 +24,7 @@ export default function PrivacyPage() {
           limited liability company (&quot;Company,&quot; &quot;we,&quot; &quot;us,&quot; or
           &quot;our&quot;), collects, uses, shares, and protects personal information when
           you use WorkTeams, our workforce-management application for cleaning and
-          janitorial companies (the &quot;Service&quot;), at app.lillybsjanitorial.com.
+          janitorial companies (the &quot;Service&quot;), at workteamscrew.com.
         </p>
         <p style={p}>
           By using the Service, you agree to the collection and use of information as
@@ -156,7 +156,7 @@ export default function PrivacyPage() {
           to perform its function. Our current subprocessors are listed above. A data
           processing agreement (DPA) incorporating these subprocessors is available on
           request — contact us at{" "}
-          <a href="mailto:lillybsjanitorial@gmail.com">lillybsjanitorial@gmail.com</a>.
+          <a href="mailto:ridgefronttech@gmail.com">ridgefronttech@gmail.com</a>.
         </p>
 
         <h3 style={{ ...h, fontSize: "1.05rem" }}>4.2. Business account holders</h3>
@@ -208,7 +208,7 @@ export default function PrivacyPage() {
         </p>
         <p style={p}>
           To exercise any of these rights, contact us at{" "}
-          <a href="mailto:lillybsjanitorial@gmail.com">lillybsjanitorial@gmail.com</a>.
+          <a href="mailto:ridgefronttech@gmail.com">ridgefronttech@gmail.com</a>.
           We will respond within the timeframes required by applicable law. If you are
           an employee of a subscribing business, some requests (such as deletion of work
           records) may need to be directed to your employer, who controls that data.
@@ -239,7 +239,7 @@ export default function PrivacyPage() {
           directed to children under 13, and we do not knowingly collect personal
           information from children under 13. If we learn we have collected such
           information, we will delete it promptly. Contact{" "}
-          <a href="mailto:lillybsjanitorial@gmail.com">lillybsjanitorial@gmail.com</a>{" "}
+          <a href="mailto:ridgefronttech@gmail.com">ridgefronttech@gmail.com</a>{" "}
           if you believe a child has provided us information.
         </p>
       </div>
@@ -261,7 +261,7 @@ export default function PrivacyPage() {
           Ridgefront Tech LLC<br />
           29108 State Highway Y, Cabin A<br />
           Jonesburg, MO 63351<br />
-          <a href="mailto:lillybsjanitorial@gmail.com">lillybsjanitorial@gmail.com</a>
+          <a href="mailto:ridgefronttech@gmail.com">ridgefronttech@gmail.com</a>
         </p>
       </div>
 
