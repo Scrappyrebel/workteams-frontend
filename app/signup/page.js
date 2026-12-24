@@ -69,10 +69,9 @@ export default function SignupPage() {
         <h2>Create your account.</h2>
         {pickedTier && TIERS[pickedTier] && (
           <p style={successStyle}>
-            🎁 You picked <strong>{TIERS[pickedTier].name}</strong>
-            {pickedPrice ? <> — ${pickedPrice}/month after your trial</> : ""}. Your free
-            7-day trial starts when you create your company, and the Plans page will
-            have this plan ready for you. No card required to start.
+            You picked <strong>{TIERS[pickedTier].name}</strong>
+            {pickedPrice ? <> — ${pickedPrice}/month</> : ""}. Create your company
+            first, and the Plans page will have this plan ready for you.
           </p>
         )}
 
@@ -113,7 +112,7 @@ export default function SignupPage() {
             {loading ? "Creating…" : "Create account"}
           </button>
           <p style={{ marginTop: 12, fontSize: "0.85rem", color: "var(--muted)" }}>
-            Start your 7-day free trial — by signing up you agree to our{" "}
+            By signing up you agree to our{" "}
             <Link href="/terms" style={linkStyle}>Terms</Link> and{" "}
             <Link href="/privacy" style={linkStyle}>Privacy Policy</Link>.
           </p>

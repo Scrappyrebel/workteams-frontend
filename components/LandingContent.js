@@ -228,7 +228,7 @@ function SiteNav() {
       </nav>
       <div className="wt2-m-nav-cta">
         <Link href="/login" className="wt2-m-btn wt2-m-btn-navghost">Sign in</Link>
-        <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary">Start free trial</Link>
+        <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary">Get started</Link>
       </div>
     </header>
   );
@@ -305,11 +305,10 @@ function Hero() {
           </p>
           <div className="wt2-m-cta-row">
             <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
-              Start my 7-day free trial
+              Get started
             </Link>
             <a href="#pricing" className="wt2-m-btn wt2-m-btn-hero-outline wt2-m-btn-lg">See plans &amp; pricing</a>
           </div>
-          <p className="wt2-m-cta-note">7-day free trial · No card required</p>
         </div>
         <HeroPhones />
       </div>
@@ -338,7 +337,7 @@ function CrewSignInStrip() {
 
 const BADGES = [
   "GPS-verified clock-ins",
-  "7-day free trial",
+  "Payroll-ready reports",
   "Built for cleaning & janitorial teams",
   "Works on any smartphone",
 ];
@@ -512,7 +511,7 @@ function Pricing({ tierKeys, prices }) {
       <p className="wt2-m-eyebrow">Pricing</p>
       <h2 className="wt2-m-h2">Simple, transparent pricing</h2>
       <p className="wt2-m-section-sub">
-        7-day free trial on every tier. No card required — pick your tier before the trial ends to keep going.
+        Every tier is a paid plan from the day you start. Pick the tier that fits your crew.
       </p>
       <div className="wt2-m-tiers">
         {tierKeys.map((key, i) => {
@@ -540,7 +539,7 @@ function Pricing({ tierKeys, prices }) {
                 href={`/signup?tier=${key}`}
                 className={featured ? "wt2-m-btn wt2-m-btn-tier-featured wt2-m-btn-block" : "wt2-m-btn wt2-m-btn-tier wt2-m-btn-block"}
               >
-                {i === 0 ? "Start free trial" : `Choose ${tier.name}`}
+                {`Choose ${tier.name}`}
               </Link>
             </article>
           );
@@ -594,11 +593,10 @@ function FinalCta() {
   return (
     <section className="wt2-m-final">
       <h2>Ready to keep every shift covered?</h2>
-      <p>Try WorkTeams free for 7 days and run your cleaning business from your pocket.</p>
+      <p>Run your cleaning business from your pocket.</p>
       <Link href="/signup" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">
-        Start my 7-day free trial
+        Get started
       </Link>
-      <p className="wt2-m-final-note">7-day free trial · No card required</p>
     </section>
   );
 }

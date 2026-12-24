@@ -61,12 +61,12 @@ export async function POST(req) {
       .single();
     if (companyErr || !company) return NextResponse.json({ error: "Company not found" }, { status: 404 });
 
-    // Duplicate-subscription guard: an active/trialing subscription means
+    // Duplicate-subscription guard: an active subscription means
     // the customer should use the billing portal, not start a second one.
     if (company.stripe_subscription_id) {
       try {
         const existing = await stripe.subscriptions.retrieve(company.stripe_subscription_id);
-        if (existing.status === "active" || existing.status === "trialing") {
+        if (existing.status === "active") {
           return NextResponse.json(
             { error: "This company already has an active subscription. Change plans on the Plans page.", portal: true },
             { status: 409 }
@@ -128,8 +128,6 @@ export async function POST(req) {
         line_items: [{ price: priceRow.stripe_price_id, quantity: 1 }],
         subscription_data: {
           metadata: { company_id: companyId, tier },
-          trial_period_days: 7,
-          trial_settings: { end_behavior: { missing_payment_method: "cancel" } },
         },
         metadata: { company_id: companyId, tier },
         success_url: `${APP_URL}/app/${companyId}/plans/success?session_id={CHECKOUT_SESSION_ID}`,
