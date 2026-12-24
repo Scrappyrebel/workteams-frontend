@@ -198,6 +198,7 @@ export default function LandingContent({ homeHref = "/" } = {}) {
 }
 
 function LandingBody({ homeHref }) {
+  const { t } = usePublicLang();
   const tierKeys = ["starter", "plus", "pro"];
   const [prices, setPrices] = useState(null);
 
@@ -209,6 +210,9 @@ function LandingBody({ homeHref }) {
 
   return (
     <main className="wt2-m-site">
+      <div style={{ background: "#0d47a1", color: "#fff", textAlign: "center", padding: "9px 12px", fontWeight: 600, fontSize: "14px", lineHeight: 1.35 }}>
+        {t.banner}
+      </div>
       <SiteNav homeHref={homeHref} />
       <Hero />
       <CrewSignInStrip />
