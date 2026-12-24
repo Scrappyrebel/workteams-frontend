@@ -201,3 +201,5 @@ test("helper lib is pure: no writes, no network, no supabase, no photo/storage c
     assert.ok(!lib.toLowerCase().includes(banned), `helper lib performs no ${banned}`);
   }
 });
+
+await import("./check-walkthrough-list-pagination.mjs");
