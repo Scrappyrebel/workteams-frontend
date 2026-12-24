@@ -23,7 +23,7 @@ if(typeof WebSocket!=="function"){
 const temp=mkdtempSync(join(tmpdir(),"wt-public-browser-"));
 const isolatedEnv={
  PATH:process.env.PATH,HOME:temp,TMPDIR:temp,LANG:"C.UTF-8",
- NEXT_TELEMETRY_DISABLED:"1",NODE_ENV:"development",
+ NEXT_TELEMETRY_DISABLED:"1",NODE_ENV:"production",
  NEXT_PUBLIC_SUPABASE_URL:"",NEXT_PUBLIC_SUPABASE_ANON_KEY:"",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"",
 };
 let server,chrome,ws;
@@ -49,8 +49,8 @@ isolatedEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY="sb_publishable_ci_build_placeholder";
 isolatedEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="sb_publishable_ci_build_placeholder";
 try{
  // No provider credentials from the parent's build environment are inherited.
- server=spawnOwned(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port",String(port)],isolatedEnv);
- await until(async()=>{const r=await fetch(origin+"/preview?lang=en",{signal:AbortSignal.timeout(3000)});if(!r.ok)return false;return (await r.text()).includes("wt2-m-hero-photo")},120000,"isolated Next public route");
+ server=spawnOwned(process.execPath,["node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port",String(port)],isolatedEnv);
+ await until(async()=>{const r=await fetch(origin+"/preview?lang=en",{signal:AbortSignal.timeout(3000)});if(!r.ok)return false;return (await r.text()).includes("wt2-m-hero-photo")},120000,"isolated production Next public route");
  let executable;
  for(const name of ["google-chrome","google-chrome-stable","chromium"]){
   try{const x=execFileSync("which",[name],{encoding:"utf8"}).trim();if(x){executable=x;break}}catch{}
