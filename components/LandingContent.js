@@ -244,7 +244,7 @@ function SiteNav({ homeHref }) {
       </nav>
       <div className="wt2-m-nav-cta">
         <Link href="/login" className="wt2-m-btn wt2-m-btn-navghost">{t.nav.signIn}</Link>
-        <a href="#features" className="wt2-m-btn wt2-m-btn-primary">{t.nav.explore}</a>
+        <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary">{t.nav.signupPreview}</Link>
       </div>
       <LangSwitch className="wt2-m-nav-lang" />
     </header>
