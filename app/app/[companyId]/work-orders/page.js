@@ -8,6 +8,7 @@ import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { chicagoToday } from "../../../../lib/dates";
+import { readWorkOrderList } from "../../../../lib/work-order-read.mjs";
 import {
   isWorkOrderOverdue,
   isWorkOrderDueToday,
@@ -68,40 +69,11 @@ function CompanyWorkOrders() {
     const current = ++request.current;
     setReadState("loading");
     try {
-      const sb = supabase();
-      let q = sb
-        .from("work_orders")
-        .select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")
-        .eq("company_id", company.id)
-        .order("created_at", { ascending: false });
-      // Employees only see their own assigned work orders.
-      if (!isManager) q = q.eq("assigned_to", member.id);
-      const { data, error } = await q;
-      if (error || !Array.isArray(data)) throw new Error("Work orders unavailable");
-      const rows = data;
-      const ids = [...new Set(rows.map((r) => r.assigned_to).filter(Boolean))];
-      let names = {};
-      if (ids.length > 0) {
-        const result = await sb.from("team_directory").select("id, display_name").in("id", ids);
-        if (result.error || !Array.isArray(result.data)) throw new Error("Assignees unavailable");
-        for (const m of result.data) names[m.id] = m.display_name;
-      }
-      let nextLocations = [], nextMembers = [];
-      if (isManager) {
-        const [locs, ms] = await Promise.all([
-          sb.from("locations").select("id, name").eq("company_id", company.id).order("name"),
-          sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name"),
-        ]);
-        if (locs.error || ms.error || !Array.isArray(locs.data) || !Array.isArray(ms.data)) {
-          throw new Error("Work order supporting records unavailable");
-        }
-        nextLocations = locs.data;
-        nextMembers = ms.data;
-      }
+      const result = await readWorkOrderList(supabase(), company.id, member?.id, isManager);
       if (current !== request.current) return;
-      setOrders(rows.map((r) => ({ ...r, assignee_name: r.assigned_to ? names[r.assigned_to] || "Assigned team member" : "Unassigned" })));
-      setLocations(nextLocations);
-      setMembers(nextMembers);
+      setOrders(result.orders);
+      setLocations(result.locations);
+      setMembers(result.members);
       setReadState("ready");
     } catch {
       if (current === request.current) setReadState("failed");
