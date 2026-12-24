@@ -27,7 +27,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "review/sammy-workteams-public-preview-dec24": false
+      "review/sammy-workteams-public-preview-dec24": false,
+      "review/sammy-workteams-direct-preview-dec24": false
     }
   }
 }

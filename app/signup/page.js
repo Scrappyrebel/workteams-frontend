@@ -181,7 +181,7 @@ function PreviewNotice() {
           <p className="wt2-m-eyebrow">{t.preview.eyebrow}</p>
           <h1>{t.preview.heading}</h1>
           <p role="status">{t.preview.text}</p>
-          <Link href="/" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">{t.preview.browse}</Link>
+          <Link href="/preview" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">{t.preview.browse}</Link>
           <Link href="/login" className="wt2-m-btn wt2-m-btn-tier wt2-m-btn-block">{t.preview.signIn}</Link>
         </section>
       </div>

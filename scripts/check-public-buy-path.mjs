@@ -32,7 +32,7 @@ test("public preview is explicitly closed for account creation and purchases", (
 test("direct public signup renders a view-only notice and skips the original enrollment component", () => {
   const signup = read("app/signup/page.js");
   const notice = signup.slice(signup.indexOf("function PreviewNotice()"), signup.indexOf("export default function SignupPage()"));
-  assert.ok(notice.includes('href="/"') && notice.includes('href="/login"'));
+  assert.ok(notice.includes('href="/preview"') && notice.includes('href="/login"'));
   assert.ok(!/<form|<input|auth\.|fetch\(|supabase\(/.test(notice));
   assert.match(signup,/if \(WORKTEAMS_PUBLIC_SALES_OPEN\) return <EnrollmentSignupPage \/>;/);
   assert.match(signup,/return <PublicLangProvider page="signup"><PreviewNotice \/><\/PublicLangProvider>;/);
@@ -78,4 +78,14 @@ test("prices are never fabricated from examples or incomplete reads", () => {
   assert.equal(validatePublicPrices([...rows,{tier:"starter",price:45}]),null);
   assert.equal(validatePublicPrices(rows.map(x=>x.tier==="pro"?{...x,price:"unknown"}:x)),null);
   assert.equal(validatePublicPrices(null),null);
+});
+
+
+test("direct public preview stays available to existing signed-in owners without changing home/app routing", () => {
+  const page = read("app/preview/page.js");
+  assert.ok(page.includes('<LandingContent homeHref="/preview" />'));
+  assert.ok(!/getUser|useRouter|supabase|redirect|fetch\(/.test(page));
+  const landing = read("components/LandingContent.js");
+  assert.ok(landing.includes('LandingContent({ homeHref = "/" } = {})'));
+  assert.ok(landing.includes('<Link href={homeHref} className="wt2-m-nav-brand">'));
 });
