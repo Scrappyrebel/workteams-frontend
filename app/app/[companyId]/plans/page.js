@@ -125,7 +125,7 @@ export default function PlansPage() {
     // Starter tier buying Starter). With an active subscription, plan
     // changes happen in-app below (changePlan) — the owner is never
     // sent off-site. The first purchase is in-app too (W25): the API
-    // creates the subscription and the trial starts on this page;
+    // creates the subscription and it starts on this page;
     // the card is then added with the billing section's own form.
     if (!isOwner || (key === tier && hasSubscription)) return;
     if (confirmKey !== key) {
@@ -138,9 +138,8 @@ export default function PlansPage() {
     try {
       const res = await api("/api/stripe/subscribe", { companyId: company.id, tier: key });
       setBilling((b) => ({ ...(b || {}), tier: key, subscription_status: res.status || "active" }));
-      const ends = res.trialEnd ? new Date(res.trialEnd * 1000).toLocaleDateString() : "";
       setBillingNotice(
-        `Your ${TIERS[key].name} trial has started${ends ? ` — it runs through ${ends}` : ""}. Add a card below to keep it after the trial; with no card on file, it cancels when the trial ends.`
+        `Your ${TIERS[key].name} subscription has started. Add a card below so your plan can be charged.`
       );
       setCardFormOpen(true);
     } catch (e) {
@@ -214,7 +213,7 @@ export default function PlansPage() {
           ? "Your company is on the owner plan — Pro Plus. Everything is included, and there is no subscription or card to manage."
           : hasSubscription
             ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
-            : "Pick a tier to subscribe — your trial starts right here on this page, and your card is added here too."}
+            : "Pick a tier to subscribe — it starts right here on this page, and your card is added here too."}
       </p>
       {!isComplimentary && !hasSubscription && (
         <p style={{
@@ -225,8 +224,7 @@ export default function PlansPage() {
           marginTop: 8,
           fontSize: "0.92rem",
         }}>
-          🎁 <strong>7-day free trial</strong> for new customers on every tier. No card required
-          to start — add one before the trial ends to keep your features.
+          New subscriptions are paid from the day they start — there is no free trial.
           See our <Link href="/terms">Terms</Link> for details.
         </p>
       )}
@@ -296,7 +294,7 @@ export default function PlansPage() {
 
       {!isComplimentary && homePick && !hasSubscription && TIERS[homePick] && (
         <p role="status" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", marginTop: 16, fontSize: "0.92rem" }}>
-          🎁 You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start your trial.
+          You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start.
         </p>
       )}
 

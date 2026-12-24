@@ -17,14 +17,13 @@ function authedClient(token) {
   });
 }
 
-// POST { companyId, tier } -> { ok, tier, status, trialEnd }  (owner only)
+// POST { companyId, tier } -> { ok, tier, status }  (owner only)
 // In-app first purchase (Wendy, 2026-11-06; W25, 2026-11-29): the
-// subscription is created through the Stripe API and the trial starts
-// on the Plans page — the customer is never sent to hosted checkout.
-// Terms are identical to the hosted flow this replaces: 7-day trial,
-// and if no payment method is on file when the trial ends, the
-// subscription cancels (trial_settings end_behavior). Activation
-// writes the same four companies fields the webhook writes on
+// subscription is created through the Stripe API and starts on the
+// Plans page — the customer is never sent to hosted checkout.
+// There is no trial period (Wendy, 2026-12-22: no free trials): the
+// subscription is a paid subscription from the moment it is created.
+// Activation writes the same four companies fields the webhook writes on
 // checkout.session.completed; customer.subscription.updated keeps
 // the row in sync from there, exactly as with a hosted purchase.
 export async function POST(req) {
@@ -69,13 +68,13 @@ export async function POST(req) {
       .single();
     if (companyErr || !company) return NextResponse.json({ error: "Company not found" }, { status: 404 });
 
-    // Duplicate-subscription guard: an active/trialing subscription
+    // Duplicate-subscription guard: an active subscription
     // means the customer changes plans on the Plans page instead of
     // starting a second subscription.
     if (company.stripe_subscription_id) {
       try {
         const existing = await stripe.subscriptions.retrieve(company.stripe_subscription_id);
-        if (existing.status === "active" || existing.status === "trialing") {
+        if (existing.status === "active") {
           return NextResponse.json(
             { error: "This company already has an active subscription. Change plans on the Plans page." },
             { status: 409 }
@@ -118,8 +117,6 @@ export async function POST(req) {
       {
         customer: customerId,
         items: [{ price: priceRow.stripe_price_id }],
-        trial_period_days: 7,
-        trial_settings: { end_behavior: { missing_payment_method: "cancel" } },
         metadata: { company_id: companyId, tier },
       },
       { idempotencyKey: `wt-subscribe-${companyId}-${tier}-${Date.now()}` }
@@ -147,7 +144,6 @@ export async function POST(req) {
       ok: true,
       tier,
       status: "active",
-      trialEnd: subscription.trial_end || null,
     });
   } catch (e) {
     console.error("stripe subscribe error", e);

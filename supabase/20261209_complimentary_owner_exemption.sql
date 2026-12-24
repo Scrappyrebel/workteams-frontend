@@ -18,8 +18,10 @@
 --
 -- This file replaces ONLY the company_tier_meets definition from
 -- 024_audit_repair.sql; the revoke/grant are restated so the file
--- is self-contained. Paying companies are unchanged: their branches
--- keep the exact tier + active/trialing conditions from 024.
+-- is self-contained. Paying companies keep the tier conditions from
+-- 024, with one change (Wendy, 2026-12-22: no free trials): only an
+-- 'active' subscription status counts — 'trialing' no longer grants
+-- paid-tier access, matching lib/tiers.js PAID_SUBSCRIPTION_STATUSES.
 --
 -- One transaction: paste the whole file into one fresh query tab
 -- and press Run once.
@@ -39,14 +41,14 @@ as $$
       where c.id = cid
         and (c.is_complimentary
              or (c.tier in ('plus', 'pro')
-                 and c.subscription_status in ('active', 'trialing')))
+                 and c.subscription_status in ('active')))
     )
     when required = 'pro' then exists (
       select 1 from public.companies c
       where c.id = cid
         and (c.is_complimentary
              or (c.tier = 'pro'
-                 and c.subscription_status in ('active', 'trialing')))
+                 and c.subscription_status in ('active')))
     )
     else false
   end;

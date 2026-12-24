@@ -56,7 +56,9 @@ async function tierForSubscription(subscription, sb, stripe) {
 }
 
 function statusFor(stripeStatus) {
-  if (stripeStatus === "trialing") return "trialing";
+  // No trial subscriptions are created anymore (Wendy, 2026-12-22), so
+  // there is no "trialing" mapping: a status is stored as Stripe reports
+  // it, and only "active" counts as paid access (lib/tiers.js).
   if (stripeStatus === "past_due" || stripeStatus === "unpaid") return "past_due";
   if (stripeStatus === "active") return "active";
   return stripeStatus;

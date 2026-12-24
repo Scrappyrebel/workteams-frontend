@@ -5,10 +5,10 @@ import { TIERS } from "../../../../../lib/tiers";
 // The checkout route puts ?session_id={CHECKOUT_SESSION_ID} on this URL.
 // Read the purchase back from Stripe (the source of truth for what was
 // actually bought) so the customer sees their real plan, price, and the
-// date that matters — trial end while trialing, next billing date once
-// active. Any failure (no session id, a session for another company, a
-// Stripe hiccup) falls back to the plain confirmation below: the page
-// only states facts it could verify.
+// date that matters — the next billing date. Any failure (no session
+// id, a session for another company, a Stripe hiccup) falls back to
+// the plain confirmation below: the page only states facts it could
+// verify.
 async function loadPurchaseFacts(companyId, sessionId) {
   if (!sessionId || !process.env.STRIPE_SECRET_KEY) return null;
   try {
@@ -33,7 +33,6 @@ async function loadPurchaseFacts(companyId, sessionId) {
       currency: price?.currency || "usd",
       interval: price?.recurring?.interval || "month",
       status: sub.status || null,
-      trialEnd: sub.trial_end ? new Date(sub.trial_end * 1000) : null,
       periodEnd: periodEndRaw ? new Date(periodEndRaw * 1000) : null,
     };
   } catch {
@@ -61,7 +60,6 @@ function formatDate(d) {
 }
 
 const STATUS_LABELS = {
-  trialing: "Free trial",
   active: "Active",
   past_due: "Past due",
   canceled: "Canceled",
@@ -109,12 +107,6 @@ export default async function PlanSuccess({ params, searchParams }) {
             <p style={{ margin: "6px 0" }}>
               <strong>Status:</strong>{" "}
               {STATUS_LABELS[facts.status] || facts.status}
-            </p>
-          )}
-          {facts.status === "trialing" && facts.trialEnd && (
-            <p style={{ margin: "6px 0" }}>
-              <strong>Trial ends:</strong> {formatDate(facts.trialEnd)} — that's
-              when your plan price starts unless you cancel before then.
             </p>
           )}
           {facts.status === "active" && facts.periodEnd && (
