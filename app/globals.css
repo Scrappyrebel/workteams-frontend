@@ -1607,3 +1607,69 @@ h2 {
 /* Public preview labels; presentation only. */
 .wt2-m-site .wt2-m-tier-preview-status { padding: 12px; text-align: center; font-size: .9rem; font-weight: 700; color: inherit; }
 .wt2-m-site .wt2-m-sample-label { text-align: center; margin-top: 8px; font-size: .85rem; color: #fff; }
+
+/* ---- Landing page photographs (Dec 24) — the signed-out page was flat
+   blue-and-white with zero photos; these rules put real cleaning-crew
+   photography on the bright-blue brand without touching any wording.
+   New classes only, plus z-index/position layering on the hero and
+   final-CTA photo layers. Photos live in public/images/landing/. ---- */
+.wt2-m-hero-photo {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 62%;
+}
+.wt2-m-hero::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(25,118,210,.52) 0%, rgba(21,101,192,.66) 55%, rgba(13,71,161,.93) 100%);
+}
+.wt2-m-hero::before { z-index: 2; }
+.wt2-m-hero-inner { z-index: 3; }
+.wt2-m-feat-photo {
+  display: block; width: calc(100% + 40px); max-width: none; height: 170px; object-fit: cover;
+  margin: -22px -20px 16px; border-radius: 22px 22px 0 0;
+}
+.wt2-m-hero-collage {
+  grid-column: 1 / -1; display: flex; gap: 12px; margin-top: 6px;
+  overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory;
+}
+.wt2-m-hero-collage img {
+  flex: 0 0 68%; width: 68%; height: 200px; object-fit: cover;
+  border-radius: 20px; border: 3px solid rgba(255,255,255,.85);
+  box-shadow: 0 18px 36px rgba(13,71,161,.35); scroll-snap-align: start;
+}
+@media (min-width: 700px) {
+  .wt2-m-hero-collage { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; padding-bottom: 0; }
+  .wt2-m-hero-collage img { width: 100%; height: 210px; }
+}
+.wt2-m-founder-photo {
+  width: 100%; max-width: 100%; max-height: 300px; object-fit: cover; object-position: center 30%;
+  border-radius: 20px; border: 3px solid #fff;
+  box-shadow: 0 16px 34px rgba(25,118,210,.22); flex: none;
+}
+@media (max-width: 759px) {
+  .wt2-m-founder-inner { flex-wrap: wrap; }
+  .wt2-m-founder-photo { order: 3; }
+}
+@media (min-width: 760px) {
+  .wt2-m-founder-photo { width: 250px; height: 340px; max-height: none; align-self: center; }
+}
+.wt2-m-step-photo {
+  display: block; width: min(300px, 100%); max-width: 100%; height: 178px; object-fit: cover;
+  border-radius: 16px; border: 3px solid var(--b-pale);
+  box-shadow: 0 12px 26px rgba(25,118,210,.16); margin: 2px 0 12px;
+}
+@media (min-width: 900px) {
+  .wt2-m-step-photo { width: 100%; height: 165px; margin: 0 auto 14px; }
+}
+.wt2-m-staffing-photo {
+  width: 100%; max-width: 100%; max-height: 340px; object-fit: cover; object-position: center 22%;
+  border-radius: 26px; border: 3px solid rgba(255,255,255,.85);
+  box-shadow: 0 26px 50px rgba(13,71,161,.30);
+}
+@media (min-width: 900px) {
+  .wt2-m-staffing-inner { grid-template-columns: 1.15fr .85fr .62fr; }
+  .wt2-m-staffing-photo { height: 100%; max-height: none; min-height: 380px; }
+}
+.wt2-m-final-photo {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 40%; opacity: .28;
+}
