@@ -24,5 +24,11 @@
       "path": "/api/cron/open-shift-watchdog",
       "schedule": "*/5 * * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "review/sammy-workteams-public-preview-dec24": false,
+      "review/sammy-workteams-direct-preview-dec24": false
+    }
+  }
 }

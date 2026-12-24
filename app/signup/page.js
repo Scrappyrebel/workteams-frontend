@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { PublicLangProvider, LangSwitch, usePublicLang } from "../../components/PublicLang";
+import { WORKTEAMS_PUBLIC_SALES_OPEN } from "../../lib/public-preview-release.mjs";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
@@ -9,7 +11,7 @@ import { getSession } from "../../lib/session";
 import { TIERS } from "../../lib/tiers";
 import { getTierPrices } from "../../lib/product";
 
-export default function SignupPage() {
+function EnrollmentSignupPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -168,3 +170,26 @@ const linkStyle = {
   fontWeight: 700,
   textDecoration: "underline",
 };
+
+function PreviewNotice() {
+  const { t } = usePublicLang();
+  return (
+    <main className="wt2-m-site" style={{ minHeight: "100vh", padding: 24 }}>
+      <div style={{ maxWidth: 520, margin: "32px auto" }}>
+        <LangSwitch className="wt2-m-nav-lang" />
+        <section className="wt2-m-tier" style={{ marginTop: 20 }}>
+          <p className="wt2-m-eyebrow">{t.preview.eyebrow}</p>
+          <h1>{t.preview.heading}</h1>
+          <p role="status">{t.preview.text}</p>
+          <Link href="/preview" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">{t.preview.browse}</Link>
+          <Link href="/login" className="wt2-m-btn wt2-m-btn-tier wt2-m-btn-block">{t.preview.signIn}</Link>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export default function SignupPage() {
+  if (WORKTEAMS_PUBLIC_SALES_OPEN) return <EnrollmentSignupPage />;
+  return <PublicLangProvider page="signup"><PreviewNotice /></PublicLangProvider>;
+}
