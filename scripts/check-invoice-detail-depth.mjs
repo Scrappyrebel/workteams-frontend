@@ -1,3 +1,4 @@
+import "./check-invoice-location-read.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

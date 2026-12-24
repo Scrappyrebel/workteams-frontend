@@ -11,6 +11,7 @@ import { getUser } from "../../../../lib/session";
 import { chicagoToday } from "../../../../lib/dates";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
 import { readSupplyRows as readVerifiedRows } from "../../../../lib/supply-register-read.mjs";
+import { readInvoiceLocations } from "../../../../lib/invoice-location-read.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -56,6 +57,11 @@ function missingInvoiceRegister(error) {
 
 export default function InvoicesPage() {
   const { company, member, loading } = useCompany();
+  const key = JSON.stringify([company?.id, member?.user_id, member?.role, loading]);
+  return <InvoicesContent key={key} />;
+}
+function InvoicesContent() {
+  const { company, member, loading } = useCompany();
   const router = useRouter();
   const [invoices, setInvoices] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -87,7 +93,7 @@ export default function InvoicesPage() {
   }, [company?.timezone]);
 
   async function load() {
-    if (!company?.id || activeCompany.current !== company.id) return;
+    if (!isManager || !company?.id || activeCompany.current !== company.id) return;
     const requestedCompanyId = company.id;
     const current = ++readVersion.current;
     setReadState("loading");
@@ -96,25 +102,27 @@ export default function InvoicesPage() {
     const sb = supabase();
     const [invoiceResult, locationResult] = await Promise.all([
       readVerifiedRows(() => sb.from("invoices")
-        .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
+        .select("id, company_id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
         .eq("company_id", company.id)
         .order("created_at", { ascending: false }).order("id")),
-      readVerifiedRows(() => sb.from("locations")
-        .select("id, name, client_name, client_phone", { count: "exact" })
-        .eq("company_id", company.id)
-        .order("name").order("id")),
+      readInvoiceLocations(sb, company.id),
     ]);
     if (current !== readVersion.current || activeCompany.current !== requestedCompanyId) return;
     setVerifiedCompanyId(requestedCompanyId);
-    if (invoiceResult.error || !Array.isArray(invoiceResult.data)) {
+    if (invoiceResult.error || !Array.isArray(invoiceResult.data) || invoiceResult.data.some(r => r.company_id !== requestedCompanyId)) {
       setInvoices([]);
       setLocations([]);
       setReadState(missingInvoiceRegister(invoiceResult.error) ? "unavailable" : "failed");
       return;
     }
     setInvoices(invoiceResult.data);
-    setLocations(locationResult.error || !Array.isArray(locationResult.data) ? [] : locationResult.data);
-    setLocationsUnavailable(Boolean(locationResult.error) || !Array.isArray(locationResult.data));
+    const sitesAvailable = !locationResult.error && Array.isArray(locationResult.data);
+    setLocations(sitesAvailable ? locationResult.data : []);
+    setLocationsUnavailable(!sitesAvailable);
+    // Manual entry remains available. Never leave a previously selected site
+    // id hidden in the form if the refreshed location list cannot verify it.
+    const siteIds = new Set(sitesAvailable ? locationResult.data.map(r => r.id) : []);
+    setForm(f => f.location_id && !siteIds.has(f.location_id) ? { ...f, location_id: "" } : f);
     setReadState("ready");
   }
 
@@ -146,6 +154,10 @@ export default function InvoicesPage() {
     e.preventDefault();
     setError("");
     if (readState !== "ready" || verifiedCompanyId !== company.id) return;
+    if (!isManager || (form.location_id && !locations.some(l => l.id === form.location_id))) {
+      setError("Choose a verified client location or type the client details manually.");
+      return;
+    }
     if (!form.client_name.trim()) {
       setError("Give the invoice a client name (pick a location or type one).");
       return;

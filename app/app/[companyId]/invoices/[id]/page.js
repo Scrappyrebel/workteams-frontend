@@ -31,6 +31,12 @@ function dollarsToNumber(s) {
 }
 
 export default function InvoiceDetailPage() {
+  const { company, member, loading } = useCompany();
+  const params = useParams();
+  const key = JSON.stringify([company?.id, member?.user_id, member?.role, params.id, loading]);
+  return <InvoiceDetailContent key={key} />;
+}
+function InvoiceDetailContent() {
   const params = useParams();
   const router = useRouter();
   const invoiceId = params.id;
@@ -63,6 +69,7 @@ export default function InvoiceDetailPage() {
 
   async function load() {
     if (!scope || activeScope.current !== scope) return;
+    if (!isManager) return;
     const current = ++readVersion.current;
     const requestedScope = scope;
     setReadState("loading");
