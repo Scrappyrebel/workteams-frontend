@@ -2,10 +2,11 @@
 
 import Sheet from "../../../../lib/PlanningWorksheet";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import {
   INTAKE_FIELDS,
   PHONE_QUESTIONS,
@@ -66,7 +67,14 @@ function QuestionFields({ defs, values, onChange }) {
 }
 
 export default function WalkthroughsPage() {
+  const { company, member } = useCompany();
+  return <CompanyWalkthroughs key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])} />;
+}
+
+function CompanyWalkthroughs() {
   const { company, member, loading } = useCompany();
+  const generation = useRef(0);
+  const [readState, setReadState] = useState("loading");
   const [walkthroughs, setWalkthroughs] = useState([]);
   const [locations, setLocations] = useState([]);
   const [draftBids, setDraftBids] = useState([]);
@@ -90,53 +98,69 @@ export default function WalkthroughsPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "walkthroughs", member?.role);
 
   async function load() {
-    const sb = supabase();
-    let { data, error } = await sb
-      .from("walkthroughs")
-      .select(FULL_SELECT)
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if (error && isMissingSchemaError(error)) {
-      setQReady(false);
-      ({ data } = await sb
-        .from("walkthroughs")
-        .select(LEGACY_SELECT)
-        .eq("company_id", company.id)
-        .order("created_at", { ascending: false }));
-    } else if (!error) {
-      setQReady(true);
-    }
-    const rows = data || [];
-    // Area counts + total sqft per walkthrough in one batch.
-    let stats = {};
-    if (rows.length > 0) {
-      const { data: areas } = await sb
-        .from("walkthrough_areas")
-        .select("walkthrough_id, square_footage")
-        .in("walkthrough_id", rows.map((r) => r.id));
-      for (const a of areas || []) {
-        const s = stats[a.walkthrough_id] || { count: 0, sqft: 0 };
-        s.count += 1;
-        s.sqft += Number(a.square_footage || 0);
-        stats[a.walkthrough_id] = s;
+    if (!company?.id || !allowed || !isManager) return;
+    const request = ++generation.current;
+    setReadState("loading");
+    try {
+      const sb = supabase();
+      // Preserve the pre-067 select fallback only when the first request
+      // explicitly reports missing schema. Later/partial errors are not
+      // evidence that the question set is unavailable.
+      const readWalkthroughs = (select, allowLegacy) => readCompleteRows(() => {
+        const query = sb.from("walkthroughs").select(select, { count: "exact" })
+          .eq("company_id", company.id).order("created_at", { ascending: false }).order("id");
+        return { async range(start, end) {
+          const response = await query.range(start, end);
+          if (allowLegacy && start === 0 && response.error && isMissingSchemaError(response.error)) {
+            throw Object.assign(new Error("Question fields unavailable"), { missingQuestionSchema: true });
+          }
+          return response;
+        } };
+      });
+      let rows, questionsReady = true;
+      try {
+        rows = await readWalkthroughs(FULL_SELECT, true);
+      } catch (error) {
+        if (!error?.missingQuestionSchema) throw error;
+        rows = await readWalkthroughs(LEGACY_SELECT, false);
+        questionsReady = false;
       }
+      // Count all existing room records; no media or proof path is queried.
+      const stats = {};
+      for (let start = 0; start < rows.length; start += 50) {
+        const batch = rows.slice(start, start + 50).map(r => r.id);
+        const areas = await readCompleteRows(() => sb.from("walkthrough_areas")
+          .select("id, walkthrough_id, square_footage", { count: "exact" })
+          .in("walkthrough_id", batch).order("id"), row => batch.includes(row.walkthrough_id));
+        for (const a of areas) {
+          const s = stats[a.walkthrough_id] || { count: 0, sqft: 0 };
+          s.count += 1;
+          s.sqft += Number(a.square_footage || 0);
+          stats[a.walkthrough_id] = s;
+        }
+      }
+      const [locs, bids] = await Promise.all([
+        readCompleteRows(() => sb.from("locations").select("id, name", { count: "exact" })
+          .eq("company_id", company.id).order("name").order("id")),
+        readCompleteRows(() => sb.from("bids").select("id, title, client_name", { count: "exact" })
+          .eq("company_id", company.id).eq("status", "draft").order("created_at", { ascending: false }).order("id")),
+      ]);
+      if (request !== generation.current) return;
+      setQReady(questionsReady);
+      setWalkthroughs(rows.map((r) => ({ ...r, ...stats[r.id], count: stats[r.id]?.count || 0, sqft: stats[r.id]?.sqft || 0 })));
+      setLocations(locs);
+      setDraftBids(bids);
+      setReadState("ready");
+    } catch {
+      if (request === generation.current) setReadState("failed");
     }
-    setWalkthroughs(rows.map((r) => ({ ...r, ...stats[r.id], count: stats[r.id]?.count || 0, sqft: stats[r.id]?.sqft || 0 })));
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    setLocations(locs || []);
-    const { data: bids } = await sb
-      .from("bids")
-      .select("id, title, client_name")
-      .eq("company_id", company.id)
-      .eq("status", "draft")
-      .order("created_at", { ascending: false });
-    setDraftBids(bids || []);
   }
 
   useEffect(() => {
     if (!loading && company && allowed && isManager) load();
+    return () => { generation.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed, isManager]);
 
   function questionPayload() {
     return {
@@ -229,6 +253,19 @@ export default function WalkthroughsPage() {
       </div>
     );
   }
+
+  if (readState !== "ready") return (
+    <div>
+      <p className="eyebrow">WALKTHROUGHS</p>
+      <h2 style={{ fontSize: "1.8rem", margin: "4px 0 16px" }}>Walkthroughs</h2>
+      <Sheet key={company.id} kind="survey" />
+      <section className="panel" style={{ padding: 18, marginBottom: 20 }}>
+        {readState === "loading" ? <p role="status">Loading walkthrough records…</p> : (
+          <><p role="alert">Walkthroughs, room counts or linked choices could not load. The list is unavailable until records are verified.</p><button type="button" onClick={load}>Retry</button></>
+        )}
+      </section>
+    </div>
+  );
 
   const now = Date.now();
   const stageCounts = countWalkthroughStages(walkthroughs, now);
