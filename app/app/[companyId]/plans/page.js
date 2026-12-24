@@ -97,11 +97,15 @@ export default function PlansPage() {
   }, [company?.id, isOwner, hasSubscription]);
 
   // Load the billing summary (card on file + next charge) in-app.
+  // A failed load must say so (Wendy's rule): billingSummary stays null
+  // both while loading and after a failure, so the failure gets its own
+  // state — otherwise the section would sit on "Loading…" forever.
+  const [billingFailed, setBillingFailed] = useState(false);
   useEffect(() => {
     if (!company?.id || !isOwner || !hasSubscription) return;
     apiGet(`/api/stripe/billing?companyId=${company.id}`)
-      .then(setBillingSummary)
-      .catch(() => setBillingSummary(null));
+      .then((summary) => { setBillingSummary(summary); setBillingFailed(false); })
+      .catch(() => { setBillingSummary(null); setBillingFailed(true); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company?.id, isOwner, hasSubscription]);
 
@@ -250,6 +254,8 @@ export default function PlansPage() {
                 </p>
               )}
             </>
+          ) : billingFailed ? (
+            <p style={{ color: "var(--muted)", margin: "6px 0" }}>Your billing details couldn&apos;t load just now. Check your connection and reload this page.</p>
           ) : (
             <p style={{ color: "var(--muted)", margin: "6px 0" }}>Loading your billing details…</p>
           )}
