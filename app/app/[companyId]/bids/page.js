@@ -9,6 +9,7 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import RateLookup from "../../../../components/RateLookup";
 import RateGuidance from "../../../../components/RateGuidance";
 import { chicagoToday } from "../../../../lib/dates";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import {
   bidAgeDays,
   bidHasNoLineItems,
@@ -110,35 +111,24 @@ function CompanyBids(){
   }
   async function readBids(current) {
     const sb = supabase();
-    const { data,error } = await sb
+    const rows = await readCompleteRows(() => sb
       .from("bids")
-      .select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")
+      .select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)", { count: "exact" })
       .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if(error||!Array.isArray(data))throw Error("Bids unavailable");
-    const rows=data;
-    // Totals in one batch (line-item mode only; hourly/sqft compute directly).
+      .order("created_at", { ascending: false }).order("id"));
+    // Preserve the existing price computation, but only use complete,
+    // verified history and line-item pages. A missing page is not $0.
     const lineIds = rows.filter((r) => (r.pricing_mode || "line_items") === "line_items").map((r) => r.id);
     let totals = {};
-    // Item counts come from the same batch rows: a line-item bid with
-    // no items yet is an empty draft (its derived total is honestly
-    // $0.00), which the list now says out loud instead of letting the
-    // $0.00 read as a real price.
     let itemCounts = {};
     if (lineIds.length > 0) {
-      const items=[];
-      for(let start=0;start<lineIds.length;start+=50){
-        let offset=0;
-        for(;;){
-          const part=await sb.from("bid_items").select("bid_id, quantity, unit_price")
-            .in("bid_id",lineIds.slice(start,start+50)).order("id").range(Math.max(0,offset-1),offset+499);
-          if(part.error||!Array.isArray(part.data))throw Error("Line items unavailable");
-          // Overlap one row so the final request stays inside the result range.
-          const fresh=offset?part.data.slice(1):part.data;
-          if(!fresh.length)break;
-          items.push(...fresh);
-          offset+=fresh.length;
-        }
+      const items = [];
+      for (let start = 0; start < lineIds.length; start += 50) {
+        const batch = lineIds.slice(start, start + 50);
+        const records = await readCompleteRows(() => sb.from("bid_items")
+          .select("id, bid_id, quantity, unit_price", { count: "exact" })
+          .in("bid_id", batch).order("id"), row => batch.includes(row.bid_id));
+        items.push(...records);
       }
       const stats = bidItemStats(items || []);
       for (const it of items || []) {
@@ -146,15 +136,13 @@ function CompanyBids(){
       }
       for (const id of Object.keys(stats)) itemCounts[id] = stats[id].count;
     }
-    if(current!==version.current)return;
+    const [locs, ra] = await Promise.all([
+      readCompleteRows(() => sb.from("locations").select("id, name, address, rate_area_id", { count: "exact" }).eq("company_id", company.id).order("name").order("id")),
+      readCompleteRows(() => sb.from("rate_areas").select("*", { count: "exact" }).eq("company_id", company.id).order("name").order("id")),
+    ]);
+    if (current !== version.current) return;
     setBids(rows.map((r) => ({ ...r, total: (r.pricing_mode || "line_items") === "line_items" ? (totals[r.id] || 0) : modeTotal(r), item_count: (r.pricing_mode || "line_items") === "line_items" ? (itemCounts[r.id] || 0) : null })));
-    const { data: locs,error:locationError } = await sb.from("locations").select("id, name, address, rate_area_id").eq("company_id", company.id).order("name");
-    if(current!==version.current)return;
-    if(locationError||!Array.isArray(locs))throw Error("Locations unavailable");
     setLocations(locs);
-    const { data: ra,error:areaError } = await sb.from("rate_areas").select("*").eq("company_id", company.id).order("name");
-    if(current!==version.current)return;
-    if(areaError||!Array.isArray(ra))throw Error("Rate areas unavailable");
     setRateAreas(ra);
   }
 

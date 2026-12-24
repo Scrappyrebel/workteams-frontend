@@ -50,11 +50,11 @@ const PAGE = "app/app/[companyId]/bids/page.js";
 const DETAIL = "app/app/[companyId]/bids/[id]/page.js";
 const TODAY = "2026-11-03";
 
-test("existing load selects, create payload, filters and wording are unchanged", () => {
+test("counted load preserves fields, create payload, filters and wording", () => {
   const page = read(PAGE);
   for (const needle of [
-    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")',
-    '.from("bid_items").select("bid_id, quantity, unit_price")',
+    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)", { count: "exact" })',
+    '.select("id, bid_id, quantity, unit_price", { count: "exact" })',
     '.eq("company_id", company.id)',
     '.order("created_at", { ascending: false })',
     'status: "draft"',
@@ -248,3 +248,5 @@ test("page wires the glance panel, follow-up panel, search, sort, and honest emp
   }
   assert.ok(page.includes("No {STATUS_LABELS[filter]} bids."), "filter-aware empty state present");
 });
+
+await import("./check-bid-list-pagination.mjs");
