@@ -189,15 +189,15 @@ const I = {
 // lib/public-i18n.mjs (English unchanged + Spanish), picked by the
 // English/Español switch in the nav. Links, anchors, prices and tier keys
 // are the same in both languages.
-export default function LandingContent() {
+export default function LandingContent({ homeHref = "/" } = {}) {
   return (
     <PublicLangProvider page="home">
-      <LandingBody />
+      <LandingBody homeHref={homeHref} />
     </PublicLangProvider>
   );
 }
 
-function LandingBody() {
+function LandingBody({ homeHref }) {
   const tierKeys = ["starter", "plus", "pro"];
   const [prices, setPrices] = useState(null);
 
@@ -209,7 +209,7 @@ function LandingBody() {
 
   return (
     <main className="wt2-m-site">
-      <SiteNav />
+      <SiteNav homeHref={homeHref} />
       <Hero />
       <CrewSignInStrip />
       <BadgeStrip />
@@ -227,11 +227,11 @@ function LandingBody() {
   );
 }
 
-function SiteNav() {
+function SiteNav({ homeHref }) {
   const { t } = usePublicLang();
   return (
     <header className="wt2-m-nav">
-      <Link href="/" className="wt2-m-nav-brand">
+      <Link href={homeHref} className="wt2-m-nav-brand">
         <span className="wt2-m-mark" aria-hidden="true">WT</span>
         <span>WorkTeams</span>
       </Link>
