@@ -7,7 +7,8 @@ import BillingCardForm from "../../../../components/BillingCardForm";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { TIERS } from "../../../../lib/tiers";
-import { getTierPrices } from "../../../../lib/product";
+import { getPublicTierPrices } from "../../../../lib/product";
+import { WORKTEAMS_PUBLIC_SALES_OPEN } from "../../../../lib/public-preview-release.mjs";
 
 export default function PlansPage() {
   const { company, member, loading } = useCompany();
@@ -40,7 +41,7 @@ export default function PlansPage() {
   }
 
   useEffect(() => {
-    getTierPrices().then(setPrices);
+    getPublicTierPrices().then(setPrices);
   }, []);
 
   const isOwner = member && member.role === "owner";
@@ -68,7 +69,7 @@ export default function PlansPage() {
         if (key) localStorage.removeItem("workteams:chosen-tier");
         return;
       }
-      if (key && TIERS[key]) {
+      if (WORKTEAMS_PUBLIC_SALES_OPEN && key && TIERS[key]) {
         setHomePick(key);
         setConfirmKey(key);
       }
@@ -127,7 +128,7 @@ export default function PlansPage() {
     // sent off-site. The first purchase is in-app too (W25): the API
     // creates the subscription and it starts on this page;
     // the card is then added with the billing section's own form.
-    if (!isOwner || (key === tier && hasSubscription)) return;
+    if (!WORKTEAMS_PUBLIC_SALES_OPEN || !isOwner || (key === tier && hasSubscription)) return;
     if (confirmKey !== key) {
       setConfirmKey(key);
       return;
@@ -152,7 +153,7 @@ export default function PlansPage() {
   // and cancel), then the API moves the subscription to the new
   // tier's price. No portal, no leaving the app.
   async function changePlan(key) {
-    if (!isOwner || key === tier) return;
+    if (!WORKTEAMS_PUBLIC_SALES_OPEN || !isOwner || key === tier) return;
     if (switchKey !== key) {
       setSwitchKey(key);
       return;
@@ -207,13 +208,13 @@ export default function PlansPage() {
   return (
     <div>
       <p className="eyebrow">PLANS</p>
-      <h2 style={{ fontSize: "1.8rem" }}>Choose your tier</h2>
+      <h2 style={{ fontSize: "1.8rem" }}>Plans</h2>
       <p style={{ color: "var(--muted)" }}>
         {isComplimentary
           ? "Your company is on the owner plan — Pro Plus. Everything is included, and there is no subscription or card to manage."
           : hasSubscription
             ? `Subscription status: ${status}. Your plan and card are managed right here on this page.`
-            : "Pick a tier to subscribe — it starts right here on this page, and your card is added here too."}
+            : "Explore the plans. New subscriptions are not available during public preview."}
       </p>
       {!isComplimentary && !hasSubscription && (
         <p style={{
@@ -224,7 +225,7 @@ export default function PlansPage() {
           marginTop: 8,
           fontSize: "0.92rem",
         }}>
-          New subscriptions are paid from the day they start — there is no free trial.
+          Purchases and plan changes are on hold during public preview. No free trials.
           See our <Link href="/terms">Terms</Link> for details.
         </p>
       )}
@@ -292,7 +293,7 @@ export default function PlansPage() {
         )
       )}
 
-      {!isComplimentary && homePick && !hasSubscription && TIERS[homePick] && (
+      {WORKTEAMS_PUBLIC_SALES_OPEN && !isComplimentary && homePick && !hasSubscription && TIERS[homePick] && (
         <p role="status" style={{ background: "var(--primary-bg)", border: "1px solid var(--primary)", borderRadius: 8, padding: "10px 14px", marginTop: 16, fontSize: "0.92rem" }}>
           You picked <strong>{TIERS[homePick].name}</strong> on the home page — its button below is ready. Tap it once more to start.
         </p>
@@ -317,8 +318,7 @@ export default function PlansPage() {
             >
               <span className="card-kicker">{t.name}{isPaidCurrent ? " • CURRENT" : isDefaultTier ? " • DEFAULT ACCESS" : ""}</span>
               <h2 style={{ margin: "8px 0" }}>
-                ${prices ? prices[key] : t.examplePrice}
-                <span style={{ fontSize: "1rem", fontWeight: 400, color: "var(--muted)" }}>/mo</span>
+                {prices && typeof prices[key] === "number" ? <>${prices[key]}<span style={{ fontSize: "1rem", fontWeight: 400, color: "var(--muted)" }}>/mo</span></> : "Current price unavailable"}
               </h2>
               <p>{t.tagline}</p>
               <ul style={{ paddingLeft: 20, margin: "10px 0 20px" }}>
@@ -337,17 +337,17 @@ export default function PlansPage() {
                   isCurrent ? (
                     <p style={{ color: "var(--muted)", fontSize: "0.88rem" }}>This is your current plan.</p>
                   ) : (
-                    <button onClick={() => changePlan(key)} disabled={busy} style={button}>
-                      {switchKey === key ? "Tap again to confirm switch" : `Switch to ${t.name}`}
+                    <button onClick={() => changePlan(key)} disabled={!WORKTEAMS_PUBLIC_SALES_OPEN || busy} style={button}>
+                      {!WORKTEAMS_PUBLIC_SALES_OPEN ? "Plan changes on hold" : switchKey === key ? "Tap again to confirm switch" : `Switch to ${t.name}`}
                     </button>
                   )
                 ) : (
                   <button
                     onClick={() => subscribe(key)}
-                    disabled={busy}
+                    disabled={!WORKTEAMS_PUBLIC_SALES_OPEN || busy}
                     style={button}
                   >
-                    {confirmKey === key
+                    {!WORKTEAMS_PUBLIC_SALES_OPEN ? "Purchases on hold" : confirmKey === key
                       ? "Tap again to confirm"
                       : `Subscribe to ${t.name}`}
                   </button>

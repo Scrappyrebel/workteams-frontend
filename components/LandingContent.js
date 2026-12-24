@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TIERS } from "../lib/tiers";
 import { SUPPORT_EMAIL } from "../lib/app-url";
-import { getTierPrices } from "../lib/product";
+import { getPublicTierPrices } from "../lib/product";
+import { PublicLangProvider, LangSwitch, usePublicLang } from "./PublicLang";
 
 // Public national sales page for WorkTeams — restyled 2026-10-20 to the
 // owner's approved mockup layout (deep-navy hero, dual phone mockups, badge
@@ -184,12 +185,26 @@ const I = {
 };
 
 /* ------------------------------- page ---------------------------------- */
+// Bilingual (Kelly, 2026-12-19): every visible string comes from
+// lib/public-i18n.mjs (English unchanged + Spanish), picked by the
+// English/Español switch in the nav. Links, anchors, prices and tier keys
+// are the same in both languages.
 export default function LandingContent() {
+  return (
+    <PublicLangProvider page="home">
+      <LandingBody />
+    </PublicLangProvider>
+  );
+}
+
+function LandingBody() {
   const tierKeys = ["starter", "plus", "pro"];
   const [prices, setPrices] = useState(null);
 
   useEffect(() => {
-    getTierPrices().then(setPrices);
+    let mounted = true;
+    getPublicTierPrices().then(result => { if (mounted) setPrices(result ?? false); });
+    return () => { mounted = false; };
   }, []);
 
   return (
@@ -213,23 +228,25 @@ export default function LandingContent() {
 }
 
 function SiteNav() {
+  const { t } = usePublicLang();
   return (
     <header className="wt2-m-nav">
       <Link href="/" className="wt2-m-nav-brand">
         <span className="wt2-m-mark" aria-hidden="true">WT</span>
         <span>WorkTeams</span>
       </Link>
-      <nav className="wt2-m-nav-links" aria-label="Page sections">
-        <a href="#features">Features</a>
-        <a href="#how">How it works</a>
-        <a href="#staffing">Staffing</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
+      <nav className="wt2-m-nav-links" aria-label={t.nav.aria}>
+        <a href="#features">{t.nav.features}</a>
+        <a href="#how">{t.nav.how}</a>
+        <a href="#staffing">{t.nav.staffing}</a>
+        <a href="#pricing">{t.nav.pricing}</a>
+        <a href="#faq">{t.nav.faq}</a>
       </nav>
       <div className="wt2-m-nav-cta">
-        <Link href="/login" className="wt2-m-btn wt2-m-btn-navghost">Sign in</Link>
-        <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary">Get started</Link>
+        <Link href="/login" className="wt2-m-btn wt2-m-btn-navghost">{t.nav.signIn}</Link>
+        <a href="#features" className="wt2-m-btn wt2-m-btn-primary">{t.nav.explore}</a>
       </div>
+      <LangSwitch className="wt2-m-nav-lang" />
     </header>
   );
 }
@@ -237,48 +254,50 @@ function SiteNav() {
 /* Two stylized phones rendering the crew app — illustrative UI built from
    divs so it stays crisp at any size. Sample shift rows are generic. */
 function HeroPhones() {
+  const { t } = usePublicLang();
+  const p = t.phones;
   return (
     <div className="wt2-m-phones" aria-hidden="true">
       <div className="wt2-m-phone wt2-m-phone-back">
         <div className="wt2-m-phone-head wt2-m-phone-head-brand">
-          <strong>Schedule</strong>
-          <small>Today · Tue, Oct 8</small>
+          <strong>{p.schedule}</strong>
+          <small>{p.today}</small>
         </div>
         <div className="wt2-m-shift">
           <span className="wt2-m-shift-dot wt2-m-dot-live" />
           <div className="wt2-m-shift-body">
-            <strong>City Office Clean</strong>
+            <strong>{p.shift1}</strong>
             <p>9:00–11:00 AM · Alex R.</p>
-            <span className="wt2-m-pill wt2-m-pill-live">In progress</span>
+            <span className="wt2-m-pill wt2-m-pill-live">{p.inProgress}</span>
           </div>
         </div>
         <div className="wt2-m-shift">
           <span className="wt2-m-shift-dot wt2-m-dot-next" />
           <div className="wt2-m-shift-body">
-            <strong>Downtown Retail</strong>
+            <strong>{p.shift2}</strong>
             <p>1:30–3:30 PM · Maria L.</p>
-            <span className="wt2-m-pill">Scheduled</span>
+            <span className="wt2-m-pill">{p.scheduled}</span>
           </div>
         </div>
-        <p className="wt2-m-phone-link">View all shifts →</p>
+        <p className="wt2-m-phone-link">{p.viewAll}</p>
       </div>
       <div className="wt2-m-phone wt2-m-phone-front">
         <div className="wt2-m-phone-head wt2-m-phone-head-brand wt2-m-phone-head-center">
           <span className="wt2-m-head-pin">{I.pin}</span>
-          <strong>Clock In</strong>
+          <strong>{p.clockIn}</strong>
         </div>
         <div className="wt2-m-clock-body">
           <p className="wt2-m-clocked">
-            Clocked In <span className="wt2-m-clocked-time">9:03 AM</span>
+            {p.clockedIn} <span className="wt2-m-clocked-time">9:03 AM</span>
             <span className="wt2-m-verified">{I.checkCircle}</span>
           </p>
-          <p className="wt2-m-clock-loc">Location: City Office Building</p>
+          <p className="wt2-m-clock-loc">{p.location}</p>
           <div className="wt2-m-map">
             <span className="wt2-m-map-park" />
             <span className="wt2-m-map-pin">{I.clockPin}</span>
           </div>
-          <p className="wt2-m-clock-note">Within 30m radius · On site · GPS verified</p>
-          <div className="wt2-m-clock-btn">Clock Out</div>
+          <p className="wt2-m-clock-note">{p.note}</p>
+          <div className="wt2-m-clock-btn">{p.clockOut}</div>
         </div>
       </div>
     </div>
@@ -286,29 +305,27 @@ function HeroPhones() {
 }
 
 function Hero() {
+  const { t } = usePublicLang();
+  const h = t.hero;
   return (
     <section className="wt2-m-hero">
       <div className="wt2-m-hero-inner">
         <div className="wt2-m-hero-copy">
-          <p className="wt2-m-eyebrow-hero">For cleaning &amp; janitorial companies</p>
+          <p className="wt2-m-eyebrow-hero">{h.eyebrow}</p>
           <h1>
-            <span className="wt2-m-line">Every shift</span>
-            <span className="wt2-m-line">covered.</span>
-            <span className="wt2-m-line">Every job</span>
-            <span className="wt2-m-line">proven.</span>
+            {h.lines.map((line) => (
+              <span key={line} className="wt2-m-line">{line}</span>
+            ))}
           </h1>
-          <p className="wt2-m-lede">
-            WorkTeams runs your cleaning business the way you already run it — walk
-            the building, price it by the hour or by the square foot, schedule the
-            crew, and track their hours by GPS. Then hand payroll-ready reports to
-            your accountant. One app, built mobile-first for the people doing the work.
-          </p>
+          <p className="wt2-m-lede">{h.lede}</p>
           <div className="wt2-m-cta-row">
-            <Link href="/signup" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
-              Get started
-            </Link>
-            <a href="#pricing" className="wt2-m-btn wt2-m-btn-hero-outline wt2-m-btn-lg">See plans &amp; pricing</a>
+            <a href="#features" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
+              {h.cta}
+            </a>
+            <a href="#pricing" className="wt2-m-btn wt2-m-btn-hero-outline wt2-m-btn-lg">{h.seePlans}</a>
           </div>
+          <p className="wt2-m-cta-note">{h.note}</p>
+          <p className="wt2-m-sample-label">{h.sample}</p>
         </div>
         <HeroPhones />
       </div>
@@ -320,33 +337,28 @@ function Hero() {
    the only way in used to be the small nav link. This strip says it in
    plain words, right under the hero, and goes straight to /login. */
 function CrewSignInStrip() {
+  const { t } = usePublicLang();
   return (
-    <section className="wt2-m-crewstrip" aria-label="Crew sign in">
+    <section className="wt2-m-crewstrip" aria-label={t.crew.aria}>
       <div className="wt2-m-crewstrip-inner">
         <p>
-          <strong>Already use WorkTeams with your crew?</strong>{" "}
-          Sign in to see your shifts and clock in.
+          <strong>{t.crew.lead}</strong>{" "}
+          {t.crew.rest}
         </p>
         <Link href="/login" className="wt2-m-btn wt2-m-btn-primary wt2-m-crewstrip-btn">
-          Sign in {I.arrow}
+          {t.crew.button} {I.arrow}
         </Link>
       </div>
     </section>
   );
 }
 
-const BADGES = [
-  "GPS-verified clock-ins",
-  "Payroll-ready reports",
-  "Built for cleaning & janitorial teams",
-  "Works on any smartphone",
-];
-
 function BadgeStrip() {
+  const { t } = usePublicLang();
   return (
-    <section className="wt2-m-badges" aria-label="Highlights">
+    <section className="wt2-m-badges" aria-label={t.badges.aria}>
       <div className="wt2-m-badges-inner">
-        {BADGES.map((b) => (
+        {t.badges.items.map((b) => (
           <span key={b} className="wt2-m-badge">
             <span className="wt2-m-badge-ic">{I.checkCircle}</span>
             {b}
@@ -358,50 +370,34 @@ function BadgeStrip() {
 }
 
 function FounderStrip() {
+  const { t } = usePublicLang();
   return (
     <section className="wt2-m-founder">
       <div className="wt2-m-founder-inner">
         <span className="wt2-m-quote-mark" aria-hidden="true">&ldquo;</span>
         <div>
-          <p className="wt2-m-eyebrow wt2-m-eyebrow-dark">Why it&apos;s different</p>
-          <h2>Made by someone who&apos;s done a thousand walkthroughs.</h2>
-          <p>
-            Most crew software is designed by people who have never held a mop. WorkTeams
-            was built by a cleaning company owner who got tired of apps that don&apos;t
-            understand the job — so the walkthrough works like a real walkthrough, pricing
-            works like real pricing, and the time clock works from a parking lot at 6am.
-            No flat-rate guessing. No office-only features. Just the trade, in your pocket.
-          </p>
+          <p className="wt2-m-eyebrow wt2-m-eyebrow-dark">{t.founder.eyebrow}</p>
+          <h2>{t.founder.title}</h2>
+          <p>{t.founder.body}</p>
         </div>
       </div>
     </section>
   );
 }
 
-const FEATURES = [
-  [I.calendar, "Scheduling", "Build shifts in seconds. Your crew sees them on their phones."],
-  [I.clockPin, "GPS time clock", "Clock in from the job site — with proof of where they were."],
-  [I.camera, "Inspections with photos", "Quality checks your clients can see."],
-  [I.chat, "Crew messaging", "Reach the whole team without group-text chaos."],
-  [I.target, "Geofenced clock-in", "Nobody clocks in from the couch. Set a radius per location."],
-  [I.bell, "Late & no-show alerts", "Know the minute a shift goes sideways."],
-  [I.fileSign, "Bids & proposals", "Send a clean online quote and get the contract signed."],
-  [I.ruler, "Room-by-room walkthroughs", "Type in each room's measurements and check off the scope as you tour the building."],
-  [I.report, "Work orders", "Track jobs without the spreadsheet."],
-  [I.box, "Supply tracking", "Track stock without the spreadsheet."],
-  [I.portal, "Client portal", "Give customers a professional window into their service."],
-  [I.chart, "Job profitability", "See what each contract actually earned after labor and supplies."],
-];
+// Icons line up with the feature list in lib/public-i18n.mjs, in order.
+const FEATURE_ICONS = [I.calendar, I.clockPin, I.camera, I.chat, I.target, I.bell, I.fileSign, I.ruler, I.report, I.box, I.portal, I.chart];
 
 function Features() {
+  const { t } = usePublicLang();
   return (
     <section id="features" className="wt2-m-section">
-      <p className="wt2-m-eyebrow">Features designed for cleaning teams</p>
-      <h2 className="wt2-m-h2">Everything you need to manage your crews</h2>
+      <p className="wt2-m-eyebrow">{t.features.eyebrow}</p>
+      <h2 className="wt2-m-h2">{t.features.title}</h2>
       <div className="wt2-m-feat-grid">
-        {FEATURES.map(([icon, title, desc]) => (
+        {t.features.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-feat-card">
-            <span className="wt2-m-feat-ic">{icon}</span>
+            <span className="wt2-m-feat-ic">{FEATURE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
           </article>
@@ -411,24 +407,20 @@ function Features() {
   );
 }
 
-const STEPS = [
-  [I.door, "Walk in", "Capture the lead and confirm the tour — the job starts at the front door."],
-  [I.ruler, "Measure & scope", "Type each room's dimensions and check off exactly what gets cleaned."],
-  [I.tag, "Price it right", "Per hour, per square foot, or base rate. The math follows your trade, not the other way around."],
-  [I.pen, "Quote & sign", "Send the online quote, get the contract signed, schedule the crew."],
-];
+const STEP_ICONS = [I.door, I.ruler, I.tag, I.pen];
 
 function HowItWorks() {
+  const { t } = usePublicLang();
   return (
     <section id="how" className="wt2-m-how">
       <div className="wt2-m-how-inner">
-        <p className="wt2-m-eyebrow">How it works</p>
-        <h2 className="wt2-m-h2">From walkthrough to paycheck in four steps.</h2>
+        <p className="wt2-m-eyebrow">{t.how.eyebrow}</p>
+        <h2 className="wt2-m-h2">{t.how.title}</h2>
         <ol className="wt2-m-steps">
-          {STEPS.map(([icon, title, desc], i) => (
+          {t.how.steps.map(([title, desc], i) => (
             <li key={title} className="wt2-m-step">
               <span className="wt2-m-step-badge">
-                <span className="wt2-m-step-ic">{icon}</span>
+                <span className="wt2-m-step-ic">{STEP_ICONS[i]}</span>
                 <span className="wt2-m-step-num" aria-hidden="true">{i + 1}</span>
               </span>
               <strong>{title}</strong>
@@ -442,38 +434,45 @@ function HowItWorks() {
 }
 
 function Staffing() {
+  const { lang, t } = usePublicLang();
+  const s = t.staffing;
   return (
     <section id="staffing" className="wt2-m-staffing">
       <div className="wt2-m-staffing-inner">
         <div className="wt2-m-staffing-copy">
-          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">More than cleaning crews</p>
-          <h2>Run a temp staffing side, too.</h2>
-          <p>
-            WorkTeams also powers temp staffing. Keep a roster of ready-to-work temps
-            with their skills and availability, take staffing requests straight from
-            your clients, dispatch the right person for each shift, and let clients
-            confirm hours right in their portal.
-          </p>
+          <p className="wt2-m-eyebrow wt2-m-eyebrow-on-dark">{s.eyebrow}</p>
+          <h2>{s.title}</h2>
+          <p>{s.body}</p>
+          {lang === "en" ? (
           <p>
             🚧 <strong>Under construction:</strong> the temp agency is still being
-            built and tested. It is not part of the December 15 launch and will be
+            built and tested. Temporary staffing remains closed. It will be
             available at a later date.
           </p>
-          <div className="wt2-m-lane-row" aria-label="Staffing types">
-            {["Cleaning", "Office", "Manufacturing", "Hospitality", "General labor"].map((lane) => (
+          ) : (
+            <p>
+              🚧 <strong>{s.constructionLabel}</strong> {s.constructionText}
+            </p>
+          )}
+          <div className="wt2-m-lane-row" aria-label={s.lanesAria}>
+            {s.lanes.map((lane) => (
               <span key={lane} className="wt2-m-lane">{lane}</span>
             ))}
           </div>
         </div>
         <div className="wt2-m-staffing-card">
           <span className="wt2-m-staffing-ic">{I.users}</span>
-          <h3>See it in action</h3>
+          <h3>{s.cardTitle}</h3>
+          {lang === "en" ? (
           <p>
             Lilly B&apos;s Temp Cleaning Staffing — temp cleaners on demand — is
             being built on this same app, from client requests to confirmed hours.
           </p>
+          ) : (
+            <p>{s.cardBody}</p>
+          )}
           <Link href="/temp" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
-            Visit the temp staffing service {I.arrow}
+            {s.cardButton} {I.arrow}
           </Link>
         </div>
       </div>
@@ -481,21 +480,18 @@ function Staffing() {
   );
 }
 
-const ASSURANCES = [
-  [I.shield, "Your data stays yours", "Only your company. Every company's data is walled off — your crews, hours, and bids are never shared or visible to anyone else."],
-  [I.phone, "Any smartphone works", "The time clock, schedule, and messages all live in the browser — nothing to install and no training manual."],
-  [I.switchTiers, "Switch tiers anytime", "Move up when you add services, move down in a slow season. Your data stays put."],
-];
+const ASSURANCE_ICONS = [I.shield, I.phone, I.switchTiers];
 
 function Assurance() {
+  const { t } = usePublicLang();
   return (
     <section className="wt2-m-section wt2-m-assurance">
-      <p className="wt2-m-eyebrow">Straight dealing</p>
-      <h2 className="wt2-m-h2">Built to be trusted with your business.</h2>
+      <p className="wt2-m-eyebrow">{t.assurance.eyebrow}</p>
+      <h2 className="wt2-m-h2">{t.assurance.title}</h2>
       <div className="wt2-m-assure-grid">
-        {ASSURANCES.map(([icon, title, desc]) => (
+        {t.assurance.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-assure-card">
-            <span className="wt2-m-assure-ic">{icon}</span>
+            <span className="wt2-m-assure-ic">{ASSURANCE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
           </article>
@@ -506,41 +502,38 @@ function Assurance() {
 }
 
 function Pricing({ tierKeys, prices }) {
+  const { t } = usePublicLang();
+  const pr = t.pricing;
   return (
     <section id="pricing" className="wt2-m-section wt2-m-pricing">
-      <p className="wt2-m-eyebrow">Pricing</p>
-      <h2 className="wt2-m-h2">Simple, transparent pricing</h2>
-      <p className="wt2-m-section-sub">
-        Every tier is a paid plan from the day you start. Pick the tier that fits your crew.
-      </p>
+      <p className="wt2-m-eyebrow">{pr.eyebrow}</p>
+      <h2 className="wt2-m-h2">{pr.title}</h2>
+      <p className="wt2-m-section-sub">{pr.sub}</p>
       <div className="wt2-m-tiers">
-        {tierKeys.map((key, i) => {
+        {tierKeys.map((key) => {
           const tier = TIERS[key];
-          const price = prices ? prices[key] : tier.examplePrice;
+          const price = prices && typeof prices[key] === "number" ? prices[key] : null;
           const featured = key === "plus";
           return (
             <article key={key} className={featured ? "wt2-m-tier wt2-m-tier-featured" : "wt2-m-tier"}>
-              {featured && <span className="wt2-m-tier-badge">Most popular</span>}
+              {featured && <span className="wt2-m-tier-badge">{pr.badge}</span>}
               <h3>{tier.name}</h3>
               <p className="wt2-m-tier-price">
-                <span className="wt2-m-price">${price}</span>
-                <span className="wt2-m-per">/month</span>
+                {price === null ? <span role="status">{prices === null ? pr.loadingPrice : pr.unavailablePrice}</span> : <>
+                  <span className="wt2-m-price">${price}</span>
+                  <span className="wt2-m-per">{pr.perMonth}</span>
+                </>}
               </p>
-              <p className="wt2-m-tier-tag">{tier.tagline}</p>
+              <p className="wt2-m-tier-tag">{pr.taglines[key] || tier.tagline}</p>
               <ul>
                 {tier.features.map((f) => (
                   <li key={f}>
                     <span className="wt2-m-check">{I.check}</span>
-                    <span>{f}</span>
+                    <span>{pr.features[f] || f}</span>
                   </li>
                 ))}
               </ul>
-              <Link
-                href={`/signup?tier=${key}`}
-                className={featured ? "wt2-m-btn wt2-m-btn-tier-featured wt2-m-btn-block" : "wt2-m-btn wt2-m-btn-tier wt2-m-btn-block"}
-              >
-                {`Choose ${tier.name}`}
-              </Link>
+              <p className="wt2-m-tier-preview-status">{pr.closed}</p>
             </article>
           );
         })}
@@ -549,36 +542,14 @@ function Pricing({ tierKeys, prices }) {
   );
 }
 
-const FAQS = [
-  [
-    "Does WorkTeams do payroll?",
-    "No — and that's on purpose. You get payroll-ready hour reports and CSV exports, plus links out to Gusto, ADP, and Paychex. You run payroll your way; we make sure the hours are right.",
-  ],
-  [
-    "Do my cleaners need an expensive phone?",
-    "Any smartphone works. WorkTeams is built mobile-first — the time clock, schedule, and messages all live in the browser, so there's nothing to install and no training manual.",
-  ],
-  [
-    "I've never used crew software. Is this overkill?",
-    "If you're still texting schedules and guessing at bids, this is exactly for you. Start with Starter: schedules, the GPS time clock, and hour reports. Add the rest when you're ready.",
-  ],
-  [
-    "Can I switch tiers later?",
-    "Anytime. Move up when you add services, move down in a slow season. Your data stays put.",
-  ],
-  [
-    "Who sees my business data?",
-    "Only your company. Every company's data is walled off — your crews, hours, and bids are never shared or visible to anyone else.",
-  ],
-];
-
 function Faq() {
+  const { t } = usePublicLang();
   return (
     <section id="faq" className="wt2-m-section wt2-m-faq">
-      <p className="wt2-m-eyebrow">Questions</p>
-      <h2 className="wt2-m-h2">Straight answers.</h2>
+      <p className="wt2-m-eyebrow">{t.faq.eyebrow}</p>
+      <h2 className="wt2-m-h2">{t.faq.title}</h2>
       <div className="wt2-m-faq-list">
-        {FAQS.map(([q, a]) => (
+        {t.faq.items.map(([q, a]) => (
           <details key={q}>
             <summary>{q}</summary>
             <p>{a}</p>
@@ -590,18 +561,22 @@ function Faq() {
 }
 
 function FinalCta() {
+  const { t } = usePublicLang();
   return (
     <section className="wt2-m-final">
-      <h2>Ready to keep every shift covered?</h2>
-      <p>Run your cleaning business from your pocket.</p>
-      <Link href="/signup" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">
-        Get started
-      </Link>
+      <h2>{t.final.title}</h2>
+      <p>{t.final.body}</p>
+      <a href="#pricing" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">
+        {t.final.cta}
+      </a>
+      <p className="wt2-m-final-note">{t.final.note}</p>
     </section>
   );
 }
 
 function SiteFooter() {
+  const { t } = usePublicLang();
+  const f = t.footer;
   return (
     <footer className="wt2-m-footer">
       <div className="wt2-m-footer-inner">
@@ -609,13 +584,13 @@ function SiteFooter() {
           <span className="wt2-m-mark" aria-hidden="true">WT</span>
           <span>WorkTeams</span>
         </span>
-        <p>Built by a cleaner, for cleaners. © 2026 WorkTeams.</p>
-        <p>Questions? <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
+        <p>{f.tagline}</p>
+        <p>{f.questions} <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
         <span className="wt2-m-footer-links">
-          <Link href="/temp">Temp staffing</Link>
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
-          <Link href="/login">Sign in</Link>
+          <Link href="/temp">{f.temp}</Link>
+          <Link href="/privacy">{f.privacy}</Link>
+          <Link href="/terms">{f.terms}</Link>
+          <Link href="/login">{f.signIn}</Link>
         </span>
       </div>
     </footer>
