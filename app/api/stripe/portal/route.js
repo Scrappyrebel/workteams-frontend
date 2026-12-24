@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { WORKTEAMS_PUBLIC_SALES_OPEN, WORKTEAMS_PUBLIC_SALES_CLOSED_MESSAGE } from "../../../../lib/public-preview-release.mjs";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
@@ -17,6 +18,10 @@ function authedClient(token) {
 
 // POST { companyId } -> { url }  (owner only) — manage/cancel/change plan
 export async function POST(req) {
+  if (!WORKTEAMS_PUBLIC_SALES_OPEN) {
+    return NextResponse.json({ error: WORKTEAMS_PUBLIC_SALES_CLOSED_MESSAGE },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   try {
     const rl = checkRateLimit(`stripe-portal:${clientIp(req)}`, { limit: 10, windowMs: 60_000 });
     if (!rl.ok) {

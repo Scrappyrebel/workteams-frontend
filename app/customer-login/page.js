@@ -2,6 +2,7 @@
 import Link from "next/link";
 import {useEffect,useState} from "react";
 import {supabase} from "../../lib/supabase";
+import {WORKTEAMS_PUBLIC_REGISTRATION_OPEN} from "../../lib/public-preview-release.mjs";
 
 export default function CustomerLogin(){
  const [mode,setMode]=useState("signin");
@@ -14,7 +15,7 @@ export default function CustomerLogin(){
  const t=(en,es)=>language==="es"?es:en;
  useEffect(()=>{
   const params=new URLSearchParams(window.location.search);
-  if(params.get("mode")==="create")setMode("create");
+  if(WORKTEAMS_PUBLIC_REGISTRATION_OPEN && params.get("mode")==="create")setMode("create");
   const supplied=params.get("lang");
   let preferred="en";
   try{
@@ -46,6 +47,10 @@ export default function CustomerLogin(){
  }
  async function submit(e){
   e.preventDefault();if(busy)return;
+  if(mode==="create" && !WORKTEAMS_PUBLIC_REGISTRATION_OPEN){
+   setNotice(t("Coming soon: new customer registrations are paused during preview.","Próximamente: el registro de nuevos clientes está en pausa durante la vista previa."));
+   return;
+  }
   setBusy(true);setError("");setNotice("");
   try{
    const clean=email.trim().toLowerCase();
@@ -96,12 +101,16 @@ export default function CustomerLogin(){
     "This is separate from WorkTeams employee access and from the service-location links. An account alone grants no company access; your business must approve your email and assigned location, then activate customer login.",
     "Este portal es independiente del acceso de empleados y de los enlaces de ubicación. Una cuenta no concede acceso: la empresa debe aprobar su correo y ubicación y activar el acceso de clientes."
    )}</p>
+   {!WORKTEAMS_PUBLIC_REGISTRATION_OPEN && <p role="status" style={{padding:12,border:"1px solid var(--line)",borderRadius:12,fontWeight:700}}>
+    {t("Coming soon — new customer registration is paused. Existing approved customers can sign in below.","Próximamente — el registro de nuevos clientes está en pausa. Los clientes ya autorizados pueden iniciar sesión abajo.")}
+   </p>}
    <div style={{display:"flex",gap:12,margin:"16px 0",flexWrap:"wrap"}}>
     <button type="button" aria-pressed={mode==="signin"} onClick={()=>{setMode("signin");setError("");setNotice("")}}>
      {t("Sign in","Iniciar sesión")}
     </button>
-    <button type="button" aria-pressed={mode==="create"} onClick={()=>{setMode("create");setError("");setNotice("")}}>
-     {t("Create an account","Crear cuenta")}
+    <button type="button" aria-pressed={mode==="create"} disabled={!WORKTEAMS_PUBLIC_REGISTRATION_OPEN}
+     onClick={()=>{if(WORKTEAMS_PUBLIC_REGISTRATION_OPEN){setMode("create");setError("");setNotice("")}}}>
+     {WORKTEAMS_PUBLIC_REGISTRATION_OPEN?t("Create an account","Crear cuenta"):t("Registration coming soon","Registro próximamente")}
     </button>
    </div>
    <form onSubmit={submit} style={{display:"grid",gap:10}}>
@@ -139,14 +148,16 @@ export default function CustomerLogin(){
    <div style={{borderTop:"1px solid rgba(127,127,127,0.35)",marginTop:16,paddingTop:12}}>
     <h2 style={{fontSize:18}}>{t("How customer access works","Cómo funciona el acceso de clientes")}</h2>
     <ol style={{margin:"8px 0",paddingLeft:20,display:"grid",gap:6}}>
-     <li>{t(
-      "Create your account here with the email your business has on file for you.",
-      "Cree su cuenta aquí con el correo que la empresa tiene registrado para usted."
-     )}</li>
-     <li>{t(
-      "Confirm your email address from the message we send you.",
-      "Confirme su correo desde el mensaje que le enviamos."
-     )}</li>
+     {WORKTEAMS_PUBLIC_REGISTRATION_OPEN ? <>
+      <li>{t(
+       "Create your account here with the email your business has on file for you.",
+       "Cree su cuenta aquí con el correo que la empresa tiene registrado para usted."
+      )}</li>
+      <li>{t(
+       "Confirm your email address from the message we send you.",
+       "Confirme su correo desde el mensaje que le enviamos."
+      )}</li>
+     </> : <li>{t("New account creation is paused during public preview. Existing accounts remain available.","La creación de nuevas cuentas está en pausa durante la vista previa. Las cuentas existentes siguen disponibles.")}</li>}
      <li>{t(
       "The business approves your email and your service location, and turns on customer login. Until then, signing in shows no company information — that is expected, not an error.",
       "La empresa aprueba su correo y su ubicación de servicio y activa el acceso de clientes. Hasta entonces, al iniciar sesión no verá información de la empresa: es lo esperado, no un error."
