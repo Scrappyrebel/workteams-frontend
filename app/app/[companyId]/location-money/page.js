@@ -3,7 +3,8 @@
 import FieldPractice from "../../../../components/FieldPractice";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { resolveMoneyView, resolveMoneyDetail } from "../../../../lib/location-money-read.mjs";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { chicagoToday } from "../../../../lib/dates";
@@ -66,9 +67,28 @@ function downloadCsv(filename, lines) {
 
 export default function LocationMoneyPage() {
   const { company, member, loading } = useCompany();
+  if (loading || !company) return <p>Loading…</p>;
+  const isManager = member && (member.role === "owner" || member.role === "admin");
+  if (!isManager) {
+    return (
+      <div>
+        <p className="eyebrow">MONEY BY LOCATION</p>
+        <h2 style={{ fontSize: "1.8rem" }}>🔒 Money by Location</h2>
+        <section className="panel" style={{ padding: 22, marginTop: 18 }}>
+          <p style={{ margin: 0 }}>Billing totals are a financial record — owners and managers only.</p>
+        </section>
+      </div>
+    );
+  }
+  return <LocationMoneyRegister key={company.id} company={company} />;
+}
+
+function LocationMoneyRegister({company}) {
   const [rows, setRows] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
-  const [computing, setComputing] = useState(false);
+  const [computing, setComputing] = useState(true);
+  const [setupPending, setSetupPending] = useState(false);
+  const generation = useRef(0);
   // Period view (migration 083). period === null means All time,
   // which keeps reading through the original 077 rollup below, so
   // the all-time figures never change. periodPending means a period
@@ -83,51 +103,37 @@ export default function LocationMoneyPage() {
   const [expandedId, setExpandedId] = useState(null);
   const [details, setDetails] = useState({});
 
-  const isManager = member && (member.role === "owner" || member.role === "admin");
-
-  async function load() {
+  async function loadView(range = null) {
+    const id = ++generation.current;
     setComputing(true);
-    // Migration 077 creates the rollup function. Until the owner runs
-    // it, the call errors — show a calm "not switched on yet" state
-    // instead of breaking the page (the same posture as Invoices/061).
-    const { data, error } = await supabase().rpc("workteams_location_money_rollup", {
+    setUnavailable(false);
+    setSetupPending(false);
+    setPeriodPending(false);
+    setRows([]);
+    setExpandedId(null);
+    setDetails({});
+    const readAll = () => supabase().rpc("workteams_location_money_rollup", {
       p_company_id: company.id,
     });
-    if (error) {
-      setUnavailable(true);
-      setComputing(false);
-      return;
-    }
-    setUnavailable(false);
-    setPeriodPending(false);
-    setRows(mapRows(data));
-    setComputing(false);
-  }
-
-  async function loadPeriod(range) {
-    setComputing(true);
-    // Migration 083 creates the period rollup. Until the owner runs
-    // it, the call errors — fall back to the all-time figures through
-    // the 077 rollup and label the view honestly instead of showing
-    // period numbers the database did not compute.
-    const { data, error } = await supabase().rpc("workteams_location_money_rollup_period", {
+    const readPeriod = range ? () => supabase().rpc("workteams_location_money_rollup_period", {
       p_company_id: company.id,
       p_from: range.from,
       p_to: range.to,
-    });
-    if (error) {
-      setPeriodPending(true);
-      const all = await supabase().rpc("workteams_location_money_rollup", {
-        p_company_id: company.id,
-      });
-      if (!all.error) setRows(mapRows(all.data));
-      setComputing(false);
-      return;
+    }) : null;
+    const result = await resolveMoneyView(readAll, readPeriod);
+    if (generation.current !== id) return;
+    if (result.status === "ready") {
+      setRows(mapRows(result.rows));
+      setPeriodPending(result.fallback);
+    } else {
+      setUnavailable(true);
+      setSetupPending(result.status === "missing");
     }
-    setPeriodPending(false);
-    setRows(mapRows(data));
     setComputing(false);
   }
+
+  function load() { return loadView(); }
+  function loadPeriod(range) { return loadView(range); }
 
   function choosePeriod(key) {
     setPeriodKey(key);
@@ -172,26 +178,28 @@ export default function LocationMoneyPage() {
       return;
     }
     setExpandedId(row.id);
-    if (details[row.id]) return;
+    if (details[row.id] && !details[row.id].unavailable) return;
+    const id = generation.current;
     setDetails((d) => ({ ...d, [row.id]: { loading: true } }));
     // Migration 083 also creates the detail function. Until it runs,
     // the expansion says so plainly; the totals above it are the
     // rollup's own and are unaffected.
-    const { data, error } = await supabase().rpc("workteams_location_money_detail", {
+    const result = await resolveMoneyDetail(() => supabase().rpc("workteams_location_money_detail", {
       p_company_id: company.id,
       p_location_id: row.unallocated ? null : row.id,
       p_unallocated: row.unallocated,
       p_from: activePeriod ? activePeriod.from : null,
       p_to: activePeriod ? activePeriod.to : null,
-    });
-    if (error) {
-      setDetails((d) => ({ ...d, [row.id]: { unavailable: true } }));
+    }), row);
+    if (generation.current !== id) return;
+    if (result.status !== "ready") {
+      setDetails((d) => ({ ...d, [row.id]: { unavailable: true, setupPending: result.status === "missing" } }));
       return;
     }
     setDetails((d) => ({
       ...d,
       [row.id]: {
-        items: (data || []).map((x) => ({
+        items: result.rows.map((x) => ({
           kind: x.kind,
           id: x.record_id,
           label: x.label || "",
@@ -207,6 +215,7 @@ export default function LocationMoneyPage() {
   }
 
   function exportSummaryCsv() {
+    if (computing || unavailable) return;
     const periodLine = activePeriod
       ? `${activePeriod.from} to ${activePeriod.to}`
       : "All time";
@@ -247,6 +256,7 @@ export default function LocationMoneyPage() {
   }
 
   function exportDetailCsv(row, items) {
+    if (computing || unavailable || !details[row.id]?.items) return;
     const lines = [
       ["Money by Location — records behind the figures"].map(csvCell).join(","),
       ["Location", row.name].map(csvCell).join(","),
@@ -272,25 +282,11 @@ export default function LocationMoneyPage() {
   }
 
   useEffect(() => {
-    if (!loading && company && member && isManager) load();
+    load();
+    return () => { generation.current++; };
+    // company identity is the register key; changing it remounts the register.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
-
-  if (loading || !company) return <p>Loading…</p>;
-
-  if (!isManager) {
-    return (
-      <div>
-        <p className="eyebrow">MONEY BY LOCATION</p>
-        <h2 style={{ fontSize: "1.8rem" }}>🔒 Money by Location</h2>
-        <section className="panel" style={{ padding: 22, marginTop: 18 }}>
-          <p style={{ margin: 0 }}>
-            Billing totals are a financial record — owners and managers only.
-          </p>
-        </section>
-      </div>
-    );
-  }
+  }, []);
 
   // The totals are the plain sum of the rows on screen — including the
   // "No location" row — so the company total reconciles with its parts
@@ -379,7 +375,9 @@ export default function LocationMoneyPage() {
           {periodError && (
             <p style={{ color: "#b3261e", marginBottom: 0 }}>{periodError}</p>
           )}
-          {periodPending ? (
+          {computing ? (
+            <p>Loading the selected figures…</p>
+          ) : periodPending ? (
             <p style={{ color: "var(--muted)", marginBottom: 0 }}>
               <strong>Period views aren't switched on yet.</strong> They turn on with the
               latest WorkTeams update. Until then, this page shows all-time figures —
@@ -408,13 +406,12 @@ export default function LocationMoneyPage() {
       {unavailable ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
           <p style={{ margin: 0 }}>
-            <strong>This view isn't switched on yet.</strong>
+            <strong>{setupPending ? "This view isn't switched on yet." : "Couldn't load the report figures."}</strong>
           </p>
           <p style={{ color: "var(--muted)", marginBottom: 0 }}>
-            This view turns on with the latest WorkTeams update. Until then, this page
-            stays empty — nothing else in the app is affected, and Invoices and
-            Profitability keep working as they do today.
+            {setupPending ? "This view turns on with the latest WorkTeams update. Until then, it stays empty." : "Reload or retry before relying on these figures. No totals are shown or exported when the read fails."}
           </p>
+          <button type="button" onClick={() => loadView(period)}>Retry</button>
         </section>
       ) : computing ? (
         <p>Crunching numbers…</p>
@@ -486,9 +483,7 @@ function DetailList({ row, state, companyId, periodLabel, onExport }) {
   if (state.unavailable) {
     return (
       <p style={{ color: "var(--muted)", marginTop: 10, marginBottom: 0 }}>
-        <strong>The record list isn't switched on yet.</strong> It turns on with the
-        latest WorkTeams update. The figures above are the rollup's own and are
-        unaffected — the same invoices and bids are listed under Invoices and Bids.
+        <strong>{state.setupPending ? "The record list isn't switched on yet." : "Couldn't verify the full record list. Reload the report or reopen this location."}</strong> The figures above are the rollup's own and are unaffected. The same invoices and bids are listed under Invoices and Bids.
       </p>
     );
   }
