@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
+import { readInvoiceCustomerCopy, customerCopyStatus, copyMoney as money } from "../../../../lib/invoice-customer-copy.mjs";
+import { formatInvoiceCents } from "../../../../lib/invoice-read-evidence.mjs";
 
 const sb = () =>
   createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-
-function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
-}
 
 function esc(s) {
   return String(s ?? "")
@@ -74,7 +71,7 @@ export async function POST(req) {
     const client = sb();
     const { data: invoice } = await client
       .from("invoices")
-      .select("*, companies(name), locations(name)")
+      .select("*")
       .eq("id", invoiceId)
       .maybeSingle();
     if (!invoice) return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
@@ -99,28 +96,20 @@ export async function POST(req) {
       return NextResponse.json({ error: "A voided invoice can't be sent." }, { status: 400 });
     }
 
-    const [{ data: items }, { data: payRows }] = await Promise.all([
-      client
-        .from("invoice_line_items")
-        .select("description, quantity, unit_price, amount")
-        .eq("company_id", invoice.company_id)
-        .eq("invoice_id", invoice.id)
-        .order("sort_order")
-        .order("created_at"),
-      client
-        .from("invoice_payments")
-        .select("amount, payment_date, method, reference, voided_at")
-        .eq("company_id", invoice.company_id)
-        .eq("invoice_id", invoice.id)
-        .order("payment_date", { ascending: true })
-        .order("created_at", { ascending: true }),
-    ]);
-    const lineItems = items || [];
-    const payments = (payRows || []).filter((p) => !p.voided_at);
-    const companyName = invoice.companies?.name || "WorkTeams";
-    const locationName = invoice.locations?.name || "";
-    const balance = Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0));
-    const statusWord = balance <= 0 && (Number(invoice.total) || 0) > 0 ? "Paid in full" : invoice.status === "paid" ? "Paid" : "Issued";
+    const copy = await readInvoiceCustomerCopy(client, invoice);
+    if (copy.state !== "ready") {
+      return NextResponse.json({ error: "The invoice could not be verified. Refresh it and try again before sending." }, {status: 409});
+    }
+    // Only the existing issued/paid states can be emailed.
+    if (!["issued", "paid"].includes(invoice.status)) {
+      return NextResponse.json({ error: "This invoice is not ready to send." }, {status: 400});
+    }
+    const lineItems = copy.items;
+    const payments = copy.payments;
+    const companyName = copy.companyName;
+    const locationName = copy.location?.name || "";
+    const {balance, label: statusWord, subject: copySubject} = customerCopyStatus(invoice);
+    const balanceMoney = "$" + formatInvoiceCents(balance);
 
     const textLines = [
       `Invoice #${invoice.invoice_number} from ${companyName}`,
@@ -134,7 +123,7 @@ export async function POST(req) {
       ...lineItems.map((it) => `- ${it.description} — ${Number(it.quantity)} × ${money(it.unit_price)} = ${money(it.amount)}`),
       "",
       `Subtotal: ${money(invoice.subtotal)}`,
-      `Tax (${Number(invoice.tax_rate) || 0}%): ${money(invoice.tax_amount)}`,
+      `Tax (${Number(invoice.tax_rate)}%): ${money(invoice.tax_amount)}`,
       `Total: ${money(invoice.total)}`,
       ...(payments.length > 0
         ? [
@@ -144,7 +133,7 @@ export async function POST(req) {
             `Total paid: ${money(invoice.amount_paid)}`,
           ]
         : []),
-      `Balance due: ${money(balance)}`,
+      `Balance due: ${balanceMoney}`,
       ...(invoice.notes ? ["", `Notes: ${invoice.notes}`] : []),
       "",
       "Thank you!",
@@ -188,19 +177,16 @@ export async function POST(req) {
     <tbody>${rowsHtml}</tbody>
   </table>
   <p style="margin:12px 0 2px;text-align:right">Subtotal: ${money(invoice.subtotal)}</p>
-  <p style="margin:2px 0;text-align:right">Tax (${esc(Number(invoice.tax_rate) || 0)}%): ${money(invoice.tax_amount)}</p>
+  <p style="margin:2px 0;text-align:right">Tax (${esc(Number(invoice.tax_rate))}%): ${money(invoice.tax_amount)}</p>
   <p style="margin:2px 0;text-align:right;font-size:17px"><strong>Total: ${money(invoice.total)}</strong></p>
   ${paymentsHtml}
-  <p style="margin:8px 0;text-align:right;font-size:17px"><strong>Balance due: ${money(balance)}</strong></p>
+  <p style="margin:8px 0;text-align:right;font-size:17px"><strong>Balance due: ${balanceMoney}</strong></p>
   ${invoice.notes ? `<p style="margin:16px 0 2px"><strong>Notes:</strong> ${esc(invoice.notes)}</p>` : ""}
   <p style="margin:20px 0 2px">Thank you!</p>
   <p style="margin:2px 0;color:#6b7280;font-size:13px">Questions about this invoice? Just reply to this email.</p>
 </div>`;
 
-    const subject =
-      balance > 0
-        ? `Invoice #${invoice.invoice_number} from ${companyName} — balance due ${money(balance)}`
-        : `Invoice #${invoice.invoice_number} from ${companyName} — paid in full`;
+    const subject = `Invoice #${invoice.invoice_number} from ${companyName} — ${copySubject}`;
 
     const result = await tryEmail({ to: to.trim(), subject, text, html, fromName: companyName });
 
