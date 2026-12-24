@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { PublicLangProvider, LangSwitch, usePublicLang } from "../../components/PublicLang";
-import { WORKTEAMS_PUBLIC_SALES_OPEN } from "../../lib/public-preview-release.mjs";
+import { WORKTEAMS_PUBLIC_REGISTRATION_OPEN } from "../../lib/public-preview-release.mjs";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
@@ -190,6 +190,6 @@ function PreviewNotice() {
 }
 
 export default function SignupPage() {
-  if (WORKTEAMS_PUBLIC_SALES_OPEN) return <EnrollmentSignupPage />;
+  if (WORKTEAMS_PUBLIC_REGISTRATION_OPEN) return <EnrollmentSignupPage />;
   return <PublicLangProvider page="signup"><PreviewNotice /></PublicLangProvider>;
 }

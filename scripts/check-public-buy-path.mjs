@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { WORKTEAMS_PUBLIC_SALES_OPEN, WORKTEAMS_PUBLIC_SALES_CLOSED_MESSAGE } from "../lib/public-preview-release.mjs";
+import { WORKTEAMS_PUBLIC_SALES_OPEN, WORKTEAMS_PUBLIC_SALES_CLOSED_MESSAGE, WORKTEAMS_PUBLIC_REGISTRATION_OPEN } from "../lib/public-preview-release.mjs";
 import { validatePublicPrices } from "../lib/public-pricing.mjs";
 import { PUBLIC_TEXT } from "../lib/public-i18n.mjs";
 
@@ -12,8 +12,11 @@ const read = p => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 test("public preview is explicitly closed for account creation and purchases", () => {
   assert.equal(WORKTEAMS_PUBLIC_SALES_OPEN, false);
+  assert.equal(WORKTEAMS_PUBLIC_REGISTRATION_OPEN, false);
   const landing = read("components/LandingContent.js");
-  assert.ok(!landing.includes('/signup'));
+  assert.equal((landing.match(/href="\/signup"/g)||[]).length,1);
+  assert.ok(landing.includes('t.nav.signupPreview'));
+  assert.ok(!landing.includes('/signup?tier='));
   assert.ok(landing.includes('href="#features"') && landing.includes('href="#pricing"'));
   assert.ok(landing.includes('href="/login"'), "existing approved sign-in remains");
   assert.ok(landing.includes("pr.closed") && landing.includes("h.sample"));
@@ -34,7 +37,7 @@ test("direct public signup renders a view-only notice and skips the original enr
   const notice = signup.slice(signup.indexOf("function PreviewNotice()"), signup.indexOf("export default function SignupPage()"));
   assert.ok(notice.includes('href="/preview"') && notice.includes('href="/login"'));
   assert.ok(!/<form|<input|auth\.|fetch\(|supabase\(/.test(notice));
-  assert.match(signup,/if \(WORKTEAMS_PUBLIC_SALES_OPEN\) return <EnrollmentSignupPage \/>;/);
+  assert.match(signup,/if \(WORKTEAMS_PUBLIC_REGISTRATION_OPEN\) return <EnrollmentSignupPage \/>;/);
   assert.match(signup,/return <PublicLangProvider page="signup"><PreviewNotice \/><\/PublicLangProvider>;/);
   // The old enrollment handler remains unchanged in this held component,
   // including the original friendly provider error handling.
@@ -88,4 +91,16 @@ test("direct public preview stays available to existing signed-in owners without
   const landing = read("components/LandingContent.js");
   assert.ok(landing.includes('LandingContent({ homeHref = "/" } = {})'));
   assert.ok(landing.includes('<Link href={homeHref} className="wt2-m-nav-brand">'));
+});
+
+
+test("customer registration is paused with a visible bilingual notice; existing sign-in and reset remain", () => {
+  const page = read("app/customer-login/page.js");
+  assert.ok(page.includes('if(WORKTEAMS_PUBLIC_REGISTRATION_OPEN && params.get("mode")==="create")'));
+  assert.ok(page.includes('if(mode==="create" && !WORKTEAMS_PUBLIC_REGISTRATION_OPEN)'));
+  assert.ok(page.indexOf('if(mode==="create" && !WORKTEAMS_PUBLIC_REGISTRATION_OPEN)') < page.indexOf('const client=supabase()'));
+  assert.ok(page.includes('disabled={!WORKTEAMS_PUBLIC_REGISTRATION_OPEN}'));
+  assert.ok(page.includes("Coming soon — new customer registration is paused.") && page.includes("Próximamente"));
+  assert.ok(page.includes('client.auth.signInWithPassword({email:clean,password})'));
+  assert.ok(page.includes('/forgot-password?source=customer'));
 });
