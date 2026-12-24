@@ -43,6 +43,10 @@ async function until(fn,ms,label){
 const reserve=createServer();await new Promise((resolve,reject)=>{reserve.once("error",reject);reserve.listen(0,"127.0.0.1",resolve)});
 const port=reserve.address().port;await new Promise(r=>reserve.close(r));
 const origin="http://127.0.0.1:"+port;
+// Route the public price read to a fake, same-origin failure fixture; no real provider.
+isolatedEnv.NEXT_PUBLIC_SUPABASE_URL=origin;
+isolatedEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY="sb_publishable_ci_build_placeholder";
+isolatedEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="sb_publishable_ci_build_placeholder";
 try{
  // No provider credentials from the parent's build environment are inherited.
  server=spawnOwned(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port",String(port)],isolatedEnv);
@@ -63,13 +67,18 @@ try{
    pending.set(id,{resolve,reject,timeout});ws.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
   });
  }
- const blocked=[];let session;
+ const blocked=[];const errors=[];let fakePriceRequests=0;let session;
  ws.addEventListener("message",event=>{
   const msg=JSON.parse(String(event.data));
   if(msg.id){const p=pending.get(msg.id);if(p){clearTimeout(p.timeout);pending.delete(msg.id);msg.error?p.reject(Error(msg.error.message)):p.resolve(msg.result)}return}
+  if(msg.method==="Runtime.exceptionThrown")errors.push(msg.params?.exceptionDetails?.exception?.description?.slice(0,200)??msg.params?.exceptionDetails?.text);
   if(msg.method==="Fetch.requestPaused"){
    const req=msg.params;let okay=false;
-   try{const u=new URL(req.request.url);okay=u.origin===origin||u.protocol==="data:"||u.protocol==="blob:"}catch{}
+   try{const u=new URL(req.request.url);okay=u.origin===origin||u.protocol==="data:"||u.protocol==="blob:";
+    if(u.origin===origin&&u.pathname==="/rest/v1/product_tiers"&&req.request.method==="GET"){
+     fakePriceRequests++;send("Fetch.fulfillRequest",{requestId:req.requestId,responseCode:503,responseHeaders:[{name:"content-type",value:"application/json"}],body:Buffer.from(JSON.stringify({message:"isolated price fixture unavailable"})).toString("base64")},msg.sessionId).catch(()=>{});return;
+    }
+   }catch{}
    if(!okay)blocked.push(new URL(req.request.url).origin);
    send(okay?"Fetch.continueRequest":"Fetch.failRequest",okay?{requestId:req.requestId}:{requestId:req.requestId,errorReason:"BlockedByClient"},msg.sessionId).catch(()=>{});
   }
@@ -92,7 +101,9 @@ try{
    const unavailable=lang==="en"?"Current price unavailable":"Precio vigente no disponible";
    await cdp("Page.navigate",{url:origin+route+"?lang="+lang});
    await until(()=>ev("location.pathname==='/preview'&&location.search==="+JSON.stringify("?lang="+lang)+"&&document.readyState==='complete'&&document.documentElement.lang==="+JSON.stringify(lang)+"&&document.body.innerText.includes("+JSON.stringify(banner)+")&&document.querySelectorAll("+JSON.stringify(selector)+").length===14"),55000,"WorkTeams "+lang+" at "+width);
-   await until(()=>ev("document.body.innerText.includes("+JSON.stringify(unavailable)+")"),15000,"explicit unavailable prices without provider");
+   await ev("document.querySelector(\x27#pricing\x27)?.scrollIntoView();true");
+   try { await until(()=>ev("[...document.querySelectorAll(\x27.wt2-m-tier-price\x27)].filter(e=>e.textContent.includes("+JSON.stringify(unavailable)+")).length===3"),25000,"explicit unavailable prices without provider"); }
+   catch(e){console.log("PRICE STATE",JSON.stringify(await ev("[...document.querySelectorAll(\x27.wt2-m-tier-price\x27)].map(e=>e.textContent)")),"mock GETs",fakePriceRequests,"client exceptions",JSON.stringify(errors.slice(-5)));throw e;}
    for(let j=0;j<14;j++){
     await ev("document.querySelectorAll("+JSON.stringify(selector)+")["+j+"].scrollIntoView({block:'center',inline:'center'});true");
     await until(()=>ev("(()=>{const i=document.querySelectorAll("+JSON.stringify(selector)+")["+j+"];const r=i.getBoundingClientRect();return i.complete&&i.naturalWidth>0&&r.height>0&&r.width>0&&r.right>0&&r.left<innerWidth})()"),10000,"visible loaded WorkTeams photo "+j);
@@ -114,7 +125,7 @@ try{
  assert.equal(await ev("document.querySelectorAll('form,input[type=password]').length"),0);
  assert.ok(await ev("!!document.querySelector('a[href=\"/login\"]')"));
  console.log("WORKTEAMS PUBLIC BROWSER PASSED 4 views, signup held in app UI, unavailable price honestly displayed. Screenshot hashes:",JSON.stringify(result));
- console.log("External browser origin requests blocked:",new Set(blocked).size);
+ console.log("Isolated price fixture GETs:",fakePriceRequests,"external browser origin requests blocked:",new Set(blocked).size);
 }catch(e){
  console.error("Isolated WorkTeams public browser check FAILED:",e.message);
  if(server)console.error("Local Next tail:",server.logs());
