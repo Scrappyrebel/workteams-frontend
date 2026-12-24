@@ -88,11 +88,22 @@ function CompanyInvoices() {
     try {
       const sb = supabase();
       const [rows, locs] = await Promise.all([
-        readCompleteRows(() => sb
-          .from("invoices")
-          .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
-          .eq("company_id", company.id)
-          .order("created_at", { ascending: false }).order("id")),
+        readCompleteRows(() => {
+          const query = sb
+            .from("invoices")
+            .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
+            .eq("company_id", company.id)
+            .order("created_at", { ascending: false }).order("id");
+          return { async range(start, end) {
+            const response = await query.range(start, end);
+            // Only an explicit missing-table response on the invoice query
+            // is a not-yet-installed state. Other errors must say retry.
+            if (start === 0 && ["42P01", "PGRST205"].includes(response.error?.code)) {
+              throw Object.assign(new Error("Invoice records not installed"), { invoiceSchemaMissing: true });
+            }
+            return response;
+          } };
+        }),
         readCompleteRows(() => sb
           .from("locations")
           .select("id, name, client_name, client_phone", { count: "exact" })
@@ -103,8 +114,8 @@ function CompanyInvoices() {
       setInvoices(rows);
       setLocations(locs);
       setReadState("ready");
-    } catch {
-      if (current === request.current) setReadState("failed");
+    } catch (error) {
+      if (current === request.current) setReadState(error?.invoiceSchemaMissing ? "unavailable" : "failed");
     }
   }
 
@@ -292,7 +303,13 @@ function CompanyInvoices() {
 
       {readState !== "ready" ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
-          {readState === "loading" ? <p role="status">Loading invoices and locations…</p> : (
+          {readState === "loading" ? <p role="status">Loading invoices and locations…</p> : readState === "unavailable" ? (
+            <>
+              <p><strong>Invoicing isn’t switched on yet.</strong></p>
+              <p>Invoicing turns on with the latest WorkTeams update when its database setup is complete.</p>
+              <button type="button" onClick={load} style={button}>Retry</button>
+            </>
+          ) : (
             <>
               <p role="alert">Invoices or locations could not load. Totals and the invoice list are unavailable until the records can be verified.</p>
               <button type="button" onClick={load} style={button}>Retry</button>

@@ -65,3 +65,10 @@ test("render makes pending/error explicit and hides form and CSV below ready con
  assert.ok(src.indexOf('readState !== "ready"')<src.indexOf('onSubmit={createInvoice}'));
  assert.ok(src.indexOf('readState !== "ready"')<src.indexOf('Download CSV of the invoices shown'));
 });
+
+test("only explicit missing invoice table is shown as unavailable, not a missing location table",async()=>{
+ for(const code of ["42P01","PGRST205"]){
+  const h=harness({fault:(c,r)=>c.table==="invoices"?{error:{code}}:null});await h.load();assert.equal(h.state.status,"unavailable");assert.equal(h.state.invoices,undefined);
+  const loc=harness({fault:(c,r)=>c.table==="locations"?{error:{code}}:null});await loc.load();assert.equal(loc.state.status,"failed");
+ }
+});
