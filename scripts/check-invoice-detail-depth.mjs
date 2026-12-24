@@ -1,3 +1,5 @@
+import "./check-invoice-read-evidence.mjs";
+import "./check-invoice-evidence-db.mjs";
 import "./check-invoice-location-read.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -33,9 +35,9 @@ const PAGE = "app/app/[companyId]/invoices/[id]/page.js";
 test("existing money behaviour is unchanged", () => {
   const page = read(PAGE);
   for (const needle of [
-    "const balance = invoice ? Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0)) : 0;",
+    "const balance = invoice ? invoiceBalanceCents(invoice) / 100 : 0;",
     "Subtotal: <strong>{money(invoice.subtotal)}</strong>",
-    "Tax ({Number(invoice.tax_rate) || 0}%): <strong>{money(invoice.tax_amount)}</strong>",
+    "Tax ({Number(invoice.tax_rate)}%): <strong>{money(invoice.tax_amount)}</strong>",
     "Total: <strong>{money(invoice.total)}</strong>",
     "Paid: <strong>{money(invoice.amount_paid)}</strong>",
     "if (amount > balance) {",
@@ -96,7 +98,7 @@ test("payment cards show the recorded date and the void timestamp", () => {
     "voided payment shows its reason and its void timestamp",
   );
   assert.ok(
-    page.includes("Total paid: {money(activePayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))}"),
+    page.includes("Total paid: ${formatInvoiceCents(sumInvoiceCents(activePayments, p => invoiceCents(p.amount)))}"),
     "total paid still sums active payments only",
   );
 });
@@ -127,14 +129,14 @@ test("the depth additions perform no writes and read no protected area", () => {
 
 test("invoice detail refuses missing, truncated, duplicate or wrong-company child evidence", async () => {
   const { readInvoiceDetail } = await import("../lib/invoice-detail-read.mjs");
-  const invoice = { id: "inv-a", company_id: "co-a", total: 100, amount_paid: 30 };
-  const child = { id: "row-a", company_id: "co-a", invoice_id: "inv-a" };
+  const invoice = { id: "inv-a", company_id: "co-a", status:"issued", issue_date:"2026-12-01", due_date:null, updated_at:"2026-12-01T12:00:00Z", subtotal:100, tax_rate:0, tax_amount:0, total: 100, amount_paid: 30 };
+  const child = { id: "row-a", company_id: "co-a", invoice_id: "inv-a", quantity:1,unit_price:100,amount:100 };
   const calls = [];
   function fixture(overrides = {}) {
     const defaults = {
       invoices: { data: invoice, error: null },
       invoice_line_items: { data: [child], count: 1, error: null },
-      invoice_payments: { data: [{...child,id:"pay-a",amount:30}], count: 1, error: null },
+      invoice_payments: { data: [{...child,id:"pay-a",amount:30,payment_date:"2026-12-02",voided_at:null}], count: 1, error: null },
       locations: { data: [{id:"loc-a",company_id:"co-a"}], count: 1, error: null },
       ...overrides,
     };
@@ -169,7 +171,8 @@ test("invoice detail refuses missing, truncated, duplicate or wrong-company chil
   assert.equal((await read({invoice_payments:{data:[{...child,company_id:"co-b"}],count:1,error:null}})).state,"failed");
   assert.equal((await read({invoice_line_items:{error:{code:"42P01",message:"relation invoice_line_items does not exist"}}})).state,"unavailable");
   assert.equal((await read({locations:{error:{code:"42P01",message:"relation locations does not exist"}}})).state,"failed");
-  const empty=await read({invoice_payments:{data:[],count:0,error:null}});
+  assert.equal((await read({invoice_payments:{data:[],count:0,error:null}})).state,"failed", "active ledger mismatch");
+  const empty=await read({invoices:{data:{...invoice,amount_paid:0},error:null},invoice_payments:{data:[],count:0,error:null}});
   assert.equal(empty.state,"ready");assert.deepEqual(empty.payments,[]);
 });
 

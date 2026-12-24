@@ -8,6 +8,7 @@ import { useCompany } from "../../../../../lib/company-context";
 import { getUser } from "../../../../../lib/session";
 import { chicagoToday } from "../../../../../lib/dates";
 import { readInvoiceDetail } from "../../../../../lib/invoice-detail-read.mjs";
+import { invoiceCents, formatInvoiceCents, sumInvoiceCents, invoiceBalanceCents } from "../../../../../lib/invoice-read-evidence.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -19,8 +20,7 @@ const STATUS_LABELS = {
 const METHODS = ["", "Cash", "Card", "Check", "Bank transfer", "Other"];
 
 function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
+  return `$${formatInvoiceCents(invoiceCents(n))}`;
 }
 
 function dollarsToNumber(s) {
@@ -63,7 +63,7 @@ function InvoiceDetailContent() {
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const isDraft = invoice?.status === "draft";
-  const balance = invoice ? Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0)) : 0;
+  const balance = invoice ? invoiceBalanceCents(invoice) / 100 : 0;
 
   const scope = company?.id && invoiceId ? JSON.stringify([company.id, invoiceId]) : null;
 
@@ -601,7 +601,7 @@ function InvoiceDetailContent() {
         )}
         <div style={{ borderTop: "1px solid var(--line)", marginTop: 14, paddingTop: 10, display: "grid", gap: 4, justifyItems: "end" }}>
           <span>Subtotal: <strong>{money(invoice.subtotal)}</strong></span>
-          <span>Tax ({Number(invoice.tax_rate) || 0}%): <strong>{money(invoice.tax_amount)}</strong></span>
+          <span>Tax ({Number(invoice.tax_rate)}%): <strong>{money(invoice.tax_amount)}</strong></span>
           <span style={{ fontSize: "1.1rem" }}>Total: <strong>{money(invoice.total)}</strong></span>
           {invoice.status !== "draft" && (
             <>
@@ -726,7 +726,7 @@ function InvoiceDetailContent() {
           </div>
           {activePayments.length > 0 && (
             <p style={{ fontWeight: 800, marginTop: 12, marginBottom: 0 }}>
-              Total paid: {money(activePayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))}
+              Total paid: ${formatInvoiceCents(sumInvoiceCents(activePayments, p => invoiceCents(p.amount)))}
             </p>
           )}
         </section>

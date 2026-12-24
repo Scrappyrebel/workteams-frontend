@@ -12,6 +12,7 @@ import { chicagoToday } from "../../../../lib/dates";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
 import { readSupplyRows as readVerifiedRows } from "../../../../lib/supply-register-read.mjs";
 import { readInvoiceLocations } from "../../../../lib/invoice-location-read.mjs";
+import { invoiceCents, formatInvoiceCents, sumInvoiceCents, invoiceBalanceCents, invoiceRegisterVerified, validInvoiceDate } from "../../../../lib/invoice-read-evidence.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -21,21 +22,24 @@ const STATUS_LABELS = {
 };
 
 function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toFixed(2)}`;
+  return moneyCents(invoiceCents(n));
+}
+function moneyCents(cents) {
+  return `$${formatInvoiceCents(cents)}`;
 }
 
+// All derived amounts in this register are integer cents.
 function balanceOf(inv) {
-  return Math.max(0, (Number(inv.total) || 0) - (Number(inv.amount_paid) || 0));
+  return invoiceBalanceCents(inv);
 }
 
 // Whole days a due date is past the given today (both "YYYY-MM-DD").
 // Noon-UTC parsing keeps the count free of timezone/DST drift.
 function daysPastDue(dueDate, today) {
-  if (!dueDate || !today) return 0;
+  if (!validInvoiceDate(dueDate) || !validInvoiceDate(today)) throw new Error("Unverified invoice date");
   const due = Date.parse(`${dueDate}T12:00:00Z`);
   const now = Date.parse(`${today}T12:00:00Z`);
-  if (Number.isNaN(due) || Number.isNaN(now)) return 0;
+  if (!Number.isFinite(due) || !Number.isFinite(now)) throw new Error("Unverified invoice date");
   return Math.max(0, Math.round((now - due) / 86400000));
 }
 
@@ -109,7 +113,7 @@ function InvoicesContent() {
     ]);
     if (current !== readVersion.current || activeCompany.current !== requestedCompanyId) return;
     setVerifiedCompanyId(requestedCompanyId);
-    if (invoiceResult.error || !Array.isArray(invoiceResult.data) || invoiceResult.data.some(r => r.company_id !== requestedCompanyId)) {
+    if (invoiceResult.error || !invoiceRegisterVerified(invoiceResult.data) || invoiceResult.data.some(r => r.company_id !== requestedCompanyId)) {
       setInvoices([]);
       setLocations([]);
       setReadState(missingInvoiceRegister(invoiceResult.error) ? "unavailable" : "failed");
@@ -212,7 +216,7 @@ function InvoicesContent() {
   if (verifiedCompanyId && verifiedCompanyId !== company.id) return <p role="status">Checking invoice records…</p>;
 
   const open = invoices.filter((i) => i.status === "issued");
-  const outstanding = open.reduce((s, i) => s + Math.max(0, (Number(i.total) || 0) - (Number(i.amount_paid) || 0)), 0);
+  const outstanding = sumInvoiceCents(open, balanceOf);
   const overdue = open.filter((i) => balanceOf(i) > 0 && i.due_date && i.due_date < chicagoToday(company?.timezone)).length;
 
   const today = chicagoToday(company?.timezone);
@@ -221,7 +225,7 @@ function InvoicesContent() {
     if (statusFilter === "overdue") {
       if (!(inv.status === "issued" && inv.due_date && inv.due_date < today && balanceOf(inv) > 0)) return false;
     } else if (statusFilter === "partial") {
-      if (!(inv.status === "issued" && (Number(inv.amount_paid) || 0) > 0 && balanceOf(inv) > 0)) return false;
+      if (!(inv.status === "issued" && invoiceCents(inv.amount_paid) > 0 && balanceOf(inv) > 0)) return false;
     } else if (statusFilter !== "all" && inv.status !== statusFilter) {
       return false;
     }
@@ -235,11 +239,9 @@ function InvoicesContent() {
 
   // Summary over the invoices currently shown (the filtered set), from
   // the same stored fields the cards display.
-  const shownTotal = visible.reduce((s, i) => s + (Number(i.total) || 0), 0);
-  const shownPaid = visible.reduce((s, i) => s + (Number(i.amount_paid) || 0), 0);
-  const shownOutstanding = visible
-    .filter((i) => i.status === "issued")
-    .reduce((s, i) => s + balanceOf(i), 0);
+  const shownTotal = sumInvoiceCents(visible, i => invoiceCents(i.total));
+  const shownPaid = sumInvoiceCents(visible, i => invoiceCents(i.amount_paid));
+  const shownOutstanding = sumInvoiceCents(visible.filter(i => i.status === "issued"), balanceOf);
   const countByStatus = (st) => visible.filter((i) => i.status === st).length;
 
   // Aging of every open (issued) balance, whether or not the list
@@ -292,11 +294,11 @@ function InvoicesContent() {
       STATUS_LABELS[inv.status] || inv.status || "",
       inv.issue_date || "",
       inv.due_date || "",
-      (Number(inv.total) || 0).toFixed(2),
-      (Number(inv.amount_paid) || 0).toFixed(2),
-      (inv.status === "issued" ? balanceOf(inv) : 0).toFixed(2),
+      formatInvoiceCents(invoiceCents(inv.total)),
+      formatInvoiceCents(invoiceCents(inv.amount_paid)),
+      formatInvoiceCents(inv.status === "issued" ? balanceOf(inv) : 0),
     ]);
-    rows.push(["", "", "", "", "Recorded totals (all shown statuses); outstanding is issued only", shownTotal.toFixed(2), shownPaid.toFixed(2), shownOutstanding.toFixed(2)]);
+    rows.push(["", "", "", "", "Recorded totals (all shown statuses); outstanding is issued only", formatInvoiceCents(shownTotal), formatInvoiceCents(shownPaid), formatInvoiceCents(shownOutstanding)]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -425,7 +427,7 @@ function InvoicesContent() {
 
           {invoices.length > 0 && (
             <p style={{ fontWeight: 800 }}>
-              Outstanding: {money(outstanding)}
+              Outstanding: {moneyCents(outstanding)}
               {overdue > 0 && (
                 <span style={{ color: "#9b2d15" }}> • {overdue} overdue</span>
               )}
@@ -471,7 +473,7 @@ function InvoicesContent() {
                   Draft: {countByStatus("draft")} • Issued: {countByStatus("issued")} • Paid: {countByStatus("paid")} • Void: {countByStatus("void")}
                 </p>
                 <p style={{ margin: "4px 0" }}>
-                  Recorded invoice amounts (all shown statuses, including drafts and voids): {money(shownTotal)} • Recorded payments (all shown statuses, not net receipts): {money(shownPaid)} • Still outstanding on issued invoices shown: {money(shownOutstanding)}
+                  Recorded invoice amounts (all shown statuses, including drafts and voids): {moneyCents(shownTotal)} • Recorded payments (all shown statuses, not net receipts): {moneyCents(shownPaid)} • Still outstanding on issued invoices shown: {moneyCents(shownOutstanding)}
                 </p>
                 <div>
                   <button type="button" onClick={exportCsv} disabled={visible.length === 0} style={button}>
@@ -487,12 +489,12 @@ function InvoicesContent() {
                 </p>
                 {agingBuckets.map((b) => (
                   <p key={b.key} style={{ margin: "4px 0" }}>
-                    {b.label}: {b.count} invoice{b.count === 1 ? "" : "s"} • {money(b.balance)}
+                    {b.label}: {b.count} invoice{b.count === 1 ? "" : "s"} • {moneyCents(b.balance)}
                   </p>
                 ))}
                 {noDueDateCount > 0 && (
                   <p style={{ margin: "4px 0" }}>
-                    Of the current balance, {noDueDateCount} invoice{noDueDateCount === 1 ? " has" : "s have"} no due date ({money(noDueDateBalance)}).
+                    Of the current balance, {noDueDateCount} invoice{noDueDateCount === 1 ? " has" : "s have"} no due date ({moneyCents(noDueDateBalance)}).
                   </p>
                 )}
               </section>
@@ -507,7 +509,7 @@ function InvoicesContent() {
               <p style={{ color: "var(--muted)" }}>No invoices match your search or status. Clear the search or pick a different status to see the rest.</p>
             )}
             {visible.map((inv) => {
-              const balance = Math.max(0, (Number(inv.total) || 0) - (Number(inv.amount_paid) || 0));
+              const balance = balanceOf(inv);
               const isOverdue =
                 inv.status === "issued" && balance > 0 && inv.due_date && inv.due_date < chicagoToday(company?.timezone);
               const daysLate = isOverdue ? daysPastDue(inv.due_date, today) : 0;
@@ -529,7 +531,7 @@ function InvoicesContent() {
                     Issued {inv.issue_date || "—"}
                     {inv.due_date && <> • Due {inv.due_date}</>}
                     {inv.status === "issued" && (
-                      <> • Balance {money(balance)}{isOverdue && <span style={{ color: "#9b2d15", fontWeight: 700 }}> • Overdue ({daysLate} day{daysLate === 1 ? "" : "s"})</span>}</>
+                      <> • Balance {moneyCents(balance)}{isOverdue && <span style={{ color: "#9b2d15", fontWeight: 700 }}> • Overdue ({daysLate} day{daysLate === 1 ? "" : "s"})</span>}</>
                     )}
                     {inv.status === "paid" && <> • Paid in full</>}
                   </div>

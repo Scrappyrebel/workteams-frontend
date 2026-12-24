@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readInvoiceDetail } from "../lib/invoice-detail-read.mjs";
 import { readSupplyRows } from "../lib/supply-register-read.mjs";
+import { invoiceRegisterVerified } from "../lib/invoice-read-evidence.mjs";
 let readInvoiceLocations;
 try { ({readInvoiceLocations}=await import("../lib/invoice-location-read.mjs")); } catch {}
 const listPage=readFileSync("app/app/[companyId]/invoices/page.js","utf8");
 const detailPage=readFileSync("app/app/[companyId]/invoices/[id]/page.js","utf8");
 const company="co-a",site="loc-a",inv="inv-a";
 const fixtures=(status="draft")=>({
-  invoices:[{id:inv,company_id:company,location_id:site,status,total:100,amount_paid:0}],
-  invoice_line_items:[{id:"item-a",company_id:company,invoice_id:inv}],
+  invoices:[{id:inv,company_id:company,location_id:site,status,issue_date:"2026-12-01",due_date:null,updated_at:"2026-12-01T12:00:00Z",subtotal:100,tax_rate:0,tax_amount:0,total:100,amount_paid:0}],
+  invoice_line_items:[{id:"item-a",company_id:company,invoice_id:inv,quantity:1,unit_price:100,amount:100}],
   invoice_payments:[],
   locations:[{id:site,company_id:company,name:"Fake site",client_name:"Fake client"}],
   location_private:[{location_id:site,company_id:company,client_phone:"FAKE PHONE",notes:"FAKE PRIVATE NOTE"}]
@@ -55,7 +56,7 @@ async function listLoad(opts={}){
   const helpers=listPage.slice(listPage.indexOf("function missingInvoiceRegister"),listPage.indexOf("export default function"));
   const start=listPage.indexOf("  async function load()");
   const body=listPage.slice(start,listPage.indexOf("\n  useEffect(() =>",start));
-  const args={readVerifiedRows:readSupplyRows,readInvoiceLocations,company:{id:company},isManager:opts.manager!==false,
+  const args={readVerifiedRows:readSupplyRows,readInvoiceLocations,invoiceRegisterVerified,company:{id:company},isManager:opts.manager!==false,
     activeCompany,readVersion,supabase:()=>m.sb,
     setReadState:v=>state.readState=v,setVerifiedCompanyId:v=>state.verifiedCompanyId=v,
     setLocationsUnavailable:v=>state.locationsUnavailable=v,setInvoices:v=>state.invoices=v,
