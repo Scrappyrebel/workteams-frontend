@@ -7,6 +7,7 @@ import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { buildContractText } from "../../../../lib/contracts";
 import { getUser } from "../../../../lib/session";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 
 function makeToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -22,7 +23,7 @@ const emptyForm = {
 
 export default function ContractsPage() {
   const { company, member, loading } = useCompany();
-  return <CompanyContracts key={[company?.id,member?.role,company?.effectiveTier||company?.tier].join("/")}/>;
+  return <CompanyContracts key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])}/>;
 }
 function CompanyContracts(){
   const { company, member, loading } = useCompany();
@@ -48,18 +49,21 @@ function CompanyContracts(){
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "contracts", member?.role);
 
   async function load() {
+    if (!company?.id || !isManager || !allowed) return;
     const seq=++latest.current;
     setRead("loading");
     try{
       const sb=supabase();
       const [cs,locs,bd]=await Promise.all([
-        sb.from("contracts").select("*, locations(name)").eq("company_id",company.id).order("created_at",{ascending:false}),
-        sb.from("locations").select("id, name").eq("company_id",company.id).order("name"),
-        sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency").eq("company_id",company.id).eq("status","accepted").order("created_at",{ascending:false})
+        readCompleteRows(() => sb.from("contracts").select("*, locations(name)", { count: "exact" })
+          .eq("company_id",company.id).order("created_at",{ascending:false}).order("id")),
+        readCompleteRows(() => sb.from("locations").select("id, name", { count: "exact" })
+          .eq("company_id",company.id).order("name").order("id")),
+        readCompleteRows(() => sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency", { count: "exact" })
+          .eq("company_id",company.id).eq("status","accepted").order("created_at",{ascending:false}).order("id"))
       ]);
       if(seq!==latest.current)return;
-      if([cs,locs,bd].some(r=>r.error||!Array.isArray(r.data)))throw Error("Incomplete contract records");
-      setContracts(cs.data);setLocations(locs.data);setBids(bd.data);setRead("ready");
+      setContracts(cs);setLocations(locs);setBids(bd);setRead("ready");
     }catch{
       if(seq===latest.current)setRead("failed");
     }
@@ -67,8 +71,9 @@ function CompanyContracts(){
 
   useEffect(() => {
     if (!loading && company && isManager && allowed) load();
+    return () => { latest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
+  }, [loading, company?.id, member?.id, isManager, allowed]);
 
   function formToContract() {
     const loc = locations.find((l) => l.id === form.location_id);

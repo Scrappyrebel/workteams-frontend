@@ -29,7 +29,8 @@
     "deploymentEnabled": {
       "review/sammy-workteams-public-preview-dec24": false,
       "review/sammy-workteams-direct-preview-dec24": false,
-      "review/sammy-workteams-registration-hold-dec24": false
+      "review/sammy-workteams-registration-hold-dec24": false,
+      "review/sammy-workteams-contract-pagination-dec24": false
     }
   }
 }
