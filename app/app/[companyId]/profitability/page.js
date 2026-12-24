@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { resolveEntryPayRate, MEMBER_PAY_RATE_COLUMNS } from "../../../../lib/pay-rate";
 import { chicagoToday, chicagoDaysAgo } from "../../../../lib/dates";
+import { readSupplyRows as readVerifiedRows } from "../../../../lib/supply-register-read.mjs";
 
 const RANGES = [
   { key: "30", label: "Last 30 days", days: 30 },
@@ -17,9 +18,20 @@ const RANGES = [
 
 const emptyEntry = (tz) => ({ location_id: "", amount: "", description: "", entry_date: chicagoToday(tz) });
 
+function verifiedNumber(v) {
+  if (typeof v !== "number" && (typeof v !== "string" || !/^-?\d+(?:\.\d+)?$/.test(v))) {
+    throw new Error("Unverified numeric field");
+  }
+  const n = Number(v);
+  if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER / 100) throw new Error("Unverified numeric field");
+  return n;
+}
+
 function csvCell(v) {
-  const s = String(v ?? "");
-  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  const raw = String(v ?? "");
+  const s = typeof v === "number" || /^-?\d+(?:\.\d+)?$/.test(raw)
+    ? raw : /^[\s\u0000-\u001f]*[=+\-@]|^[\t\r\n]/.test(raw) ? "'" + raw : raw;
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 function downloadCsv(filename, lines) {
@@ -39,12 +51,15 @@ export default function ProfitabilityPage() {
   const [rows, setRows] = useState([]);
   const [range, setRange] = useState("90");
   const [computing, setComputing] = useState(false);
+  const [reportScope, setReportScope] = useState(null);
+  const [reportError, setReportError] = useState(null);
+  const readVersion = useRef(0);
+  const activeScope = useRef(null);
   const [revForm, setRevForm] = useState(() => emptyEntry());
   const [expForm, setExpForm] = useState(() => emptyEntry());
   const [saving, setSaving] = useState(false);
-  // Manual entry lists (migration 066 adds actor/void columns; until it
-  // runs, auditReady stays false and the page keeps its pre-066 behavior:
-  // entries still list and edit, void controls stay hidden).
+  // Manual entry lists. Verified void metadata is required before totals
+  // or editable rows can be shown; a failed read cannot revive voided money.
   const [revEntries, setRevEntries] = useState([]);
   const [expEntries, setExpEntries] = useState([]);
   const [auditReady, setAuditReady] = useState(false);
@@ -56,7 +71,6 @@ export default function ProfitabilityPage() {
   // side by side and never added together.
   const [invRows, setInvRows] = useState([]);
   const [invList, setInvList] = useState([]);
-  const [invError, setInvError] = useState(false);
   // Void confirm panel (replaces the old browser-prompt void flow): holds
   // the entry being voided plus the typed reason and any error. Nothing
   // is written until the panel's Void button is pressed.
@@ -73,243 +87,290 @@ export default function ProfitabilityPage() {
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "profitability", member?.role);
 
+  // Scope includes the viewer and range, not just company: stale reports must
+  // not render after a switch, role/access change, or delayed earlier request.
+  const reportAllowed = !loading && !checking && !!company && allowed && isManager &&
+    (member.role === "owner" || clockedIn);
+  const scopeKey = reportAllowed && member.user_id
+    ? JSON.stringify([company.id, member.user_id, member.role, company.timezone, range]) : null;
+  if (activeScope.current?.key !== scopeKey) activeScope.current = scopeKey ? { key: scopeKey } : null;
+  const scope = activeScope.current;
+
   async function compute() {
+    if (!scope || activeScope.current !== scope) return;
+    const version = ++readVersion.current;
+    const current = () => version === readVersion.current && activeScope.current === scope;
     setComputing(true);
-    const sb = supabase();
-    const sel = RANGES.find((r) => r.key === range);
-    const since = sel.days ? chicagoDaysAgo(sel.days, company?.timezone) : null;
-
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    const locList = locs || [];
-    setLocations(locList);
-
-    // Accepted bid totals per location (pricing-mode aware).
-    let bidQ = sb.from("bids")
-      .select("id, location_id, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft")
-      .eq("company_id", company.id)
-      .eq("status", "accepted");
-    const { data: bids } = await bidQ;
-    const bidLoc = {};
-    const lineIds = [];
-    let bidTotals = {};
-    // Money with no location is never dropped: it collects in an explicit
-    // "No location" bucket (with counts) that is rendered as its own row
-    // and included in the page totals.
-    let unallocBidRevenue = 0;
-    let unallocBidCount = 0;
-    const unallocLineBidIds = new Set();
-    for (const b of bids || []) {
-      bidLoc[b.id] = b.location_id;
-      const mode = b.pricing_mode || "line_items";
-      if (mode === "line_items") {
-        lineIds.push(b.id);
-        if (!b.location_id) {
-          unallocLineBidIds.add(b.id);
-          unallocBidCount += 1;
-        }
-        continue;
+    setReportError(null);
+    setReportScope(null);
+    async function required(query, companyScoped = true) {
+      const result = await readVerifiedRows(query);
+      if (result.error || !Array.isArray(result.data) ||
+          (companyScoped && result.data.some(r => r.company_id !== company.id))) {
+        throw new Error("Profitability read unavailable");
       }
-      const lid = b.location_id;
-      const amt =
-        mode === "hourly"
-          ? Number(b.hours || 0) * Number(b.hourly_rate || 0)
-          : Number(b.square_footage || 0) * Number(b.rate_per_sqft || 0);
-      if (!lid) {
-        unallocBidRevenue += amt;
-        unallocBidCount += 1;
-        continue;
-      }
-      bidTotals[lid] = (bidTotals[lid] || 0) + amt;
+      return result.data;
     }
-    if (lineIds.length > 0) {
-      const { data: items } = await sb.from("bid_items").select("bid_id, quantity, unit_price").in("bid_id", lineIds);
-      for (const it of items || []) {
-        const lid = bidLoc[it.bid_id];
-        const amt = Number(it.quantity) * Number(it.unit_price);
+    try {
+      const sb = supabase();
+      const sel = RANGES.find((r) => r.key === range);
+      const since = sel.days ? chicagoDaysAgo(sel.days, company?.timezone) : null;
+      const locList = await required(() => sb.from("locations")
+        .select("id, name, company_id", { count: "exact" }).eq("company_id", company.id).order("name").order("id"));
+      const knownLocations = new Set(locList.map(l => l.id));
+      const checkLocation = row => {
+        if (row.location_id != null && !knownLocations.has(row.location_id)) throw new Error("Unverified location");
+      };
+
+      // Accepted bid totals per location (pricing-mode aware).
+      const bids = await required(() => sb.from("bids")
+        .select("id, company_id, location_id, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft", { count: "exact" })
+        .eq("company_id", company.id)
+        .eq("status", "accepted").order("id"));
+      const bidLoc = Object.create(null);
+      const lineIds = [];
+      let bidTotals = Object.create(null);
+      // Money with no location is never dropped: it collects in an explicit
+      // "No location" bucket (with counts) that is rendered as its own row
+      // and included in the page totals.
+      let unallocBidRevenue = 0;
+      let unallocBidCount = 0;
+      const unallocLineBidIds = new Set();
+      for (const b of bids) {
+        checkLocation(b);
+        bidLoc[b.id] = b.location_id;
+        const mode = b.pricing_mode || "line_items";
+        if (mode === "line_items") {
+          lineIds.push(b.id);
+          if (!b.location_id) {
+            unallocLineBidIds.add(b.id);
+            unallocBidCount += 1;
+          }
+          continue;
+        }
+        const lid = b.location_id;
+        if (!["hourly", "sqft"].includes(mode)) throw new Error("Unverified bid pricing");
+        const amt = verifiedNumber(mode === "hourly"
+            ? verifiedNumber(b.hours) * verifiedNumber(b.hourly_rate)
+            : verifiedNumber(b.square_footage) * verifiedNumber(b.rate_per_sqft));
         if (!lid) {
-          if (unallocLineBidIds.has(it.bid_id)) unallocBidRevenue += amt;
+          unallocBidRevenue += amt;
+          unallocBidCount += 1;
           continue;
         }
         bidTotals[lid] = (bidTotals[lid] || 0) + amt;
       }
-    }
-
-    // Manual revenue + expense entries. Full rows are kept for the entry
-    // lists below the add forms; voided rows (migration 066) are listed
-    // as voided and excluded from every total.
-    let revQ = sb.from("revenue_entries")
-      .select("id, location_id, amount, description, entry_date, created_at")
-      .eq("company_id", company.id)
-      .order("entry_date", { ascending: false });
-    if (since) revQ = revQ.gte("entry_date", since);
-    const { data: revs } = await revQ;
-    let expQ = sb.from("expense_entries")
-      .select("id, location_id, amount, description, entry_date, created_at")
-      .eq("company_id", company.id)
-      .order("entry_date", { ascending: false });
-    if (since) expQ = expQ.gte("entry_date", since);
-    const { data: exps } = await expQ;
-
-    // The 066 audit columns may not exist yet (the owner runs migrations
-    // separately). Probe them tolerantly — the widest read that fails
-    // falls back to legacy behavior instead of breaking the page.
-    const auditByKey = {};
-    let auditOk = false;
-    {
-      const probe = "id, voided_at, voided_by, void_reason";
-      const { data: ra, error: raErr } = await sb.from("revenue_entries").select(probe).eq("company_id", company.id);
-      const { data: ea, error: eaErr } = await sb.from("expense_entries").select(probe).eq("company_id", company.id);
-      if (!raErr && !eaErr) {
-        auditOk = true;
-        for (const r of ra || []) auditByKey["rev:" + r.id] = r;
-        for (const r of ea || []) auditByKey["exp:" + r.id] = r;
+      const itemIds = new Set();
+      for (let offset = 0; offset < lineIds.length; offset += 50) {
+        const batch = lineIds.slice(offset, offset + 50);
+        const requested = new Set(batch);
+        const items = await required(() => sb.from("bid_items")
+          .select("id, bid_id, quantity, unit_price", { count: "exact" })
+          .in("bid_id", batch).order("id"), false);
+        for (const it of items) {
+          if (!requested.has(it.bid_id) || itemIds.has(it.id)) throw new Error("Unverified bid item");
+          itemIds.add(it.id);
+          const lid = bidLoc[it.bid_id];
+          const amt = verifiedNumber(verifiedNumber(it.quantity) * verifiedNumber(it.unit_price));
+          if (!lid) {
+            if (unallocLineBidIds.has(it.bid_id)) unallocBidRevenue += amt;
+            continue;
+          }
+          bidTotals[lid] = (bidTotals[lid] || 0) + amt;
+        }
       }
-    }
-    setAuditReady(auditOk);
-    const withAudit = (list, kind) =>
-      (list || []).map((e) => ({
-        ...e,
-        kind,
-        voided_at: auditByKey[kind + ":" + e.id]?.voided_at || null,
-        void_reason: auditByKey[kind + ":" + e.id]?.void_reason || null,
-      }));
-    const revList = withAudit(revs, "rev");
-    const expList = withAudit(exps, "exp");
-    setRevEntries(revList);
-    setExpEntries(expList);
 
-    let revTotals = {};
-    let unallocRev = 0;
-    let unallocRevCount = 0;
-    for (const r of revList) {
-      if (r.voided_at) continue;
-      if (!r.location_id) {
-        unallocRev += Number(r.amount);
-        unallocRevCount += 1;
-        continue;
+      // Read financial entries with their void metadata in the same complete
+      // query. Failed audit reads must never turn voided rows back into money.
+      function entryQuery(table) {
+        let q = sb.from(table)
+          .select("id, company_id, location_id, amount, description, entry_date, created_at, voided_at, voided_by, void_reason", { count: "exact" })
+          .eq("company_id", company.id).order("entry_date", { ascending: false }).order("id");
+        if (since) q = q.gte("entry_date", since);
+        return q;
       }
-      revTotals[r.location_id] = (revTotals[r.location_id] || 0) + Number(r.amount);
-    }
-
-    let expTotals = {};
-    let unallocExp = 0;
-    let unallocExpCount = 0;
-    for (const e of expList) {
-      if (e.voided_at) continue;
-      if (!e.location_id) {
-        unallocExp += Number(e.amount);
-        unallocExpCount += 1;
-        continue;
-      }
-      expTotals[e.location_id] = (expTotals[e.location_id] || 0) + Number(e.amount);
-    }
-
-    // Labor cost: closed time entries × each entry's effective pay rate.
-    // The rate MUST come from the shared chain in lib/pay-rate — the same
-    // resolution the Payroll report uses (clock-in snapshot → per-hat dual
-    // rate → legacy hourly_rate). This page previously read only the legacy
-    // hourly_rate column, which the dual-rate Team editor no longer
-    // maintains, so labor priced at $0/stale and profit was overstated.
-    let timeQ = sb
-      .from("time_entries")
-      .select("location_id, clock_in, clock_out, member_id, clock_in_role, pay_rate_applied")
-      .eq("company_id", company.id)
-      .not("clock_out", "is", null);
-    if (since) timeQ = timeQ.gte("clock_in", since + "T00:00:00");
-    const { data: entries } = await timeQ;
-    // Pay rates live in member_pay (owner/admin-only table).
-    const { data: pay } = await sb.from("member_pay").select(MEMBER_PAY_RATE_COLUMNS).eq("company_id", company.id);
-    const payByMember = {};
-    for (const p of pay || []) payByMember[p.member_id] = p;
-    let laborTotals = {};
-    let unallocLabor = 0;
-    let unallocLaborCount = 0;
-    for (const e of entries || []) {
-      const hours = (new Date(e.clock_out) - new Date(e.clock_in)) / 3600000;
-      if (hours <= 0) continue;
-      const cost = hours * resolveEntryPayRate(e, payByMember[e.member_id]);
-      if (!e.location_id) {
-        // Manager-stamped shifts carry no location. Their labor is real
-        // cost: count it in the No location bucket, never drop it.
-        unallocLabor += cost;
-        unallocLaborCount += 1;
-        continue;
-      }
-      laborTotals[e.location_id] = (laborTotals[e.location_id] || 0) + cost;
-    }
-
-    const out = locList.map((l) => {
-      const revenue = (bidTotals[l.id] || 0) + (revTotals[l.id] || 0);
-      const labor = laborTotals[l.id] || 0;
-      const expenses = expTotals[l.id] || 0;
-      const cost = labor + expenses;
-      const profit = revenue - cost;
-      return { id: l.id, name: l.name, revenue, labor, expenses, cost, profit };
-    });
-    if (unallocBidCount > 0 || unallocRevCount > 0 || unallocExpCount > 0 || unallocLaborCount > 0) {
-      const revenue = unallocBidRevenue + unallocRev;
-      const cost = unallocLabor + unallocExp;
-      out.push({
-        id: "__unallocated",
-        name: "No location",
-        revenue,
-        labor: unallocLabor,
-        expenses: unallocExp,
-        cost,
-        profit: revenue - cost,
-        unallocated: {
-          bids: unallocBidCount,
-          revEntries: unallocRevCount,
-          expEntries: unallocExpCount,
-          shifts: unallocLaborCount,
-        },
+      const revs = await required(() => entryQuery("revenue_entries"));
+      const exps = await required(() => entryQuery("expense_entries"));
+      const withAudit = (list, kind) => list.map(e => {
+        if (!Object.hasOwn(e, "voided_at") || !Object.hasOwn(e, "void_reason")) throw new Error("Unverified audit fields");
+        checkLocation(e);
+        return { ...e, kind };
       });
-    }
-    // Issued invoices in this range (migration 061; "issued" in the
-    // sense of migration 077: status issued or paid -- drafts are not
-    // billed yet and voided invoices are excluded entirely). The cohort
-    // is by issue_date, the same basis Money by Location uses. Paid is
-    // the ledger-derived amount_paid on those same invoices, so
-    // Still owed = Invoiced - Paid holds per location and in total.
-    let invQ = sb.from("invoices")
-      .select("id, invoice_number, location_id, client_name, issue_date, status, total, amount_paid")
-      .eq("company_id", company.id)
-      .in("status", ["issued", "paid"])
-      .order("issue_date", { ascending: false });
-    if (since) invQ = invQ.gte("issue_date", since);
-    const { data: invs, error: invErr } = await invQ;
-    if (invErr) {
-      setInvError(true);
-      setInvRows([]);
-      setInvList([]);
-    } else {
-      setInvError(false);
-      setInvList(invs || []);
-      const byLoc = {};
+      const revList = withAudit(revs, "rev");
+      const expList = withAudit(exps, "exp");
+
+      let revTotals = Object.create(null);
+      let unallocRev = 0;
+      let unallocRevCount = 0;
+      for (const r of revList) {
+        if (r.voided_at) continue;
+        if (!r.location_id) {
+          unallocRev += verifiedNumber(r.amount);
+          unallocRevCount += 1;
+          continue;
+        }
+        revTotals[r.location_id] = (revTotals[r.location_id] || 0) + verifiedNumber(r.amount);
+      }
+
+      let expTotals = Object.create(null);
+      let unallocExp = 0;
+      let unallocExpCount = 0;
+      for (const e of expList) {
+        if (e.voided_at) continue;
+        if (!e.location_id) {
+          unallocExp += verifiedNumber(e.amount);
+          unallocExpCount += 1;
+          continue;
+        }
+        expTotals[e.location_id] = (expTotals[e.location_id] || 0) + verifiedNumber(e.amount);
+      }
+
+      // Labor cost: closed time entries × each entry's effective pay rate.
+      // The rate MUST come from the shared chain in lib/pay-rate — the same
+      // resolution the Payroll report uses (clock-in snapshot → per-hat dual
+      // rate → legacy hourly_rate). This page previously read only the legacy
+      // hourly_rate column, which the dual-rate Team editor no longer
+      // maintains, so labor priced at $0/stale and profit was overstated.
+      const entries = await required(() => {
+        let timeQ = sb.from("time_entries")
+          .select("id, company_id, location_id, clock_in, clock_out, member_id, clock_in_role, pay_rate_applied", { count: "exact" })
+          .eq("company_id", company.id).not("clock_out", "is", null).order("id");
+        if (since) timeQ = timeQ.gte("clock_in", since + "T00:00:00");
+        return timeQ;
+      });
+      // Same read-only pay source and shared rate resolver; no payroll logic
+      // or time records are changed. Alias the unique member key for pagination.
+      const pay = await required(() => sb.from("member_pay")
+        .select(`id:member_id, company_id, ${MEMBER_PAY_RATE_COLUMNS}`, { count: "exact" })
+        .eq("company_id", company.id).order("member_id"));
+      const payByMember = Object.create(null);
+      for (const p of pay) {
+        if (!p.member_id || p.id !== p.member_id || payByMember[p.member_id]) throw new Error("Unverified rate row");
+        payByMember[p.member_id] = p;
+      }
+      let laborTotals = Object.create(null);
+      let unallocLabor = 0;
+      let unallocLaborCount = 0;
+      for (const e of entries) {
+        checkLocation(e);
+        const hours = (new Date(e.clock_out) - new Date(e.clock_in)) / 3600000;
+        if (!e.clock_in || !e.clock_out || !Number.isFinite(hours) || hours < 0) throw new Error("Unverified labor interval");
+        if (hours === 0) continue;
+        const payRow = payByMember[e.member_id];
+        const rawRate = e.pay_rate_applied ??
+          payRow?.[e.clock_in_role === "manager" ? "manager_hourly_rate" : "cleaner_hourly_rate"] ??
+          payRow?.hourly_rate;
+        // An explicitly recorded zero is valid. No recorded rate is unknown
+        // in this report (the shared payroll calculation itself is untouched).
+        if (verifiedNumber(rawRate) < 0) throw new Error("Unverified rate");
+        const cost = verifiedNumber(hours * resolveEntryPayRate(e, payRow));
+        if (!e.location_id) {
+          // Manager-stamped shifts carry no location. Their labor is real
+          // cost: count it in the No location bucket, never drop it.
+          unallocLabor += cost;
+          unallocLaborCount += 1;
+          continue;
+        }
+        laborTotals[e.location_id] = (laborTotals[e.location_id] || 0) + cost;
+      }
+
+      const out = locList.map((l) => {
+        const revenue = (bidTotals[l.id] || 0) + (revTotals[l.id] || 0);
+        const labor = laborTotals[l.id] || 0;
+        const expenses = expTotals[l.id] || 0;
+        const cost = labor + expenses;
+        const profit = revenue - cost;
+        return { id: l.id, name: l.name, revenue, labor, expenses, cost, profit };
+      });
+      if (unallocBidCount > 0 || unallocRevCount > 0 || unallocExpCount > 0 || unallocLaborCount > 0) {
+        const revenue = unallocBidRevenue + unallocRev;
+        const cost = unallocLabor + unallocExp;
+        out.push({
+          id: "__unallocated",
+          name: "No location",
+          revenue,
+          labor: unallocLabor,
+          expenses: unallocExp,
+          cost,
+          profit: revenue - cost,
+          unallocated: {
+            bids: unallocBidCount,
+            revEntries: unallocRevCount,
+            expEntries: unallocExpCount,
+            shifts: unallocLaborCount,
+          },
+        });
+      }
+      // Issued invoices in this range (migration 061; "issued" in the
+      // sense of migration 077: status issued or paid -- drafts are not
+      // billed yet and voided invoices are excluded entirely). The cohort
+      // is by issue_date, the same basis Money by Location uses. Paid is
+      // the ledger-derived amount_paid on those same invoices, so
+      // Still owed = Invoiced - Paid holds per location and in total.
+      const invs = await required(() => {
+        let invQ = sb.from("invoices")
+          .select("id, company_id, invoice_number, location_id, client_name, issue_date, status, total, amount_paid", { count: "exact" })
+          .eq("company_id", company.id)
+          .in("status", ["issued", "paid"])
+          .order("issue_date", { ascending: false }).order("id");
+        if (since) invQ = invQ.gte("issue_date", since);
+        return invQ;
+      });
+      const byLoc = Object.create(null);
       let unInv = null;
-      for (const inv of invs || []) {
+      for (const inv of invs) {
+        checkLocation(inv);
         const bucket = inv.location_id
           ? (byLoc[inv.location_id] = byLoc[inv.location_id] || { invoiced: 0, paid: 0, count: 0 })
           : (unInv = unInv || { invoiced: 0, paid: 0, count: 0 });
-        bucket.invoiced += Number(inv.total) || 0;
-        bucket.paid += Number(inv.amount_paid) || 0;
+        bucket.invoiced += verifiedNumber(inv.total);
+        bucket.paid += verifiedNumber(inv.amount_paid);
         bucket.count += 1;
       }
       const irows = locList
         .filter((l) => byLoc[l.id])
         .map((l) => ({ id: l.id, name: l.name, ...byLoc[l.id] }));
       if (unInv) irows.push({ id: "__unallocated", name: "No location", ...unInv });
+      for (const key of ["revenue", "labor", "expenses", "cost", "profit"]) {
+        verifiedNumber(out.reduce((n,r) => n + verifiedNumber(r[key]), 0));
+      }
+      for (const key of ["invoiced", "paid"]) {
+        verifiedNumber(irows.reduce((n,r) => n + verifiedNumber(r[key]), 0));
+      }
+      // Publish the whole report atomically only after all evidence is complete.
+      if (!current()) return;
+      setLocations(locList);
+      setRevEntries(revList);
+      setExpEntries(expList);
+      setAuditReady(true);
+      setInvList(invs);
       setInvRows(irows);
+      setRows(out);
+      setReportScope(scope);
+    } catch {
+      if (!current()) return;
+      setReportError(scope);
+      setReportScope(null);
+      setAuditReady(false);
+    } finally {
+      if (current()) setComputing(false);
     }
-
-    setRows(out);
-    setComputing(false);
   }
 
   useEffect(() => {
-    if (!loading && !checking && company && allowed && isManager && (member.role === "owner" || clockedIn)) compute();
+    if (scope) compute();
+    return () => { readVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed, range]);
+  }, [scope]);
+
+  // Never carry a draft correction or void target to another viewer/company.
+  useEffect(() => {
+    setEditing(null);
+    setVoiding(null);
+    setRevForm(emptyEntry(company?.timezone));
+    setExpForm(emptyEntry(company?.timezone));
+  }, [company?.id, member?.user_id]);
+  const reportReady = scope !== null && reportScope === scope && !computing;
 
   async function saveEntry(kind, form, reset) {
     if (!form.location_id || !form.amount) {
@@ -453,6 +514,7 @@ export default function ProfitabilityPage() {
   );
 
   function exportCsv() {
+    if (!reportReady || activeScope.current !== scope) return;
     const basis =
       "Revenue = accepted bids (all time -- bids record no acceptance date) + manual revenue entries in the range. Cost = labor (closed shifts in the range x each shift's pay rate) + manual expense entries in the range. The invoiced section below = issued invoices with an issue date in the range, shown separately and never added to Revenue (an invoice can bill work already counted in an accepted bid).";
     const lines = [
@@ -505,7 +567,7 @@ export default function ProfitabilityPage() {
         Revenue from accepted bids + manual entries. Cost = clocked hours × each shift's
         pay rate (the same rate the payroll report uses) + manual expenses. Anything with
         no location is grouped under "No location" below and still counts in the totals.
-        Informational only — WorkTeams never runs payroll.
+        Informational only. Accepted bids are not collected cash, and WorkTeams never runs payroll.
       </p>
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "14px 0" }}>
@@ -530,8 +592,13 @@ export default function ProfitabilityPage() {
         in every range.
       </p>
 
-      {computing ? (
-        <p>Crunching numbers…</p>
+      {!reportReady ? (
+        reportError === scope ? (
+          <section role="alert" className="panel" style={{ padding: 18 }}>
+            <p>Profitability could not be verified. A required record, correction, or rate is missing or unreadable. No totals or CSV are shown.</p>
+            <button type="button" onClick={compute} style={smallButton}>Retry report</button>
+          </section>
+        ) : <p>Crunching numbers…</p>
       ) : (
         <>
           <section className="panel" style={{ padding: 22, marginBottom: 18 }}>
@@ -585,9 +652,7 @@ export default function ProfitabilityPage() {
               an accepted bid above, so these figures are shown separately and
               are never added to the Revenue total.
             </p>
-            {invError ? (
-              <p style={{ color: "var(--muted)" }}>Invoice figures couldn't be loaded right now.</p>
-            ) : invRows.length === 0 ? (
+            {invRows.length === 0 ? (
               <p style={{ color: "var(--muted)" }}>No issued invoices in this range.</p>
             ) : (
               <>
