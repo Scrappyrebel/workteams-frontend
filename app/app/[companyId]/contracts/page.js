@@ -9,6 +9,7 @@ import { buildContractText } from "../../../../lib/contracts";
 import { getUser } from "../../../../lib/session";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import { readAcceptedBidPrefill } from "../../../../lib/accepted-bid-contract-prefill.mjs";
+import { validatedContractDraftFields } from "../../../../lib/contract-draft-validation.mjs";
 
 function makeToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -43,6 +44,7 @@ function CompanyContracts(){
   const [bidChoice, setBidChoice] = useState("");
   const [bidRead, setBidRead] = useState("idle");
   const [busy, setBusy] = useState(false);
+  const saveRunning = useRef(false);
   const [amendFor, setAmendFor] = useState(null);
   const [amendForm, setAmendForm] = useState({ title: "", description: "", price_per_visit: "", visits_per_week: "", end_date: "" });
   const [amendBusy, setAmendBusy] = useState(false);
@@ -125,13 +127,7 @@ function CompanyContracts(){
       clientName: form.client_name.trim(),
       locationName: loc ? loc.name : "",
       scopeOfWork: scope,
-      startDate: form.start_date,
-      endDate: form.end_date || null,
-      visitsPerWeek: form.visits_per_week ? parseInt(form.visits_per_week, 10) : null,
-      pricePerVisit: form.price_per_visit ? parseFloat(form.price_per_visit) : null,
-      yearlyIncreasePct: form.yearly_increase_pct ? parseFloat(form.yearly_increase_pct) : 3,
-      extraCleanPrice: form.extra_clean_price ? parseFloat(form.extra_clean_price) : null,
-      heavyCleanPrice: form.heavy_clean_price ? parseFloat(form.heavy_clean_price) : null,
+      ...validatedContractDraftFields(form),
     };
   }
 
@@ -142,9 +138,13 @@ function CompanyContracts(){
       alert("Client name and start date are required.");
       return;
     }
+    if (saveRunning.current) return;
+    let c;
+    try { c = formToContract(); }
+    catch (err) { setPreview(null); alert(err.message); return; }
+    saveRunning.current=true;
     setBusy(true);
     try {
-      const c = formToContract();
       const terms = buildContractText(c);
       const scope = c.scopeOfWork.map((t) => ({ task: t }));
       const { data, error } = await supabase().from("contracts").insert({
@@ -166,6 +166,7 @@ function CompanyContracts(){
         sign_token: makeToken(),
       }).select().single();
       if (error) throw error;
+      if (!data?.id || data.company_id !== company.id || data.status !== "draft") throw Error("The saved draft could not be confirmed.");
       setForm(emptyForm);
       setBidChoice("");
       setBidRead("idle");
@@ -174,9 +175,17 @@ function CompanyContracts(){
       await load();
       alert("Contract created. Copy the signing link from the list and send it to the client.");
     } catch (err) {
-      alert("Could not save contract: " + err.message);
+      alert("Could not confirm the contract was saved. Check the contract list before retrying: " + err.message);
+    } finally {
+      saveRunning.current=false;
+      setBusy(false);
     }
-    setBusy(false);
+  }
+
+  function previewContract() {
+    if (bidBlocked.current) return;
+    try { setPreview(buildContractText(formToContract())); }
+    catch (err) { setPreview(null); alert(err.message); }
   }
 
   function signingLink(token) {
@@ -322,16 +331,17 @@ function CompanyContracts(){
               <label style={lbl}>End <input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <label style={lbl}>Visits/week <input type="number" min="1" max="7" value={form.visits_per_week} onChange={(e) => setForm({ ...form, visits_per_week: e.target.value })} style={input} /></label>
+              <label style={lbl}>Visits/week <input type="number" min="1" max="7" step="1" value={form.visits_per_week} onChange={(e) => setForm({ ...form, visits_per_week: e.target.value })} style={input} /></label>
               <label style={lbl}>Price/visit ($) <input type="number" min="0" step="0.01" value={form.price_per_visit} onChange={(e) => setForm({ ...form, price_per_visit: e.target.value })} style={input} /></label>
             </div>
+            {form.visits_per_week && !/^[1-7](?:\.0+)?$/.test(form.visits_per_week) && <p role="alert">This contract format cannot store fractional weekly visits. Do not round biweekly or monthly service to fit.</p>}
             <div style={{ display: "flex", gap: 8 }}>
               <label style={lbl}>Extra clean ($) <input type="number" min="0" step="0.01" value={form.extra_clean_price} onChange={(e) => setForm({ ...form, extra_clean_price: e.target.value })} style={input} /></label>
               <label style={lbl}>Heavy clean ($) <input type="number" min="0" step="0.01" value={form.heavy_clean_price} onChange={(e) => setForm({ ...form, heavy_clean_price: e.target.value })} style={input} /></label>
               <label style={lbl}>Yearly increase % <input type="number" min="0" step="0.1" value={form.yearly_increase_pct} onChange={(e) => setForm({ ...form, yearly_increase_pct: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" disabled={bidRead !== "idle"} onClick={() => { if (!bidBlocked.current) setPreview(buildContractText(formToContract())); }} style={secondaryButton}>Preview terms</button>
+              <button type="button" disabled={bidRead !== "idle"} onClick={previewContract} style={secondaryButton}>Preview terms</button>
               <button type="submit" disabled={busy || bidRead !== "idle"} style={button}>{busy ? "Saving…" : "Create contract"}</button>
             </div>
             </fieldset>
