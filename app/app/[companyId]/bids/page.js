@@ -10,7 +10,7 @@ import RateLookup from "../../../../components/RateLookup";
 import RateGuidance from "../../../../components/RateGuidance";
 import { chicagoToday } from "../../../../lib/dates";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
-import { validatedBidPricing, bidPricingPreview } from "../../../../lib/bid-input-validation.mjs";
+import { validatedBidPricing, bidPricingPreview, validatedRateAreaRates } from "../../../../lib/bid-input-validation.mjs";
 import {
   bidAgeDays,
   bidHasNoLineItems,
@@ -257,28 +257,42 @@ function CompanyBids(){
       alert("Give the rate area a name (e.g. Riverside Heights).");
       return;
     }
+    let rates;
+    try {
+      rates = validatedRateAreaRates(raForm);
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
     setRaSaving(true);
-    const sb = supabase();
     const payload = {
       company_id: company.id,
       name: raForm.name.trim(),
-      rate_per_sqft: raForm.rate_per_sqft === "" ? null : parseFloat(raForm.rate_per_sqft),
-      rate_per_hour: raForm.rate_per_hour === "" ? null : parseFloat(raForm.rate_per_hour),
+      rate_per_sqft: rates.rate_per_sqft,
+      rate_per_hour: rates.rate_per_hour,
       notes: raForm.notes.trim() || null,
     };
-    let error;
-    if (editingRa) {
-      ({ error } = await sb.from("rate_areas").update(payload).eq("id", editingRa));
-    } else {
-      ({ error } = await sb.from("rate_areas").insert(payload));
+    try {
+      const sb = supabase();
+      let result;
+      if (editingRa) {
+        result = await sb.from("rate_areas").update(payload).eq("id", editingRa);
+      } else {
+        result = await sb.from("rate_areas").insert(payload);
+      }
+      if (!result || result.error !== null) {
+        alert("Could not save rate area: " + (result?.error?.message || "No confirmation received. Check your rate areas before retrying."));
+        return;
+      }
+    } catch (error) {
+      alert("Could not confirm rate area save. Check your rate areas before retrying.");
+      return;
+    } finally {
+      setRaSaving(false);
     }
-    setRaSaving(false);
-    if (error) alert("Could not save rate area: " + error.message);
-    else {
-      setRaForm({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
-      setEditingRa(null);
-      load();
-    }
+    setRaForm({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
+    setEditingRa(null);
+    load();
   }
 
   function startEditRa(r) {
