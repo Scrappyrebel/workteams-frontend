@@ -34,7 +34,11 @@ test("Invoiced figures are never added into the existing Revenue total", () => {
 
 test("Range basis is stated honestly: bids have no acceptance date and count all-time", () => {
   assert.ok(page.includes("Accepted bids record no acceptance date"), "range-basis note must be on the page");
-  assert.ok(page.includes('.gte("entry_date", since)'), "manual entries stay range-filtered as before");
+  const reader = read("lib/profitability-complete-read.mjs");
+  assert.ok(page.includes('readProfitabilityEntries(sb,"revenue_entries",company.id,since)'));
+  assert.ok(page.includes('readProfitabilityEntries(sb,"expense_entries",company.id,since)'));
+  assert.ok(reader.includes('.gte("entry_date",since)'), "manual entries stay range-filtered as before");
+  assert.ok(reader.includes('row.company_id===companyId'), "manual entries remain company scoped");
 });
 
 test("Bookkeeper CSV export mirrors the figures on screen", () => {
