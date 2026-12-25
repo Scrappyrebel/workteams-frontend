@@ -12,7 +12,7 @@ function fixture({n=0,nstaff=0,cap=1000,manager=true,fail="",late=false,drift=fa
  const calls=[];let state,shown=null,updates=[],members=[],ev=[],eventOk=null,actorNames={},redirect=false;const request={current:0};
  function table(name){
   let exact=false,filters={},orders=[];
-  const q={select(_cols,opt){exact=opt?.count==="exact";return q},eq(k,v){filters[k]=v;return q},order(k){orders.push(k);return q},
+  const q={select(cols,opt){if(name==="work_order_comments")assert.ok(cols.includes("company_members!work_order_comments_author_id_fkey(name:display_name)"));exact=opt?.count==="exact";return q},eq(k,v){filters[k]=v;return q},order(k){orders.push(k);return q},
    maybeSingle:async()=>{assert.equal(name,"work_orders");assert.deepEqual(filters,{id:orderId,company_id:company.id});if(gap)await gap.promise;return {data:missing?null:order,error:fail==="work_orders"?{}:null}},
    range:async(a,b)=>{
     assert.ok(exact);assert.equal(orders.at(-1),"id");

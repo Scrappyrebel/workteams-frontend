@@ -86,7 +86,7 @@ function CompanyWorkOrder({ orderId }) {
       }
       const cmts = await readSupplyRows(() => sb
         .from("work_order_comments")
-        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)", { count: "exact" })
+        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name:display_name)", { count: "exact" })
         .eq("work_order_id", orderId)
         .order("created_at", { ascending: true }).order("id"));
       if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
