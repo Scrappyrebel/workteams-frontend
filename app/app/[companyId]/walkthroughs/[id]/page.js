@@ -660,7 +660,6 @@ export default function WalkthroughDetailPage() {
         </p>
       </section>
 
-      </>}
 
       {wtQReady === false && (
         <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "0 0 16px" }}>
@@ -955,6 +954,7 @@ export default function WalkthroughDetailPage() {
           </div>
         ))}
       </div>
+      </>}
 
       {wtQReady === false && (
         <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "0 0 20px" }}>
