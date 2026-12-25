@@ -9,6 +9,7 @@ import { canUseWithRole } from "../../../../../lib/tiers";
 import RateLookup from "../../../../../components/RateLookup";
 import RateGuidance from "../../../../../components/RateGuidance";
 import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
+import { validatedBidPricing, validatedBidItem } from "../../../../../lib/bid-input-validation.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -178,14 +179,13 @@ export default function BidDetailPage() {
   }
 
   async function savePricing() {
-    const pm = pricing.mode;
+    if (!isDraft) return;
+    let values;
+    try { values = validatedBidPricing(pricing); }
+    catch (error) { alert(error.message); return; }
     setSaving(true);
     const { error } = await supabase().from("bids").update({
-      pricing_mode: pm,
-      hours: pm === "hourly" ? parseFloat(pricing.hours) || null : null,
-      hourly_rate: pm === "hourly" ? parseFloat(pricing.hourly_rate) || null : null,
-      square_footage: pm === "sqft" ? parseFloat(pricing.square_footage) || null : null,
-      rate_per_sqft: pm === "sqft" ? parseFloat(pricing.rate_per_sqft) || null : null,
+      ...values,
       frequency: pricing.frequency || null,
       job_type: pricing.job_type || "commercial",
       client_email: pricing.client_email.trim() || null,
@@ -198,16 +198,13 @@ export default function BidDetailPage() {
   async function addItem(e) {
     e.preventDefault();
     if (!isDraft) return; // Sent/accepted/declined bids are locked — see the Line items section.
-    if (!form.description.trim() || !form.unit_price) {
-      alert("Describe the line item and set a price.");
-      return;
-    }
+    let values;
+    try { values = validatedBidItem(form); }
+    catch (error) { alert(error.message); return; }
     setSaving(true);
     const { error } = await supabase().from("bid_items").insert({
       bid_id: bidId,
-      description: form.description.trim(),
-      quantity: parseFloat(form.quantity) || 1,
-      unit_price: parseFloat(form.unit_price) || 0,
+      ...values,
     });
     setSaving(false);
     if (error) alert("Could not add item: " + error.message);

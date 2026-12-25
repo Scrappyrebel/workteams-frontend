@@ -88,15 +88,16 @@ test("counted load preserves fields, create payload, filters and wording", () =>
     "valid_until: form.valid_until || null",
     'status: "draft"',
     "pricing_mode: pm",
-    'hours: pm === "hourly" ? parseFloat(form.hours) || null : null',
-    'hourly_rate: pm === "hourly" ? parseFloat(form.hourly_rate) || null : null',
-    'square_footage: pm === "sqft" ? parseFloat(form.square_footage) || null : null',
-    'rate_per_sqft: pm === "sqft" ? parseFloat(form.rate_per_sqft) || null : null',
+    'hours: values.hours',
+    'hourly_rate: values.hourly_rate',
+    'square_footage: values.square_footage',
+    'rate_per_sqft: values.rate_per_sqft',
     "frequency: form.frequency || null",
     'job_type: form.job_type || "commercial"',
   ]) {
     assert.ok(insertBlock.includes(key), `create payload keeps: ${key}`);
   }
+  assert.ok(page.indexOf("validatedBidPricing({ ...form, mode: pm })") < insertStart && page.includes("validatedBidPricing({ ...form, mode: pm })"), "create numeric validation occurs before writing");
   assert.ok(!insertBlock.includes("total"), "create payload still stores no total (totals are derived)");
 });
 

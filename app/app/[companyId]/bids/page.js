@@ -10,6 +10,7 @@ import RateLookup from "../../../../components/RateLookup";
 import RateGuidance from "../../../../components/RateGuidance";
 import { chicagoToday } from "../../../../lib/dates";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
+import { validatedBidPricing, bidPricingPreview } from "../../../../lib/bid-input-validation.mjs";
 import {
   bidAgeDays,
   bidHasNoLineItems,
@@ -186,8 +187,11 @@ function CompanyBids(){
       alert("Client name and title are required.");
       return;
     }
-    setSaving(true);
     const pm = form.pricing_mode;
+    let values;
+    try { values = validatedBidPricing({ ...form, mode: pm }); }
+    catch (error) { alert(error.message); return; }
+    setSaving(true);
     const { error } = await supabase().from("bids").insert({
       company_id: company.id,
       client_name: form.client_name.trim(),
@@ -198,10 +202,10 @@ function CompanyBids(){
       valid_until: form.valid_until || null,
       status: "draft",
       pricing_mode: pm,
-      hours: pm === "hourly" ? parseFloat(form.hours) || null : null,
-      hourly_rate: pm === "hourly" ? parseFloat(form.hourly_rate) || null : null,
-      square_footage: pm === "sqft" ? parseFloat(form.square_footage) || null : null,
-      rate_per_sqft: pm === "sqft" ? parseFloat(form.rate_per_sqft) || null : null,
+      hours: values.hours,
+      hourly_rate: values.hourly_rate,
+      square_footage: values.square_footage,
+      rate_per_sqft: values.rate_per_sqft,
       frequency: form.frequency || null,
       job_type: form.job_type || "commercial",
     });
@@ -314,6 +318,7 @@ function CompanyBids(){
   if(listState==="loading")return <p role="status">Loading bids and checking totals…</p>;
   if(listState==="failed")return <p role="alert">The bid list, prices or supporting records could not load completely. <button onClick={load}>Retry</button></p>;
   const shown = filter === "all" ? bids : bids.filter((b) => b.status === filter);
+  const previewTotal = bidPricingPreview({ ...form, mode: form.pricing_mode });
 
   // List depth (D-WT-25): everything below derives from the rows
   // load() already fetched — no new queries, no writes. The summary
@@ -525,10 +530,10 @@ function CompanyBids(){
               </div>
               <RateGuidance companyId={company.id} kind="hour" />
               <p style={{ fontWeight: 800, margin: "8px 0 0" }}>
-                Estimated per visit: ${((parseFloat(form.hours) || 0) * (parseFloat(form.hourly_rate) || 0)).toFixed(2)}
-                {form.frequency && form.frequency !== "one-time" && (
+                {previewTotal === null ? "Enter valid measurements and rate to see pricing." : `Estimated per visit: ${previewTotal.toFixed(2)}`}
+                {previewTotal !== null && form.frequency && form.frequency !== "one-time" && (
                   <span style={{ fontWeight: 400, color: "var(--muted)" }}>
-                    {" "}· ~${(((parseFloat(form.hours) || 0) * (parseFloat(form.hourly_rate) || 0)) * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
+                    {" "}· ~${(previewTotal * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
                   </span>
                 )}
               </p>
@@ -564,10 +569,10 @@ function CompanyBids(){
               </div>
               <RateGuidance companyId={company.id} kind="sqft" />
               <p style={{ fontWeight: 800, margin: "8px 0 0" }}>
-                Estimated per visit: ${((parseFloat(form.square_footage) || 0) * (parseFloat(form.rate_per_sqft) || 0)).toFixed(2)}
-                {form.frequency && form.frequency !== "one-time" && (
+                {previewTotal === null ? "Enter valid measurements and rate to see pricing." : `Estimated per visit: ${previewTotal.toFixed(2)}`}
+                {previewTotal !== null && form.frequency && form.frequency !== "one-time" && (
                   <span style={{ fontWeight: 400, color: "var(--muted)" }}>
-                    {" "}· ~${(((parseFloat(form.square_footage) || 0) * (parseFloat(form.rate_per_sqft) || 0)) * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
+                    {" "}· ~${(previewTotal * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
                   </span>
                 )}
               </p>
