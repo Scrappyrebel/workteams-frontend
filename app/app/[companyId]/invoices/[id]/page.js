@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
 import { getUser } from "../../../../../lib/session";
 import { chicagoToday } from "../../../../../lib/dates";
+import { readInvoiceDetail } from "../../../../../lib/invoice-detail-read.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -31,6 +32,12 @@ function dollarsToNumber(s) {
 
 export default function InvoiceDetailPage() {
   const params = useParams();
+  const { company, member } = useCompany();
+  return <CompanyInvoiceDetail key={JSON.stringify([company?.id, member?.id, member?.role, params.id])} />;
+}
+
+function CompanyInvoiceDetail() {
+  const params = useParams();
   const router = useRouter();
   const invoiceId = params.id;
   const { company, member, loading } = useCompany();
@@ -38,8 +45,8 @@ export default function InvoiceDetailPage() {
   const [items, setItems] = useState([]);
   const [payments, setPayments] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [unavailable, setUnavailable] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+  const [readState, setReadState] = useState("loading");
+  const loadVersion = useRef(0);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -57,27 +64,28 @@ export default function InvoiceDetailPage() {
   const balance = invoice ? Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0)) : 0;
 
   async function load() {
-    const sb = supabase();
-    const { data, error: invError } = await sb
-      .from("invoices")
-      .select("*")
-      .eq("id", invoiceId)
-      .eq("company_id", company.id)
-      .single();
-    if (invError) {
-      // A missing table (migration 061 not run yet) reads the same as a
-      // load failure from here; show the calm state, never a crash.
-      setUnavailable(true);
+    if (!company?.id || !isManager) return;
+    const request = ++loadVersion.current;
+    setReadState("loading");
+    let result;
+    try {
+      result = await readInvoiceDetail(supabase(), company.id, invoiceId);
+    } catch {
+      result = { status: "failed" };
+    }
+    if (request !== loadVersion.current) return;
+    if (result.status !== "ready") {
+      setInvoice(null);
+      setHeader(null);
+      setItems([]);
+      setPayments([]);
+      setLocations([]);
+      setReadState(result.status);
       return;
     }
-    if (!data) {
-      setNotFound(true);
-      return;
-    }
+    const data = result.invoice;
     setInvoice(data);
-    if (data.client_contact && data.client_contact.includes("@")) {
-      setEmailTo(data.client_contact);
-    }
+    setEmailTo(data.client_contact && data.client_contact.includes("@") ? data.client_contact : "");
     setHeader({
       location_id: data.location_id || "",
       client_name: data.client_name || "",
@@ -87,20 +95,17 @@ export default function InvoiceDetailPage() {
       tax_rate: data.tax_rate != null ? String(data.tax_rate) : "",
       notes: data.notes || "",
     });
-    const [{ data: itemRows }, { data: payRows }, { data: locs }] = await Promise.all([
-      sb.from("invoice_line_items").select("*").eq("company_id", company.id).eq("invoice_id", invoiceId).order("sort_order").order("created_at"),
-      sb.from("invoice_payments").select("*").eq("company_id", company.id).eq("invoice_id", invoiceId).order("payment_date", { ascending: false }).order("created_at", { ascending: false }),
-      sb.from("locations").select("id, name, client_name, client_phone").eq("company_id", company.id).order("name"),
-    ]);
-    setItems(itemRows || []);
-    setPayments(payRows || []);
-    setLocations(locs || []);
+    setItems(result.items);
+    setPayments(result.payments);
+    setLocations(result.locations);
+    setReadState("ready");
   }
 
   useEffect(() => {
     if (!loading && company && member && isManager) load();
+    return () => { loadVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
+  }, [loading, company?.id, member?.id, isManager, invoiceId]);
 
   useEffect(() => {
     if (company?.timezone && !payForm.payment_date) {
@@ -372,7 +377,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (unavailable) {
+  if (readState === "unavailable") {
     return (
       <div>
         <Link href={`/app/${company.id}/invoices`} className="back-link">← Back to invoices</Link>
@@ -389,7 +394,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (notFound) {
+  if (readState === "not_found") {
     return (
       <div>
         <Link href={`/app/${company.id}/invoices`} className="back-link">← Back to invoices</Link>
@@ -398,7 +403,19 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (!invoice || !header) return <p>Loading…</p>;
+  if (readState === "failed") {
+    return (
+      <div>
+        <Link href={`/app/${company.id}/invoices`} className="back-link">← Back to invoices</Link>
+        <section className="panel" style={{ padding: 20, margin: "16px 0" }} role="alert">
+          <p><strong>Invoice details could not be verified.</strong></p>
+          <p>Line items, payments or client locations may be incomplete. No changes were made by this read. Reload before editing, issuing, recording payments or sending.</p>
+          <button type="button" onClick={load} style={button}>Retry invoice load</button>
+        </section>
+      </div>
+    );
+  }
+  if (readState !== "ready" || !invoice || !header) return <p>Loading…</p>;
 
   const activePayments = payments.filter((p) => !p.voided_at);
 
