@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
+import { readInvoiceCustomerLedger } from "../../../../lib/invoice-customer-read.mjs";
 
 const sb = () =>
   createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -72,12 +73,14 @@ export async function POST(req) {
     if (!user) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
     const client = sb();
-    const { data: invoice } = await client
+    const { data: invoice, error: invoiceError } = await client
       .from("invoices")
       .select("*, companies(name), locations(name)")
       .eq("id", invoiceId)
       .maybeSingle();
+    if (invoiceError) return NextResponse.json({ error: "Invoice could not be verified. No email was sent." }, { status: 503 });
     if (!invoice) return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+    if (invoice.id !== invoiceId || !invoice.company_id) return NextResponse.json({ error: "Invoice could not be verified. No email was sent." }, { status: 503 });
 
     const { data: membership } = await client
       .from("company_members")
@@ -99,25 +102,15 @@ export async function POST(req) {
       return NextResponse.json({ error: "A voided invoice can't be sent." }, { status: 400 });
     }
 
-    const [{ data: items }, { data: payRows }] = await Promise.all([
-      client
-        .from("invoice_line_items")
-        .select("description, quantity, unit_price, amount")
-        .eq("company_id", invoice.company_id)
-        .eq("invoice_id", invoice.id)
-        .order("sort_order")
-        .order("created_at"),
-      client
-        .from("invoice_payments")
-        .select("amount, payment_date, method, reference, voided_at")
-        .eq("company_id", invoice.company_id)
-        .eq("invoice_id", invoice.id)
-        .order("payment_date", { ascending: true })
-        .order("created_at", { ascending: true }),
-    ]);
-    const lineItems = items || [];
-    const payments = (payRows || []).filter((p) => !p.voided_at);
-    const companyName = invoice.companies?.name || "WorkTeams";
+    let ledger;
+    try {
+      ledger = await readInvoiceCustomerLedger(client, invoice);
+      if (typeof invoice.companies?.name !== "string" || !invoice.companies.name.trim()) throw Error("Seller unavailable");
+    } catch {
+      return NextResponse.json({ error: "The complete invoice could not be verified. No email was sent. Retry after reloading the invoice." }, { status: 503 });
+    }
+    const { lineItems, payments } = ledger;
+    const companyName = invoice.companies.name;
     const locationName = invoice.locations?.name || "";
     const balance = Math.max(0, (Number(invoice.total) || 0) - (Number(invoice.amount_paid) || 0));
     const statusWord = balance <= 0 && (Number(invoice.total) || 0) > 0 ? "Paid in full" : invoice.status === "paid" ? "Paid" : "Issued";
