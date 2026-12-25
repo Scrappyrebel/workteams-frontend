@@ -27,6 +27,7 @@ import {
 } from "../../../../../lib/walkthrough-photos";
 
 import { readWalkthroughAreas } from "../../../../../lib/walkthrough-area-read.mjs";
+import { areaMeasurementPayload, areaNumber, measuredAreaPreview, useManualAreaOnEdit } from "../../../../../lib/walkthrough-measurements.mjs";
 
 const emptyArea = { area_name: "", length_ft: "", width_ft: "", square_footage: "", notes: "", custom_task: "", floor_type: "", toilets_count: "", urinals_count: "", sinks_count: "" };
 
@@ -288,7 +289,7 @@ export default function WalkthroughDetailPage() {
       sinks_count: a.sinks_count != null ? String(a.sinks_count) : "",
     });
     setAreaAnswers(a.details && typeof a.details === "object" ? a.details : {});
-    setManualSqft(!(a.length_ft && a.width_ft));
+    setManualSqft(useManualAreaOnEdit(a));
     setChecked(Array.isArray(a.tasks) ? [...a.tasks] : []);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -308,20 +309,22 @@ export default function WalkthroughDetailPage() {
       alert("Give the area a name (e.g. Lobby, Restroom 1).");
       return;
     }
+    let measurements;
+    try {
+      measurements = areaMeasurementPayload(form, manualSqft, areaQReady);
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
     setSaving(true);
     const payload = {
       area_name: form.area_name.trim(),
-      length_ft: parseFloat(form.length_ft) || null,
-      width_ft: parseFloat(form.width_ft) || null,
-      square_footage: parseFloat(form.square_footage) || 0,
+      ...measurements,
       tasks: checked,
       notes: form.notes.trim() || null,
     };
     if (areaQReady) {
       payload.floor_type = form.floor_type || null;
-      payload.toilets_count = parseInt(form.toilets_count, 10) || null;
-      payload.urinals_count = parseInt(form.urinals_count, 10) || null;
-      payload.sinks_count = parseInt(form.sinks_count, 10) || null;
       payload.details = pruneAnswers(areaAnswers);
     }
     let error;
@@ -554,6 +557,11 @@ export default function WalkthroughDetailPage() {
   }
   if (!walkthrough) return <p>Loading…</p>;
 
+  let displayedSqft = "—";
+  try {
+    const value = areaNumber(form.square_footage);
+    if (value !== null) displayedSqft = value.toLocaleString();
+  } catch { displayedSqft = "Invalid measurement"; }
   const scopeText = areaReady ? buildScope(walkthrough, areas) : "";
   const intakeSaved = walkthrough.intake && typeof walkthrough.intake === "object" ? walkthrough.intake : {};
   const answersSaved = walkthrough.answers && typeof walkthrough.answers === "object" ? walkthrough.answers : {};
@@ -756,8 +764,7 @@ export default function WalkthroughDetailPage() {
                 value={form.length_ft}
                 onChange={(e) => {
                   const v = e.target.value;
-                  const l = parseFloat(v) || 0, w = parseFloat(form.width_ft) || 0;
-                  setForm({ ...form, length_ft: v, square_footage: l && w ? String(Math.round(l * w * 100) / 100) : form.square_footage });
+                  setForm({ ...form, length_ft: v, square_footage: measuredAreaPreview(v, form.width_ft) });
                   setManualSqft(false);
                 }}
                 placeholder="e.g. 20"
@@ -772,8 +779,7 @@ export default function WalkthroughDetailPage() {
                 value={form.width_ft}
                 onChange={(e) => {
                   const v = e.target.value;
-                  const l = parseFloat(form.length_ft) || 0, w = parseFloat(v) || 0;
-                  setForm({ ...form, width_ft: v, square_footage: l && w ? String(Math.round(l * w * 100) / 100) : form.square_footage });
+                  setForm({ ...form, width_ft: v, square_footage: measuredAreaPreview(form.length_ft, v) });
                   setManualSqft(false);
                 }}
                 placeholder="e.g. 12.5"
@@ -784,7 +790,7 @@ export default function WalkthroughDetailPage() {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <div style={{ flex: 1, padding: "11px 13px", borderRadius: 12, border: "1px solid var(--line)", background: "#f7f5f0", fontWeight: 800 }}>
-              = {form.square_footage ? Number(form.square_footage).toLocaleString() : "—"} sq ft
+              = {displayedSqft} sq ft
             </div>
           </div>
           {manualSqft ? (
