@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { readWorkOrderList } from "../lib/work-order-read.mjs";
+import { readSupplyRows } from "../lib/supply-register-read.mjs";
 
 const root = "app/app/[companyId]/work-orders/";
 const sources = [root + "page.js", root + "[id]/page.js"].map(p => readFileSync(p, "utf8"));
@@ -10,11 +12,11 @@ function harness(detail, results, {manager = true, member = "m1"} = {}) {
   const calls = [], redirects = [], state = {};
   const request = {current: 0};
   const queue = [...results];
-  const context = { request, company: {id:"c1"}, member:{id:member}, isManager:manager, orderId:"o1",
+  const context = { readWorkOrderList, readSupplyRows, request, company: {id:"c1"}, member:{id:member}, isManager:manager, orderId:"o1",
     router:{replace:path=>redirects.push(path)}, loadWorkOrderEvents:async()=>({ok:false,events:[]}),
     supabase:()=>({from(table){
       const call = {table,filters:[]}; calls.push(call);
-      const q = {select(){return q},order(){return q},eq(...args){call.filters.push(args);return q},in(...args){call.filters.push(args);return q},maybeSingle(){return q},
+      const q = {select(){return q},order(){return q},eq(...args){call.filters.push(args);return q},in(...args){call.filters.push(args);return q},maybeSingle(){return q},range(){return q},
         then(resolve,reject){return Promise.resolve().then(()=>{if(!queue.length)throw Error("Unexpected query");const value=queue.shift();if(value instanceof Error)throw value;return value;}).then(resolve,reject)}};
       return q;
     }})
@@ -24,7 +26,7 @@ function harness(detail, results, {manager = true, member = "m1"} = {}) {
   const load=vm.runInNewContext("(async function load() {"+body+")",context);
   return {load,state,calls,redirects,request};
 }
-const ok = data=>({data,error:null});
+const ok = data=>({data,error:null,count:Array.isArray(data)?data.length:null});
 const fail = {data:null,error:{message:"network"}};
 for(const detail of [false,true]){
   test((detail?"detail":"list")+" failed or rejected read is recoverable",async()=>{

@@ -8,6 +8,7 @@ import { useCompany } from "../../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../../lib/tiers";
 import WorkOrderCustomerPublication from "../../../../../components/WorkOrderCustomerPublication";
+import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
 import {
   loadWorkOrderEvents,
   recordWorkOrderEvent,
@@ -83,11 +84,11 @@ function CompanyWorkOrder({ orderId }) {
         router.replace(`/app/${company.id}/work-orders`);
         return;
       }
-      const cmts = await sb
+      const cmts = await readSupplyRows(() => sb
         .from("work_order_comments")
-        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
+        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name:display_name)", { count: "exact" })
         .eq("work_order_id", orderId)
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: true }).order("id"));
       if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
       let name = "";
       if (data.assigned_to) {
@@ -108,7 +109,9 @@ function CompanyWorkOrder({ orderId }) {
       }
       let nextMembers = [];
       if (isManager) {
-        const result = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
+        const result = await readSupplyRows(() => sb.from("team_directory")
+          .select("id, display_name", { count: "exact" })
+          .eq("company_id", company.id).order("display_name").order("id"));
         if (result.error || !Array.isArray(result.data)) throw new Error("Team unavailable");
         nextMembers = result.data;
       }
