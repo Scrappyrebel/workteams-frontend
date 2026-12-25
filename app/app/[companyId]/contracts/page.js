@@ -8,6 +8,7 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import { buildContractText } from "../../../../lib/contracts";
 import { getUser } from "../../../../lib/session";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
+import { readAcceptedBidPrefill } from "../../../../lib/accepted-bid-contract-prefill.mjs";
 
 function makeToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -37,6 +38,10 @@ function CompanyContracts(){
   const [form, setForm] = useState(emptyForm);
   const [showForm, setShowForm] = useState(false);
   const [preview, setPreview] = useState(null);
+  const bidSequence = useRef(0);
+  const bidBlocked = useRef(false);
+  const [bidChoice, setBidChoice] = useState("");
+  const [bidRead, setBidRead] = useState("idle");
   const [busy, setBusy] = useState(false);
   const [amendFor, setAmendFor] = useState(null);
   const [amendForm, setAmendForm] = useState({ title: "", description: "", price_per_visit: "", visits_per_week: "", end_date: "" });
@@ -75,6 +80,43 @@ function CompanyContracts(){
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company?.id, member?.id, isManager, allowed]);
 
+  useEffect(() => () => { bidSequence.current++; }, []);
+
+  async function selectBid(bidId) {
+    if (!isManager || !allowed || !company?.id) return;
+    const seq=++bidSequence.current;
+    setBidChoice(bidId);
+    setPreview(null);
+    if (!bidId) {
+      bidBlocked.current=false;
+      setBidRead("idle");
+      setForm(prev => ({...prev,bid_id:""}));
+      return;
+    }
+    bidBlocked.current=true;
+    setBidRead("loading");
+    try {
+      if (!bids.some(b => b.id === bidId)) throw Error("Unknown accepted bid");
+      const values=await readAcceptedBidPrefill(supabase(),company.id,bidId);
+      if (seq !== bidSequence.current) return;
+      if (values.location_id && !locations.some(l => l.id === values.location_id)) throw Error("Unknown service location");
+      setForm(prev => ({...prev,...values}));
+      bidBlocked.current=false;
+      setBidRead("idle");
+    } catch {
+      if (seq === bidSequence.current) setBidRead("failed");
+    }
+  }
+
+  function toggleContractForm() {
+    bidSequence.current++;
+    bidBlocked.current=false;
+    setBidChoice(form.bid_id);
+    setBidRead("idle");
+    setShowForm(!showForm);
+    setPreview(null);
+  }
+
   function formToContract() {
     const loc = locations.find((l) => l.id === form.location_id);
     const scope = form.scope.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -95,6 +137,7 @@ function CompanyContracts(){
 
   async function saveContract(e) {
     e.preventDefault();
+    if (bidBlocked.current) { alert("Verify the selected bid before creating a contract."); return; }
     if (!form.client_name.trim() || !form.start_date) {
       alert("Client name and start date are required.");
       return;
@@ -124,6 +167,8 @@ function CompanyContracts(){
       }).select().single();
       if (error) throw error;
       setForm(emptyForm);
+      setBidChoice("");
+      setBidRead("idle");
       setShowForm(false);
       setPreview(null);
       await load();
@@ -247,7 +292,7 @@ function CompanyContracts(){
         holiday, and severe-weather clauses are included automatically.
       </p>
 
-      <button onClick={() => { setShowForm(!showForm); setPreview(null); }} style={button}>
+      <button onClick={toggleContractForm} style={button}>
         {showForm ? "Cancel" : "+ New contract"}
       </button>
 
@@ -255,37 +300,14 @@ function CompanyContracts(){
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <form onSubmit={saveContract} style={{ display: "grid", gap: 10, maxWidth: 560 }}>
             {bids.length > 0 && (
-              <select value={form.bid_id} onChange={async (e) => {
-                const bidId = e.target.value;
-                const b = bids.find((x) => x.id === bidId);
-                if (!b) { setForm({ ...form, bid_id: "" }); return; }
-                // Pre-fill the contract from the accepted bid.
-                let perVisit = b.pricing_mode === "hourly"
-                  ? (Number(b.hours) || 0) * (Number(b.hourly_rate) || 0)
-                  : b.pricing_mode === "sqft"
-                  ? (Number(b.square_footage) || 0) * (Number(b.rate_per_sqft) || 0)
-                  : 0;
-                if (!perVisit) {
-                  // line_items (the default mode): total the bid's line items.
-                  const { data: items } = await supabase().from("bid_items")
-                    .select("quantity, unit_price").eq("bid_id", bidId);
-                  perVisit = (items || []).reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
-                }
-                const visitsPerWeek = { weekly: 1, "2x-week": 2, "3x-week": 3, "5x-week": 5, biweekly: 0.5, monthly: 0.23 }[b.frequency] || "";
-                setForm({
-                  ...form,
-                  bid_id: bidId,
-                  client_name: b.client_name || "",
-                  location_id: b.location_id || "",
-                  scope: b.description || "",
-                  price_per_visit: perVisit ? String(Math.round(perVisit * 100) / 100) : "",
-                  visits_per_week: visitsPerWeek === "" ? "" : String(visitsPerWeek),
-                });
-              }} style={input}>
+              <select value={bidChoice} disabled={busy} onChange={e => selectBid(e.target.value)} style={input}>
                 <option value="">From accepted bid… (optional)</option>
                 {bids.map((b) => <option key={b.id} value={b.id}>{b.title} — {b.client_name}</option>)}
               </select>
             )}
+            {bidRead === "loading" && <p role="status">Verifying the accepted bid and its pricing…</p>}
+            {bidRead === "failed" && <p role="alert">The selected bid or its pricing could not be verified. No bid values were applied. <button type="button" onClick={() => selectBid(bidChoice)}>Retry</button> or choose the blank option to enter terms manually.</p>}
+            <fieldset disabled={bidRead === "loading" || busy} style={{border:0,padding:0,margin:0,display:"grid",gap:10,minWidth:0}}>
             <div style={{ display: "flex", gap: 8 }}>
               <input required placeholder="Client name" value={form.client_name} onChange={(e) => setForm({ ...form, client_name: e.target.value })} style={{ ...input, flex: 1 }} />
               <input placeholder="Client email" type="email" value={form.client_email} onChange={(e) => setForm({ ...form, client_email: e.target.value })} style={{ ...input, flex: 1 }} />
@@ -309,9 +331,10 @@ function CompanyContracts(){
               <label style={lbl}>Yearly increase % <input type="number" min="0" step="0.1" value={form.yearly_increase_pct} onChange={(e) => setForm({ ...form, yearly_increase_pct: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={() => setPreview(buildContractText(formToContract()))} style={secondaryButton}>Preview terms</button>
-              <button type="submit" disabled={busy} style={button}>{busy ? "Saving…" : "Create contract"}</button>
+              <button type="button" disabled={bidRead !== "idle"} onClick={() => { if (!bidBlocked.current) setPreview(buildContractText(formToContract())); }} style={secondaryButton}>Preview terms</button>
+              <button type="submit" disabled={busy || bidRead !== "idle"} style={button}>{busy ? "Saving…" : "Create contract"}</button>
             </div>
+            </fieldset>
           </form>
           {preview && (
             <pre style={{ whiteSpace: "pre-wrap", background: "#f7f7f8", borderRadius: 12, padding: 16, marginTop: 14, fontSize: "0.85rem" }}>{preview}</pre>
