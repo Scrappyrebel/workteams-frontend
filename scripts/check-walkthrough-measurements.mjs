@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { saveWalkthroughArea } from "../lib/walkthrough-area-write.mjs";
 import { areaMeasurementPayload, measuredAreaPreview, useManualAreaOnEdit } from "../lib/walkthrough-measurements.mjs";
 
 const PAGE = "app/app/[companyId]/walkthroughs/[id]/page.js";
@@ -28,15 +29,37 @@ test("oversized computed area refuses save",()=>assert.throws(()=>payload({lengt
 
 const source=readFileSync(PAGE,"utf8");
 const saveSource=source.slice(source.indexOf("  async function saveArea("),source.indexOf("  async function removeArea("));
-function simulate({form=base,manualSqft=false,areaQReady=true,areaReady=true,editing=null}={}){
- const writes=[], alerts=[], saving=[], lifecycle=[];
- const sb={from(table){assert.equal(table,"walkthrough_areas");return {
-  async insert(row){writes.push({op:"insert",row});return {error:null}},
-  update(row){return {async eq(k,v){assert.equal(k,"id");writes.push({op:"update",id:v,row});return {error:null}}}}
- }}};
- const bindings={form,manualSqft,areaQReady,areaReady,editing,areaMeasurementPayload,checked:["Wipe"],areaAnswers:{},pruneAnswers:v=>v,setSaving:v=>saving.push(v),alert:v=>alerts.push(v),supabase:()=>sb,wid:"fake",areas:[{id:"prior"}],cancelEdit:()=>lifecycle.push("cancel"),load:()=>lifecycle.push("load")};
+function simulate({form=base,manualSqft=false,areaQReady=true,areaReady=true,editing=null,receiptProblem=null,refreshProblem=false,stale=false}={}){
+ const writes=[], alerts=[], saving=[], lifecycle=[], readStates=[];
+ let returned;
+ const parent="fake";
+ const areas=[{id:editing || "prior",walkthrough_id:parent}];
+ const currentAreaKey={current:"scope"},areaRequest={current:1};
+ const sb={from(table){assert.equal(table,"walkthrough_areas");let row,kind,filters=[];
+  const q={insert(v){row=v;kind="insert";return q},update(v){row=v;kind="update";return q},eq(k,v){filters.push([k,v]);return q},
+   select(c){assert.equal(c,"*");return q},
+   async single(){
+    if(kind==="update")assert.deepEqual(filters,[["id",editing],["walkthrough_id",parent]]);
+    else assert.equal(row.walkthrough_id,parent);
+    writes.push({op:kind,id:kind==="update"?editing:undefined,row});
+    returned={...row,id:editing||"new-area",walkthrough_id:parent};
+    if(stale)currentAreaKey.current="different-scope";
+    if(receiptProblem==="throws")throw Error("response failed");
+    if(receiptProblem==="missing")return {data:null,error:null};
+    if(receiptProblem==="foreign")return {data:{...returned,walkthrough_id:"wrong"},error:null};
+    if(receiptProblem==="different")return {data:{...returned,square_footage:12},error:null};
+    if(receiptProblem==="error")return {data:null,error:{message:"failed"}};
+    return {data:returned,error:null};
+   }
+  };return q;
+ }};
+ const bindings={form,manualSqft,areaQReady,areaReady,editing,areaMeasurementPayload,checked:["Wipe"],areaAnswers:{},pruneAnswers:v=>v,
+ setSaving:v=>saving.push(v),alert:v=>alerts.push(v),supabase:()=>sb,wid:parent,areas,
+ cancelEdit:()=>lifecycle.push("cancel"),readWalkthroughAreas:async()=>{lifecycle.push("refresh areas");if(refreshProblem)throw Error("refresh");return [returned]},
+ saveWalkthroughArea,areaSaveInFlight:{current:false},loading:false,company:{id:"company"},allowed:true,isManager:true,
+ walkthrough:{id:parent,company_id:"company"},currentAreaKey,areaKey:"scope",areaRequest,setAreaRead:v=>readStates.push(v)};
  const save=new Function(...Object.keys(bindings),saveSource+"\nreturn saveArea;")(...Object.values(bindings));
- return {save:()=>save({preventDefault(){}}),writes,alerts,saving,lifecycle};
+ return {save:()=>save({preventDefault(){}}),writes,alerts,saving,lifecycle,readStates};
 }
 test("actual save handler rejects malformed number without any write",async()=>{
  const f=simulate({form:{...base,length_ft:"20ft"}});await f.save();
@@ -59,4 +82,26 @@ test("actual inputs use cleared preview and explicit manual mode",()=>{
  assert.match(source,/square_footage: measuredAreaPreview\(form.length_ft, v\)/);
  assert.match(source,/setManualSqft\(useManualAreaOnEdit\(a\)\)/);
  assert.match(source,/\{displayedSqft\}/);
+});
+
+for(const problem of ["missing","foreign","different","error","throws"]) test("actual save refuses "+problem+" receipt and retains form",async()=>{
+ const f=simulate({receiptProblem:problem});await f.save();
+ assert.equal(f.writes.length,1);assert.deepEqual(f.lifecycle,[]);assert.equal(f.readStates.at(-1).status,"error");assert.equal(f.alerts.length,1);assert.deepEqual(f.saving,[true,false]);
+});
+test("actual save confirmed area refresh preserves other forms",async()=>{
+ const f=simulate();await f.save();
+ assert.deepEqual(f.lifecycle,["cancel","refresh areas"]);assert.equal(f.readStates.at(-1).status,"ready");assert.equal(f.alerts.length,0);
+});
+test("actual save confirmed but refresh failed is shown as such",async()=>{
+ const f=simulate({refreshProblem:true});await f.save();
+ assert.deepEqual(f.lifecycle,["cancel","refresh areas"]);assert.equal(f.readStates.at(-1).status,"error");assert.match(f.alerts[0],/Area saved, but/);
+});
+test("actual save stale identity never clears current form or repaints area list",async()=>{
+ const f=simulate({stale:true});await f.save();assert.deepEqual(f.lifecycle,[]);assert.deepEqual(f.readStates,[]);assert.deepEqual(f.alerts,[]);assert.deepEqual(f.saving,[true]);
+});
+test("actual save immediate double-submit issues one write only",async()=>{
+ const f=simulate();await Promise.all([f.save(),f.save()]);assert.equal(f.writes.length,1);
+});
+test("area save does not reload unrelated answers and retains original area guard",()=>{
+ assert.match(saveSource,/if \(!areaReady\) return;/);assert.ok(!saveSource.includes("load();"));assert.match(source,/fieldset disabled=\{saving\}/);
 });

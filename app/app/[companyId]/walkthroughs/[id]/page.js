@@ -27,6 +27,7 @@ import {
 } from "../../../../../lib/walkthrough-photos";
 
 import { readWalkthroughAreas } from "../../../../../lib/walkthrough-area-read.mjs";
+import { saveWalkthroughArea } from "../../../../../lib/walkthrough-area-write.mjs";
 import { areaMeasurementPayload, areaNumber, measuredAreaPreview, useManualAreaOnEdit } from "../../../../../lib/walkthrough-measurements.mjs";
 
 const emptyArea = { area_name: "", length_ft: "", width_ft: "", square_footage: "", notes: "", custom_task: "", floor_type: "", toilets_count: "", urinals_count: "", sinks_count: "" };
@@ -154,6 +155,9 @@ export default function WalkthroughDetailPage() {
   const [checked, setChecked] = useState([]);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const areaSaveInFlight = useRef(false);
+  const currentAreaKey = useRef(areaKey);
+  currentAreaKey.current = areaKey;
   const [manualSqft, setManualSqft] = useState(false);
   const [copied, setCopied] = useState(false);
   const [editingWt, setEditingWt] = useState(false);
@@ -261,6 +265,9 @@ export default function WalkthroughDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company, allowed, isManager, wid]);
 
+  // Never retain a typed area from a different company, user or walkthrough.
+  useEffect(() => { cancelEdit(); setSaving(false); }, [areaKey]);
+
   const totalSqft = areas.reduce((s, a) => s + Number(a.square_footage || 0), 0);
 
   function toggleTask(t) {
@@ -305,6 +312,8 @@ export default function WalkthroughDetailPage() {
   async function saveArea(e) {
     e.preventDefault();
     if (!areaReady) return;
+    if (areaSaveInFlight.current || loading || !company || !allowed || !isManager ||
+        walkthrough?.id !== wid || walkthrough.company_id !== company.id) return;
     if (!form.area_name.trim()) {
       alert("Give the area a name (e.g. Lobby, Restroom 1).");
       return;
@@ -316,6 +325,9 @@ export default function WalkthroughDetailPage() {
       alert(error.message);
       return;
     }
+    const request = areaRequest.current;
+    const stillCurrent = () => currentAreaKey.current === areaKey && areaRequest.current === request;
+    areaSaveInFlight.current = true;
     setSaving(true);
     const payload = {
       area_name: form.area_name.trim(),
@@ -327,21 +339,33 @@ export default function WalkthroughDetailPage() {
       payload.floor_type = form.floor_type || null;
       payload.details = pruneAnswers(areaAnswers);
     }
-    let error;
-    if (editing) {
-      ({ error } = await supabase().from("walkthrough_areas").update(payload).eq("id", editing));
-    } else {
-      ({ error } = await supabase().from("walkthrough_areas").insert({
-        walkthrough_id: wid,
-        sort_order: areas.length,
-        ...payload,
-      }));
-    }
-    setSaving(false);
-    if (error) alert("Could not save area: " + error.message);
-    else {
+    try {
+      const sb = supabase();
+      const receipt = await saveWalkthroughArea(sb, {walkthroughId:wid,editing,areas,payload});
+      if (!stillCurrent()) return;
+      // The confirmed receipt is separate from refreshing the complete area list.
+      // Do not reload the whole walkthrough and discard unsaved phone answers.
       cancelEdit();
-      load();
+      setAreaRead({ key: areaKey, status: "loading", rows: [] });
+      try {
+        const rows = await readWalkthroughAreas(sb, wid);
+        if (!stillCurrent()) return;
+        if (!rows.some(row=>row.id===receipt.id)) throw Error("Saved area missing");
+        setAreaRead({ key: areaKey, status: "ready", rows });
+      } catch {
+        if (stillCurrent()) {
+          setAreaRead({ key: areaKey, status: "error", rows: [] });
+          alert("Area saved, but the complete list could not be refreshed. Retry loading the list before using it.");
+        }
+      }
+    } catch (error) {
+      if (stillCurrent()) {
+        setAreaRead({ key: areaKey, status: "error", rows: [] });
+        alert(error?.message || "The area save could not be confirmed. Refresh the saved area list before trying again.");
+      }
+    } finally {
+      areaSaveInFlight.current = false;
+      if (currentAreaKey.current === areaKey) setSaving(false);
     }
   }
 
@@ -750,6 +774,7 @@ export default function WalkthroughDetailPage() {
           </p>
         )}
         <form onSubmit={saveArea} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <fieldset disabled={saving} style={{ display: "contents" }}>
           <input
             value={form.area_name}
             onChange={(e) => setForm({ ...form, area_name: e.target.value })}
@@ -918,6 +943,7 @@ export default function WalkthroughDetailPage() {
               <button type="button" onClick={cancelEdit} style={ghostBtn}>Cancel</button>
             )}
           </div>
+          </fieldset>
         </form>
       </section>
 
@@ -953,7 +979,7 @@ export default function WalkthroughDetailPage() {
                 {a.notes && <div style={{ fontSize: "0.85rem", color: "var(--muted)", marginTop: 6 }}>Note: {a.notes}</div>}
               </div>
               <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                <button onClick={() => startEdit(a)} style={ghostBtn}>Edit</button>
+                <button disabled={saving} onClick={() => startEdit(a)} style={ghostBtn}>Edit</button>
                 <button onClick={() => removeArea(a.id)} style={dangerGhost}>✕</button>
               </div>
             </div>
