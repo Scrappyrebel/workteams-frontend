@@ -39,9 +39,9 @@ test("malformed/unsuccessful response is never success",()=>{
  assert.match(formatBooksSendResult(summary,false),/could not be confirmed/);
 });
 function fakeSender(n, respond) {
- const payments=Array.from({length:n},(_,i)=>({id:"p"+i,company_id:"c1",invoice_id:"i1",amount:1,payment_date:"2026-12-26",voided_at:null}));
- const invoice={id:"i1",invoice_number:1,client_name:"Fake customer",status:"paid",voided_at:null};
- const sb={from(table){const q={select(){return q;},eq(){return q;},is(){return q;},gte(){return q;},lte(){return q;},order(){return q;},range(lo,hi){return Promise.resolve({data:payments.slice(lo,hi+1)});},in(){return Promise.resolve({data:[invoice]});}};return q;}};
+ const payments=Array.from({length:n},(_,i)=>({id:"p"+String(i).padStart(n>10?String(n).length:1,"0"),company_id:"c1",invoice_id:"i1",amount:1,payment_date:new Date().toISOString().slice(0,10),method:null,reference:null,note:null,voided_at:null}));
+ const invoice={id:"i1",company_id:"c1",invoice_number:1,client_name:"Fake customer",status:"paid",voided_at:null};
+ const sb={from(table){const q={select(){return q;},eq(){return q;},is(){return q;},gte(){return q;},lte(){return q;},order(){return q;},range(lo,hi){return Promise.resolve({data:payments.slice(lo,hi+1),count:payments.length});},in(){return Promise.resolve({data:[invoice],count:1});}};return q;}};
  const calls=[];
  const fetch=async(url,opts)=>{const body=JSON.parse(opts.body);calls.push(body);return respond(body.rows,calls.length);};
  const process={env:{SUPABASE_SERVICE_ROLE_KEY:"synthetic",RIDGEFRONT_BOOKS_KEY:"synthetic",RIDGEFRONT_BOOKS_COMPANIES:"c1"}};
