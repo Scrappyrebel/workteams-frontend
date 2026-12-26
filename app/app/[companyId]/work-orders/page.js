@@ -9,6 +9,7 @@ import { useClockedIn, requireClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { chicagoToday } from "../../../../lib/dates";
 import { readWorkOrderList } from "../../../../lib/work-order-read.mjs";
+import {validateWorkOrderCreate,confirmedWorkOrder} from "../../../../lib/work-order-write.mjs";
 import {
   isWorkOrderOverdue,
   isWorkOrderDueToday,
@@ -58,6 +59,7 @@ function CompanyWorkOrders() {
   const [members, setMembers] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const savePending=useRef(false);
   const [filter, setFilter] = useState("open");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("newest");
@@ -89,37 +91,39 @@ function CompanyWorkOrders() {
   async function save(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "create a work order")) return;
-    if (!form.title.trim()) {
-      alert("Give the work order a title.");
-      return;
+    if(savePending.current||!isManager||!allowed||readState!=="ready"||!company?.id)return;
+    const snapshot=form;
+    const payload=validateWorkOrderCreate(snapshot,company.id,locations,members);
+    if(!payload){alert("Check the title, description, priority, selected location and assignee, calendar date and price. No work order was saved.");return;}
+    const generation=request.current;let reload=false;
+    savePending.current=true;setSaving(true);
+    try {
+      const {data:created,error}=await supabase().from("work_orders").insert(payload)
+        .select("id,company_id,title,description,location_id,priority,assigned_to,due_date,agreed_price,status").single();
+      if(generation!==request.current)return;
+      if(error||!confirmedWorkOrder(created,payload)){
+        alert("The work order save could not be confirmed. Check the saved list before retrying.");return;
+      }
+      // Notify the existing verified assignee through the same existing endpoint.
+      if (created?.id && snapshot.assigned_to) {
+        try {
+          const { data: { session } } = await supabase().auth.getSession();
+          if(generation===request.current)await fetch("/api/work-orders/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+            body: JSON.stringify({ work_order_id: created.id, event: "assigned" }),
+          });
+        } catch {}
+      }
+      if(generation!==request.current)return;
+      setForm(current=>current===snapshot?emptyForm:current);
+      reload=true;
+    }catch{
+      if(generation===request.current)alert("The work order save could not be confirmed. Check the saved list before retrying.");
+    }finally{
+      savePending.current=false;
+      if(generation===request.current){setSaving(false);if(reload)load();}
     }
-    setSaving(true);
-    const { data: created, error } = await supabase().from("work_orders").insert({
-      company_id: company.id,
-      title: form.title.trim(),
-      description: form.description.trim() || null,
-      location_id: form.location_id || null,
-      priority: form.priority,
-      assigned_to: form.assigned_to || null,
-      due_date: form.due_date || null,
-      agreed_price: form.agreed_price ? parseFloat(form.agreed_price) : null,
-      status: "open",
-    }).select("id").single();
-    setSaving(false);
-    if (error) { alert("Could not save work order: " + error.message); return; }
-    // Notify the assignee (best effort).
-    if (created?.id && form.assigned_to) {
-      try {
-        const { data: { session } } = await supabase().auth.getSession();
-        await fetch("/api/work-orders/notify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-          body: JSON.stringify({ work_order_id: created.id, event: "assigned" }),
-        });
-      } catch {}
-    }
-    setForm(emptyForm);
-    load();
   }
 
   if (loading || !company) return <p>Loading…</p>;
@@ -186,6 +190,7 @@ function CompanyWorkOrders() {
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               placeholder="Title (e.g. Deep clean lobby)"
+              maxLength={160}
               required
               style={input}
             />
@@ -193,6 +198,7 @@ function CompanyWorkOrders() {
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               placeholder="What needs to be done…"
+              maxLength={5000}
               rows={3}
               style={{ ...input, resize: "vertical" }}
             />

@@ -9,6 +9,7 @@ import { useClockedIn, requireClockedIn } from "../../../../../lib/use-clocked-i
 import { canUseWithRole } from "../../../../../lib/tiers";
 import WorkOrderCustomerPublication from "../../../../../components/WorkOrderCustomerPublication";
 import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
+import {validateWorkOrderComment,confirmedWorkOrderComment} from "../../../../../lib/work-order-write.mjs";
 import {
   loadWorkOrderEvents,
   recordWorkOrderEvent,
@@ -47,6 +48,7 @@ function CompanyWorkOrder({ orderId }) {
   const [comments, setComments] = useState([]);
   const [newComment, setNewComment] = useState("");
   const [commentSaving, setCommentSaving] = useState(false);
+  const commentPending=useRef(false);
   // Depth (D-WT-30): assignee display name, recorded events, and the
   // optional completion / cancellation text captured alongside a
   // status change. All additive — nothing below changes an existing
@@ -190,18 +192,23 @@ function CompanyWorkOrder({ orderId }) {
   async function addComment(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "post an update")) return;
-    if (!newComment.trim()) return;
-    setCommentSaving(true);
-    const { error } = await supabase().from("work_order_comments").insert({
-      work_order_id: orderId,
-      company_id: company.id,
-      author_id: member.id,
-      body: newComment.trim(),
-    });
-    setCommentSaving(false);
-    if (error) { alert("Could not add update: " + error.message); return; }
-    setNewComment("");
-    load();
+    if(commentPending.current||!allowed||readState!=="ready"||!order||order.id!==orderId||order.company_id!==company?.id||(!isManager&&order.assigned_to!==member?.id))return;
+    const snapshot=newComment,payload=validateWorkOrderComment(snapshot,company.id,orderId,member.id);
+    if(!payload){alert("Enter update text of 1–3,000 characters.");return;}
+    const generation=request.current;let reload=false;
+    commentPending.current=true;setCommentSaving(true);
+    try{
+      const {data:saved,error}=await supabase().from("work_order_comments").insert(payload)
+        .select("id,company_id,work_order_id,author_id,body").single();
+      if(generation!==request.current)return;
+      if(error||!confirmedWorkOrderComment(saved,payload)){alert("The update could not be confirmed. Check saved updates before retrying.");return;}
+      setNewComment(current=>current===snapshot?"":current);reload=true;
+    }catch{
+      if(generation===request.current)alert("The update could not be confirmed. Check saved updates before retrying.");
+    }finally{
+      commentPending.current=false;
+      if(generation===request.current){setCommentSaving(false);if(reload)load();}
+    }
   }
 
   async function deleteComment(id) {
