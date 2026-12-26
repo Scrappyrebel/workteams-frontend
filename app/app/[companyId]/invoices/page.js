@@ -11,6 +11,7 @@ import { getUser } from "../../../../lib/session";
 import { chicagoToday } from "../../../../lib/dates";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
+import {verifiedInvoiceDraft} from "../../../../lib/invoice-draft-validation.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -55,6 +56,7 @@ export default function InvoicesPage() {
 function CompanyInvoices() {
   const { company, member, loading } = useCompany();
   const request = useRef(0);
+  const creatingDraft = useRef(false);
   const router = useRouter();
   const [invoices, setInvoices] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -137,40 +139,30 @@ function CompanyInvoices() {
 
   async function createInvoice(e) {
     e.preventDefault();
+    if(creatingDraft.current||saving||readState!=="ready"||!isManager||!company?.id)return;
     setError("");
-    if (!form.client_name.trim()) {
-      setError("Give the invoice a client name (pick a location or type one).");
-      return;
-    }
-    const tax = form.tax_rate === "" ? 0 : Number(form.tax_rate);
-    if (Number.isNaN(tax) || tax < 0 || tax > 100) {
-      setError("Tax rate must be between 0 and 100 (percent).");
-      return;
-    }
+    let fields;
+    try{fields=verifiedInvoiceDraft(form,locations,chicagoToday(company?.timezone));}
+    catch(error){setError(error.message);return;}
+    const version=request.current;
+    creatingDraft.current=true;
     setSaving(true);
-    const user = await getUser();
-    const sb = supabase();
-    const { data, error: insError } = await sb
-      .from("invoices")
-      .insert({
-        company_id: company.id,
-        location_id: form.location_id || null,
-        client_name: form.client_name.trim(),
-        client_contact: form.client_contact.trim(),
-        issue_date: form.issue_date || chicagoToday(company?.timezone),
-        due_date: form.due_date || null,
-        tax_rate: tax,
-        notes: form.notes.trim(),
-        created_by: user?.id || null,
-      })
-      .select("id")
-      .single();
-    setSaving(false);
-    if (insError) {
-      setError("Could not create the invoice. " + (insError.message || ""));
-      return;
-    }
-    router.push(`/app/${company.id}/invoices/${data.id}`);
+    try{
+      const user=await getUser();
+      if(version!==request.current)return;
+      if(!user?.id){setError("Your session could not be verified. Sign in again before creating an invoice.");return;}
+      const {data,error:insError}=await supabase().from("invoices")
+        .insert({company_id:company.id,...fields,created_by:user.id})
+        .select("id,company_id,status").single();
+      if(version!==request.current)return;
+      if(insError||!data?.id||data.company_id!==company.id||data.status!=="draft"){
+        setError("The draft creation could not be confirmed. Check the invoice list before trying again; your entries are still here.");
+        return;
+      }
+      router.push(`/app/${company.id}/invoices/${data.id}`);
+    }catch{
+      if(version===request.current)setError("The draft creation could not be confirmed. Check the invoice list before trying again; your entries are still here.");
+    }finally{creatingDraft.current=false;setSaving(false);}
   }
 
   if (loading || !company) return <p>Loading…</p>;
@@ -398,7 +390,9 @@ function CompanyInvoices() {
                   placeholder="Shown on the invoice record"
                 />
               </label>
-              {error && <p style={{ color: "#9b2d15", fontWeight: 700, margin: 0 }}>{error}</p>}
+              {error && <div role="alert"><p style={{ color: "#9b2d15", fontWeight: 700, margin: 0 }}>{error}</p>
+                {error.includes("could not be confirmed")&&<button type="button" onClick={load} style={button}>Refresh invoice list (keep entries)</button>}
+              </div>}
               <div>
                 <button type="submit" disabled={saving} style={button}>
                   {saving ? "Creating…" : "Create draft invoice"}

@@ -8,6 +8,7 @@ import { useCompany } from "../../../../../lib/company-context";
 import { getUser } from "../../../../../lib/session";
 import { chicagoToday } from "../../../../../lib/dates";
 import { readInvoiceDetail } from "../../../../../lib/invoice-detail-read.mjs";
+import {verifiedInvoiceDraft,verifiedInvoiceDraftItem} from "../../../../../lib/invoice-draft-validation.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -47,6 +48,7 @@ function CompanyInvoiceDetail() {
   const [locations, setLocations] = useState([]);
   const [readState, setReadState] = useState("loading");
   const loadVersion = useRef(0);
+  const savingDraft = useRef(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -116,73 +118,49 @@ function CompanyInvoiceDetail() {
 
   async function saveHeader(e) {
     e.preventDefault();
+    if(savingDraft.current||saving||readState!=="ready"||!isDraft||!isManager||!header||invoice?.company_id!==company?.id)return;
     setError("");
-    const tax = header.tax_rate === "" ? 0 : Number(header.tax_rate);
-    if (Number.isNaN(tax) || tax < 0 || tax > 100) {
-      setError("Tax rate must be between 0 and 100 (percent).");
-      return;
-    }
-    if (!header.client_name.trim()) {
-      setError("Client name can't be empty.");
-      return;
-    }
-    setSaving(true);
-    const { error: updError } = await supabase()
-      .from("invoices")
-      .update({
-        location_id: header.location_id || null,
-        client_name: header.client_name.trim(),
-        client_contact: header.client_contact.trim(),
-        issue_date: header.issue_date || invoice.issue_date,
-        due_date: header.due_date || null,
-        tax_rate: tax,
-        notes: header.notes.trim(),
-      })
-      .eq("id", invoice.id)
-      .eq("company_id", company.id);
-    setSaving(false);
-    if (updError) {
-      setError("Could not save. " + (updError.message || ""));
-      return;
-    }
-    load();
+    let fields;
+    try{fields=verifiedInvoiceDraft(header,locations,invoice.issue_date);}
+    catch(error){setError(error.message);return;}
+    const version=loadVersion.current;
+    savingDraft.current=true;setSaving(true);
+    try{
+      const {data,error:updError}=await supabase().from("invoices")
+        .update(fields).eq("id",invoice.id).eq("company_id",company.id).eq("status","draft")
+        .select("id,company_id,status").maybeSingle();
+      if(version!==loadVersion.current)return;
+      if(updError||data?.id!==invoice.id||data.company_id!==company.id||data.status!=="draft"){
+        setError("The draft edit could not be confirmed. Check the invoice before trying again; your entries are still here.");return;
+      }
+      await load();
+    }catch{
+      if(version===loadVersion.current)setError("The draft edit could not be confirmed. Check the invoice before trying again; your entries are still here.");
+    }finally{savingDraft.current=false;setSaving(false);}
   }
 
   async function addItem(e) {
     e.preventDefault();
+    if(savingDraft.current||saving||readState!=="ready"||!isDraft||!isManager||invoice?.company_id!==company?.id)return;
     setError("");
-    const qty = Number(itemForm.quantity);
-    const price = dollarsToNumber(itemForm.unit_price);
-    if (!itemForm.description.trim()) {
-      setError("A line item needs a description.");
-      return;
-    }
-    if (Number.isNaN(qty) || qty <= 0) {
-      setError("Quantity must be more than 0.");
-      return;
-    }
-    if (Number.isNaN(price) || price < 0) {
-      setError("Unit price must be 0 or more.");
-      return;
-    }
-    setSaving(true);
-    const { error: insError } = await supabase()
-      .from("invoice_line_items")
-      .insert({
-        company_id: company.id,
-        invoice_id: invoice.id,
-        description: itemForm.description.trim(),
-        quantity: qty,
-        unit_price: price,
-        sort_order: items.length,
-      });
-    setSaving(false);
-    if (insError) {
-      setError("Could not add the line item. " + (insError.message || ""));
-      return;
-    }
-    setItemForm({ description: "", quantity: "1", unit_price: "" });
-    load();
+    let fields;
+    try{fields=verifiedInvoiceDraftItem(itemForm);}
+    catch(error){setError(error.message);return;}
+    const version=loadVersion.current;
+    savingDraft.current=true;setSaving(true);
+    try{
+      const {data,error:insError}=await supabase().from("invoice_line_items")
+        .insert({company_id:company.id,invoice_id:invoice.id,...fields,sort_order:items.length})
+        .select("id,company_id,invoice_id").single();
+      if(version!==loadVersion.current)return;
+      if(insError||!data?.id||data.company_id!==company.id||data.invoice_id!==invoice.id){
+        setError("The line item could not be confirmed. Check the invoice before trying again; your entries are still here.");return;
+      }
+      setItemForm({description:"",quantity:"1",unit_price:""});
+      await load();
+    }catch{
+      if(version===loadVersion.current)setError("The line item could not be confirmed. Check the invoice before trying again; your entries are still here.");
+    }finally{savingDraft.current=false;setSaving(false);}
   }
 
   async function removeItem(item) {
