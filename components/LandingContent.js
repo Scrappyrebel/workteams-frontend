@@ -39,6 +39,17 @@ const Svg = ({ children, size = 24 }) => (
 );
 
 const I = {
+  book: (
+    <Svg>
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+    </Svg>
+  ),
+  folder: (
+    <Svg>
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </Svg>
+  ),
   calendar: (
     <Svg>
       <rect x="3" y="4.5" width="18" height="17" rx="2.5" />
@@ -223,6 +234,7 @@ function LandingBody({ homeHref }) {
       <Staffing />
       {/* Testimonials section goes here once real, approved quotes exist. */}
       <Assurance />
+      <Companions />
       <Pricing tierKeys={tierKeys} prices={prices} />
       <Faq />
       <FinalCta />
@@ -498,6 +510,44 @@ function Assurance() {
             <span className="wt2-m-assure-ic">{ASSURANCE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* Companion apps (Dec 26, 2026, Sammy's direction via Wendy): Ridgefront
+   Accounting and Ridgefront Office are separate Ridgefront apps made to
+   sit alongside WorkTeams. This section only encourages adding them and
+   links out to their own sites — informational links only: no prices, no
+   bundle numbers, no sign-up or purchase happens here, and nothing here
+   claims the apps exchange data. Wording lives in lib/public-i18n.mjs
+   (English + Spanish), like every other string on this page. */
+const COMPANION_CARDS = [
+  { key: "accounting", icon: I.book, href: "https://ridgefrontaccounting.com" },
+  { key: "office", icon: I.folder, href: "https://ridgefrontoffice.com" },
+];
+
+function Companions() {
+  const { t } = usePublicLang();
+  const c = t.companions;
+  return (
+    <section className="wt2-m-section wt2-m-companions">
+      <p className="wt2-m-eyebrow">{c.eyebrow}</p>
+      <h2 className="wt2-m-h2">{c.title}</h2>
+      <p className="wt2-m-section-sub">{c.body}</p>
+      <div className="wt2-m-companion-grid">
+        {COMPANION_CARDS.map(({ key, icon, href }) => (
+          <article key={key} className="wt2-m-assure-card">
+            <span className="wt2-m-assure-ic">{icon}</span>
+            <strong>{c[`${key}Title`]}</strong>
+            <p>{c[`${key}Body`]}</p>
+            <p className="wt2-m-companion-linkrow">
+              <a href={href} target="_blank" rel="noopener noreferrer" className="wt2-m-companion-link">
+                {c[`${key}Link`]} {I.arrow}
+              </a>
+            </p>
           </article>
         ))}
       </div>

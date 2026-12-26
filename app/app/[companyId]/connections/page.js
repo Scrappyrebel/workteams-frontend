@@ -39,7 +39,7 @@ export default function ConnectionsPage() {
   return (
     <div>
       <p className="eyebrow">CONNECTIONS</p>
-      <h2 style={{ fontSize: "1.8rem" }}>Payroll & accounting links</h2>
+      <h2 style={{ fontSize: "1.8rem" }}>Accounting, Office & payroll links</h2>
       <p style={{ color: "var(--muted)" }}>
         WorkTeams doesn't run payroll. The payroll providers below are not connected to
         WorkTeams -- their cards are external links, and their buttons open each
@@ -105,18 +105,20 @@ export default function ConnectionsPage() {
       </p>
       <section className="panel" style={{ padding: 24 }}>
         <p className="eyebrow">RIDGEFRONT ACCOUNTING</p>
-        <p style={{ ...statusBadge }}>🟢 Available — from the makers of WorkTeams</p>
+        <p style={{ ...statusBadge }}>Companion app — enrollment coming soon</p>
         <p>
-          Ridgefront Accounting is our own bookkeeping app, made by the same team
-          as WorkTeams. Your books live there — income, expenses, reports, and
-          year-end numbers, in plain words — and WorkTeams invoices you send from
-          the Invoices page can go straight into it.
+          Keep estimates, customer invoices, payment tracking and job costs in WorkTeams.
+          Use Ridgefront Accounting for formal bookkeeping, income and expenses,
+          reconciliation, financial reports and year-end records. WorkTeams has a payment
+          handoff for companies with a verified Accounting connection. Open Accounting
+          to manage your books; a link alone does not connect your company or move records.
         </p>
         <p>
-          New to Ridgefront Accounting? It is a separate monthly subscription from
-          WorkTeams. Sign up on its own site:
+          Add Accounting as a separate companion subscription, monthly or yearly
+          where offered. New enrollment is coming soon; existing authorized accounts
+          can still sign in.
         </p>
-        <a href="https://ridgefront-accounting.pages.dev" target="_blank" rel="noopener noreferrer" style={primaryLink}>
+        <a href="https://ridgefrontaccounting.com" target="_blank" rel="noopener noreferrer" style={primaryLink}>
           Open Ridgefront Accounting ↗
         </a>
       </section>
@@ -163,16 +165,20 @@ export default function ConnectionsPage() {
       <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))" }}>
         <div className="portal-card" style={{ minHeight: 0, padding: 22 }}>
           <span className="card-kicker">Ridgefront Office</span>
-          <p style={{ ...statusBadge }}>🔜 Coming soon</p>
+          <p style={{ ...statusBadge }}>Companion app — enrollment coming soon</p>
           <p style={{ marginTop: 8 }}>
-            Documents, spreadsheets, slides, business email on your own domain,
-            calendar, and file storage under one sign-in — in plain words, with
-            only the features a small business actually uses.
+            A separate place for documents, spreadsheets, presentations and office
+            work. Keep your WorkTeams operational records here.
           </p>
           <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
-            Ridgefront Office is still being finished, so there's no sign-up yet.
-            It will be offered here when it's ready.
+            Add Office as a separate companion subscription, monthly or yearly where
+            offered, for documents, spreadsheets, and office work. Existing authorized
+            accounts can sign in. New enrollment is coming soon. Opening Office does
+            not connect your company or transfer records.
           </p>
+          <a href="https://ridgefrontoffice.com" target="_blank" rel="noopener noreferrer" style={primaryLink}>
+            Open Ridgefront Office ↗
+          </a>
         </div>
       </div>
     </div>

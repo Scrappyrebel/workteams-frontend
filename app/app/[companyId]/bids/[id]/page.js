@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
 import { canUseWithRole } from "../../../../../lib/tiers";
 import RateLookup from "../../../../../components/RateLookup";
 import RateGuidance from "../../../../../components/RateGuidance";
+import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
+import { validatedBidPricing, validatedBidItem } from "../../../../../lib/bid-input-validation.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -57,63 +59,90 @@ export default function BidDetailPage() {
   const [walkthroughs, setWalkthroughs] = useState([]);
   const [rateAreaName, setRateAreaName] = useState("");
   const [saving, setSaving] = useState(false);
+  const loadVersion = useRef(0);
+  const readKey = JSON.stringify([company?.id, bidId]);
+  const [readState, setReadState] = useState({ key: "", status: "loading" });
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "bidding", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
-      .from("bids")
-      .select("*, locations(name, address, rate_area_id)")
-      .eq("id", bidId)
-      .eq("company_id", company.id)
-      .single();
-    if (!data) {
-      router.replace(`/app/${company.id}/bids`);
-      return;
-    }
-    setBid(data);
-    setPricing({
-      mode: data.pricing_mode || "line_items",
-      hours: data.hours != null ? String(data.hours) : "",
-      hourly_rate: data.hourly_rate != null ? String(data.hourly_rate) : "",
-      square_footage: data.square_footage != null ? String(data.square_footage) : "",
-      rate_per_sqft: data.rate_per_sqft != null ? String(data.rate_per_sqft) : "",
-      frequency: data.frequency || "",
-      job_type: data.job_type || "commercial",
-      client_email: data.client_email || "",
-      title: data.title || "",
-      client_name: data.client_name || "",
-      description: data.description || "",
-      valid_until: data.valid_until || "",
-    });
-    const { data: its } = await sb.from("bid_items").select("*").eq("bid_id", bidId).order("created_at");
-    setItems(its || []);
-    const { data: wts } = await sb
-      .from("walkthroughs")
-      .select("id, name")
-      .eq("bid_id", bidId)
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    setWalkthroughs(wts || []);
-    // Resolve the location's rate area name for the rate lookup suggestion.
-    if (data.locations?.rate_area_id) {
-      const { data: ra } = await sb
-        .from("rate_areas")
-        .select("name")
-        .eq("id", data.locations.rate_area_id)
-        .maybeSingle();
-      setRateAreaName(ra?.name || "");
-    } else {
+    if (!company || !allowed || !isManager) return false;
+    const request = ++loadVersion.current;
+    const current = () => loadVersion.current === request;
+    setReadState({ key: readKey, status: "loading" });
+    try {
+      const sb = supabase();
+      const result = await sb
+        .from("bids")
+        .select("*, locations(name, address, rate_area_id)")
+        .eq("id", bidId)
+        .eq("company_id", company.id)
+        .single();
+      if (!current()) return false;
+      if (result.error || !result.data) throw new Error("Bid unavailable");
+      const data = result.data;
+      const [its, wts] = await Promise.all([
+        readSupplyRows(() => sb.from("bid_items").select("*", { count: "exact" })
+          .eq("bid_id", bidId).order("created_at").order("id")),
+        readSupplyRows(() => sb.from("walkthroughs").select("id, name", { count: "exact" })
+          .eq("bid_id", bidId).eq("company_id", company.id)
+          .order("created_at", { ascending: false }).order("id")),
+      ]);
+      if (!current()) return false;
+      if (its.error || !Array.isArray(its.data) || wts.error || !Array.isArray(wts.data))
+        throw new Error("Bid details unavailable");
+
+      let areaName = "";
+      if (data.locations?.rate_area_id) {
+        const area = await sb
+          .from("rate_areas")
+          .select("name")
+          .eq("id", data.locations.rate_area_id)
+          .maybeSingle();
+        if (!current()) return false;
+        if (area.error) throw new Error("Rate area unavailable");
+        areaName = area.data?.name || "";
+      }
+      if (!current()) return false;
+      // Publish the complete result together, never an empty-looking
+      // line-item list after a partial or failed request.
+      setBid(data);
+      setPricing({
+        mode: data.pricing_mode || "line_items",
+        hours: data.hours != null ? String(data.hours) : "",
+        hourly_rate: data.hourly_rate != null ? String(data.hourly_rate) : "",
+        square_footage: data.square_footage != null ? String(data.square_footage) : "",
+        rate_per_sqft: data.rate_per_sqft != null ? String(data.rate_per_sqft) : "",
+        frequency: data.frequency || "",
+        job_type: data.job_type || "commercial",
+        client_email: data.client_email || "",
+        title: data.title || "",
+        client_name: data.client_name || "",
+        description: data.description || "",
+        valid_until: data.valid_until || "",
+      });
+      setItems(its.data);
+      setWalkthroughs(wts.data);
+      setRateAreaName(areaName);
+      setReadState({ key: readKey, status: "ready" });
+      return true;
+    } catch {
+      if (!current()) return false;
+      setBid(null);
+      setItems([]);
+      setWalkthroughs([]);
       setRateAreaName("");
+      setReadState({ key: readKey, status: "failed" });
+      return false;
     }
   }
 
   useEffect(() => {
     if (!loading && company && allowed && isManager) load();
+    return () => { loadVersion.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, readKey, allowed, isManager]);
 
   const lineTotal = items.reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
   const mode = bid?.pricing_mode || "line_items";
@@ -150,14 +179,13 @@ export default function BidDetailPage() {
   }
 
   async function savePricing() {
-    const pm = pricing.mode;
+    if (!isDraft) return;
+    let values;
+    try { values = validatedBidPricing(pricing); }
+    catch (error) { alert(error.message); return; }
     setSaving(true);
     const { error } = await supabase().from("bids").update({
-      pricing_mode: pm,
-      hours: pm === "hourly" ? parseFloat(pricing.hours) || null : null,
-      hourly_rate: pm === "hourly" ? parseFloat(pricing.hourly_rate) || null : null,
-      square_footage: pm === "sqft" ? parseFloat(pricing.square_footage) || null : null,
-      rate_per_sqft: pm === "sqft" ? parseFloat(pricing.rate_per_sqft) || null : null,
+      ...values,
       frequency: pricing.frequency || null,
       job_type: pricing.job_type || "commercial",
       client_email: pricing.client_email.trim() || null,
@@ -170,16 +198,13 @@ export default function BidDetailPage() {
   async function addItem(e) {
     e.preventDefault();
     if (!isDraft) return; // Sent/accepted/declined bids are locked — see the Line items section.
-    if (!form.description.trim() || !form.unit_price) {
-      alert("Describe the line item and set a price.");
-      return;
-    }
+    let values;
+    try { values = validatedBidItem(form); }
+    catch (error) { alert(error.message); return; }
     setSaving(true);
     const { error } = await supabase().from("bid_items").insert({
       bid_id: bidId,
-      description: form.description.trim(),
-      quantity: parseFloat(form.quantity) || 1,
-      unit_price: parseFloat(form.unit_price) || 0,
+      ...values,
     });
     setSaving(false);
     if (error) alert("Could not add item: " + error.message);
@@ -242,7 +267,7 @@ export default function BidDetailPage() {
 
   async function copyApprovalLink() {
     // Reload first so we never overwrite a token the email already sent.
-    await load();
+    if (!(await load())) return;
     const { data: fresh } = await supabase().from("bids").select("approve_token").eq("id", bidId).maybeSingle();
     let token = fresh?.approve_token;
     if (!token) {
@@ -346,6 +371,15 @@ export default function BidDetailPage() {
       </div>
     );
   }
+  if (readState.key !== readKey || readState.status === "loading") return <p>Loading…</p>;
+  if (readState.status === "failed") return (
+    <section className="panel" role="alert" style={{ padding: 22 }}>
+      <h2>Could not verify this bid</h2>
+      <p>The bid details, line items or linked records could not be loaded completely. No totals or proposal actions are available until the read succeeds.</p>
+      <button type="button" onClick={load} style={button}>Retry</button>
+      {" "}<Link href={`/app/${company.id}/bids`}>Back to all bids</Link>
+    </section>
+  );
   if (!bid) return <p>Loading…</p>;
 
   return (

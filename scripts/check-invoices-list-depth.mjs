@@ -24,10 +24,10 @@ const read = (p) => readFileSync(p, "utf8");
 
 const PAGE = "app/app/[companyId]/invoices/page.js";
 
-test("existing load, create form and header figures are unchanged", () => {
+test("complete read preserves the create form and header figures", () => {
   const page = read(PAGE);
   for (const needle of [
-    '.select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid")',
+    '.select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })',
     '.eq("company_id", company.id)',
     '.order("created_at", { ascending: false })',
     "Create draft invoice",
@@ -109,3 +109,5 @@ test("no writes, no reminder/recurring plumbing, no protected areas", () => {
     assert.ok(!page.toLowerCase().includes(banned), `page does not introduce ${banned}`);
   }
 });
+
+await import("./check-invoice-list-pagination.mjs");

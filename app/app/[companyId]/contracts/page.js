@@ -7,6 +7,9 @@ import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { buildContractText } from "../../../../lib/contracts";
 import { getUser } from "../../../../lib/session";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
+import { readAcceptedBidPrefill } from "../../../../lib/accepted-bid-contract-prefill.mjs";
+import { validatedContractDraftFields } from "../../../../lib/contract-draft-validation.mjs";
 
 function makeToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -22,7 +25,7 @@ const emptyForm = {
 
 export default function ContractsPage() {
   const { company, member, loading } = useCompany();
-  return <CompanyContracts key={[company?.id,member?.role,company?.effectiveTier||company?.tier].join("/")}/>;
+  return <CompanyContracts key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])}/>;
 }
 function CompanyContracts(){
   const { company, member, loading } = useCompany();
@@ -36,7 +39,12 @@ function CompanyContracts(){
   const [form, setForm] = useState(emptyForm);
   const [showForm, setShowForm] = useState(false);
   const [preview, setPreview] = useState(null);
+  const bidSequence = useRef(0);
+  const bidBlocked = useRef(false);
+  const [bidChoice, setBidChoice] = useState("");
+  const [bidRead, setBidRead] = useState("idle");
   const [busy, setBusy] = useState(false);
+  const saveRunning = useRef(false);
   const [amendFor, setAmendFor] = useState(null);
   const [amendForm, setAmendForm] = useState({ title: "", description: "", price_per_visit: "", visits_per_week: "", end_date: "" });
   const [amendBusy, setAmendBusy] = useState(false);
@@ -48,18 +56,21 @@ function CompanyContracts(){
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "contracts", member?.role);
 
   async function load() {
+    if (!company?.id || !isManager || !allowed) return;
     const seq=++latest.current;
     setRead("loading");
     try{
       const sb=supabase();
       const [cs,locs,bd]=await Promise.all([
-        sb.from("contracts").select("*, locations(name)").eq("company_id",company.id).order("created_at",{ascending:false}),
-        sb.from("locations").select("id, name").eq("company_id",company.id).order("name"),
-        sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency").eq("company_id",company.id).eq("status","accepted").order("created_at",{ascending:false})
+        readCompleteRows(() => sb.from("contracts").select("*, locations(name)", { count: "exact" })
+          .eq("company_id",company.id).order("created_at",{ascending:false}).order("id")),
+        readCompleteRows(() => sb.from("locations").select("id, name", { count: "exact" })
+          .eq("company_id",company.id).order("name").order("id")),
+        readCompleteRows(() => sb.from("bids").select("id, title, client_name, location_id, description, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency", { count: "exact" })
+          .eq("company_id",company.id).eq("status","accepted").order("created_at",{ascending:false}).order("id"))
       ]);
       if(seq!==latest.current)return;
-      if([cs,locs,bd].some(r=>r.error||!Array.isArray(r.data)))throw Error("Incomplete contract records");
-      setContracts(cs.data);setLocations(locs.data);setBids(bd.data);setRead("ready");
+      setContracts(cs);setLocations(locs);setBids(bd);setRead("ready");
     }catch{
       if(seq===latest.current)setRead("failed");
     }
@@ -67,8 +78,46 @@ function CompanyContracts(){
 
   useEffect(() => {
     if (!loading && company && isManager && allowed) load();
+    return () => { latest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
+  }, [loading, company?.id, member?.id, isManager, allowed]);
+
+  useEffect(() => () => { bidSequence.current++; }, []);
+
+  async function selectBid(bidId) {
+    if (!isManager || !allowed || !company?.id) return;
+    const seq=++bidSequence.current;
+    setBidChoice(bidId);
+    setPreview(null);
+    if (!bidId) {
+      bidBlocked.current=false;
+      setBidRead("idle");
+      setForm(prev => ({...prev,bid_id:""}));
+      return;
+    }
+    bidBlocked.current=true;
+    setBidRead("loading");
+    try {
+      if (!bids.some(b => b.id === bidId)) throw Error("Unknown accepted bid");
+      const values=await readAcceptedBidPrefill(supabase(),company.id,bidId);
+      if (seq !== bidSequence.current) return;
+      if (values.location_id && !locations.some(l => l.id === values.location_id)) throw Error("Unknown service location");
+      setForm(prev => ({...prev,...values}));
+      bidBlocked.current=false;
+      setBidRead("idle");
+    } catch {
+      if (seq === bidSequence.current) setBidRead("failed");
+    }
+  }
+
+  function toggleContractForm() {
+    bidSequence.current++;
+    bidBlocked.current=false;
+    setBidChoice(form.bid_id);
+    setBidRead("idle");
+    setShowForm(!showForm);
+    setPreview(null);
+  }
 
   function formToContract() {
     const loc = locations.find((l) => l.id === form.location_id);
@@ -78,25 +127,24 @@ function CompanyContracts(){
       clientName: form.client_name.trim(),
       locationName: loc ? loc.name : "",
       scopeOfWork: scope,
-      startDate: form.start_date,
-      endDate: form.end_date || null,
-      visitsPerWeek: form.visits_per_week ? parseInt(form.visits_per_week, 10) : null,
-      pricePerVisit: form.price_per_visit ? parseFloat(form.price_per_visit) : null,
-      yearlyIncreasePct: form.yearly_increase_pct ? parseFloat(form.yearly_increase_pct) : 3,
-      extraCleanPrice: form.extra_clean_price ? parseFloat(form.extra_clean_price) : null,
-      heavyCleanPrice: form.heavy_clean_price ? parseFloat(form.heavy_clean_price) : null,
+      ...validatedContractDraftFields(form),
     };
   }
 
   async function saveContract(e) {
     e.preventDefault();
+    if (bidBlocked.current) { alert("Verify the selected bid before creating a contract."); return; }
     if (!form.client_name.trim() || !form.start_date) {
       alert("Client name and start date are required.");
       return;
     }
+    if (saveRunning.current) return;
+    let c;
+    try { c = formToContract(); }
+    catch (err) { setPreview(null); alert(err.message); return; }
+    saveRunning.current=true;
     setBusy(true);
     try {
-      const c = formToContract();
       const terms = buildContractText(c);
       const scope = c.scopeOfWork.map((t) => ({ task: t }));
       const { data, error } = await supabase().from("contracts").insert({
@@ -118,15 +166,26 @@ function CompanyContracts(){
         sign_token: makeToken(),
       }).select().single();
       if (error) throw error;
+      if (!data?.id || data.company_id !== company.id || data.status !== "draft") throw Error("The saved draft could not be confirmed.");
       setForm(emptyForm);
+      setBidChoice("");
+      setBidRead("idle");
       setShowForm(false);
       setPreview(null);
       await load();
       alert("Contract created. Copy the signing link from the list and send it to the client.");
     } catch (err) {
-      alert("Could not save contract: " + err.message);
+      alert("Could not confirm the contract was saved. Check the contract list before retrying: " + err.message);
+    } finally {
+      saveRunning.current=false;
+      setBusy(false);
     }
-    setBusy(false);
+  }
+
+  function previewContract() {
+    if (bidBlocked.current) return;
+    try { setPreview(buildContractText(formToContract())); }
+    catch (err) { setPreview(null); alert(err.message); }
   }
 
   function signingLink(token) {
@@ -242,7 +301,7 @@ function CompanyContracts(){
         holiday, and severe-weather clauses are included automatically.
       </p>
 
-      <button onClick={() => { setShowForm(!showForm); setPreview(null); }} style={button}>
+      <button onClick={toggleContractForm} style={button}>
         {showForm ? "Cancel" : "+ New contract"}
       </button>
 
@@ -250,37 +309,14 @@ function CompanyContracts(){
         <section className="panel" style={{ padding: 22, margin: "18px 0" }}>
           <form onSubmit={saveContract} style={{ display: "grid", gap: 10, maxWidth: 560 }}>
             {bids.length > 0 && (
-              <select value={form.bid_id} onChange={async (e) => {
-                const bidId = e.target.value;
-                const b = bids.find((x) => x.id === bidId);
-                if (!b) { setForm({ ...form, bid_id: "" }); return; }
-                // Pre-fill the contract from the accepted bid.
-                let perVisit = b.pricing_mode === "hourly"
-                  ? (Number(b.hours) || 0) * (Number(b.hourly_rate) || 0)
-                  : b.pricing_mode === "sqft"
-                  ? (Number(b.square_footage) || 0) * (Number(b.rate_per_sqft) || 0)
-                  : 0;
-                if (!perVisit) {
-                  // line_items (the default mode): total the bid's line items.
-                  const { data: items } = await supabase().from("bid_items")
-                    .select("quantity, unit_price").eq("bid_id", bidId);
-                  perVisit = (items || []).reduce((s, it) => s + Number(it.quantity) * Number(it.unit_price), 0);
-                }
-                const visitsPerWeek = { weekly: 1, "2x-week": 2, "3x-week": 3, "5x-week": 5, biweekly: 0.5, monthly: 0.23 }[b.frequency] || "";
-                setForm({
-                  ...form,
-                  bid_id: bidId,
-                  client_name: b.client_name || "",
-                  location_id: b.location_id || "",
-                  scope: b.description || "",
-                  price_per_visit: perVisit ? String(Math.round(perVisit * 100) / 100) : "",
-                  visits_per_week: visitsPerWeek === "" ? "" : String(visitsPerWeek),
-                });
-              }} style={input}>
+              <select value={bidChoice} disabled={busy} onChange={e => selectBid(e.target.value)} style={input}>
                 <option value="">From accepted bid… (optional)</option>
                 {bids.map((b) => <option key={b.id} value={b.id}>{b.title} — {b.client_name}</option>)}
               </select>
             )}
+            {bidRead === "loading" && <p role="status">Verifying the accepted bid and its pricing…</p>}
+            {bidRead === "failed" && <p role="alert">The selected bid or its pricing could not be verified. No bid values were applied. <button type="button" onClick={() => selectBid(bidChoice)}>Retry</button> or choose the blank option to enter terms manually.</p>}
+            <fieldset disabled={bidRead === "loading" || busy} style={{border:0,padding:0,margin:0,display:"grid",gap:10,minWidth:0}}>
             <div style={{ display: "flex", gap: 8 }}>
               <input required placeholder="Client name" value={form.client_name} onChange={(e) => setForm({ ...form, client_name: e.target.value })} style={{ ...input, flex: 1 }} />
               <input placeholder="Client email" type="email" value={form.client_email} onChange={(e) => setForm({ ...form, client_email: e.target.value })} style={{ ...input, flex: 1 }} />
@@ -295,18 +331,20 @@ function CompanyContracts(){
               <label style={lbl}>End <input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <label style={lbl}>Visits/week <input type="number" min="1" max="7" value={form.visits_per_week} onChange={(e) => setForm({ ...form, visits_per_week: e.target.value })} style={input} /></label>
+              <label style={lbl}>Visits/week <input type="number" min="1" max="7" step="1" value={form.visits_per_week} onChange={(e) => setForm({ ...form, visits_per_week: e.target.value })} style={input} /></label>
               <label style={lbl}>Price/visit ($) <input type="number" min="0" step="0.01" value={form.price_per_visit} onChange={(e) => setForm({ ...form, price_per_visit: e.target.value })} style={input} /></label>
             </div>
+            {form.visits_per_week && !/^[1-7](?:\.0+)?$/.test(form.visits_per_week) && <p role="alert">This contract format cannot store fractional weekly visits. Do not round biweekly or monthly service to fit.</p>}
             <div style={{ display: "flex", gap: 8 }}>
               <label style={lbl}>Extra clean ($) <input type="number" min="0" step="0.01" value={form.extra_clean_price} onChange={(e) => setForm({ ...form, extra_clean_price: e.target.value })} style={input} /></label>
               <label style={lbl}>Heavy clean ($) <input type="number" min="0" step="0.01" value={form.heavy_clean_price} onChange={(e) => setForm({ ...form, heavy_clean_price: e.target.value })} style={input} /></label>
               <label style={lbl}>Yearly increase % <input type="number" min="0" step="0.1" value={form.yearly_increase_pct} onChange={(e) => setForm({ ...form, yearly_increase_pct: e.target.value })} style={input} /></label>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={() => setPreview(buildContractText(formToContract()))} style={secondaryButton}>Preview terms</button>
-              <button type="submit" disabled={busy} style={button}>{busy ? "Saving…" : "Create contract"}</button>
+              <button type="button" disabled={bidRead !== "idle"} onClick={previewContract} style={secondaryButton}>Preview terms</button>
+              <button type="submit" disabled={busy || bidRead !== "idle"} style={button}>{busy ? "Saving…" : "Create contract"}</button>
             </div>
+            </fieldset>
           </form>
           {preview && (
             <pre style={{ whiteSpace: "pre-wrap", background: "#f7f7f8", borderRadius: 12, padding: 16, marginTop: 14, fontSize: "0.85rem" }}>{preview}</pre>

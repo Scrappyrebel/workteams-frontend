@@ -3,13 +3,15 @@
 import FieldPractice from "../../../../components/FieldPractice";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { getUser } from "../../../../lib/session";
 import { chicagoToday } from "../../../../lib/dates";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import SendToBooksButton from "../../../../components/SendToBooksButton";
+import {verifiedInvoiceDraft} from "../../../../lib/invoice-draft-validation.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -47,11 +49,18 @@ function csvCell(value) {
 }
 
 export default function InvoicesPage() {
+  const { company, member } = useCompany();
+  return <CompanyInvoices key={JSON.stringify([company?.id, member?.id, member?.role])} />;
+}
+
+function CompanyInvoices() {
   const { company, member, loading } = useCompany();
+  const request = useRef(0);
+  const creatingDraft = useRef(false);
   const router = useRouter();
   const [invoices, setInvoices] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [unavailable, setUnavailable] = useState(false);
+  const [readState, setReadState] = useState("loading");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -75,33 +84,48 @@ export default function InvoicesPage() {
   }, [company?.timezone]);
 
   async function load() {
-    const sb = supabase();
-    // Migration 061 creates the invoices table. Until the owner runs it,
-    // the query errors — show a calm "not switched on yet" state instead
-    // of breaking the page (the app must work before the migration).
-    const { data, error: invError } = await sb
-      .from("invoices")
-      .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid")
-      .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if (invError) {
-      setUnavailable(true);
-      return;
+    if (!company?.id || !isManager) return;
+    const current = ++request.current;
+    setReadState("loading");
+    try {
+      const sb = supabase();
+      const [rows, locs] = await Promise.all([
+        readCompleteRows(() => {
+          const query = sb
+            .from("invoices")
+            .select("id, invoice_number, location_id, client_name, issue_date, due_date, status, total, amount_paid", { count: "exact" })
+            .eq("company_id", company.id)
+            .order("created_at", { ascending: false }).order("id");
+          return { async range(start, end) {
+            const response = await query.range(start, end);
+            // Only an explicit missing-table response on the invoice query
+            // is a not-yet-installed state. Other errors must say retry.
+            if (start === 0 && ["42P01", "PGRST205"].includes(response.error?.code)) {
+              throw Object.assign(new Error("Invoice records not installed"), { invoiceSchemaMissing: true });
+            }
+            return response;
+          } };
+        }),
+        readCompleteRows(() => sb
+          .from("locations")
+          .select("id, name, client_name, client_phone", { count: "exact" })
+          .eq("company_id", company.id)
+          .order("name").order("id")),
+      ]);
+      if (current !== request.current) return;
+      setInvoices(rows);
+      setLocations(locs);
+      setReadState("ready");
+    } catch (error) {
+      if (current === request.current) setReadState(error?.invoiceSchemaMissing ? "unavailable" : "failed");
     }
-    setUnavailable(false);
-    setInvoices(data || []);
-    const { data: locs } = await sb
-      .from("locations")
-      .select("id, name, client_name, client_phone")
-      .eq("company_id", company.id)
-      .order("name");
-    setLocations(locs || []);
   }
 
   useEffect(() => {
     if (!loading && company && member && isManager) load();
+    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, member]);
+  }, [loading, company?.id, member?.id, isManager]);
 
   function pickLocation(locationId) {
     const loc = locations.find((l) => l.id === locationId);
@@ -115,40 +139,30 @@ export default function InvoicesPage() {
 
   async function createInvoice(e) {
     e.preventDefault();
+    if(creatingDraft.current||saving||readState!=="ready"||!isManager||!company?.id)return;
     setError("");
-    if (!form.client_name.trim()) {
-      setError("Give the invoice a client name (pick a location or type one).");
-      return;
-    }
-    const tax = form.tax_rate === "" ? 0 : Number(form.tax_rate);
-    if (Number.isNaN(tax) || tax < 0 || tax > 100) {
-      setError("Tax rate must be between 0 and 100 (percent).");
-      return;
-    }
+    let fields;
+    try{fields=verifiedInvoiceDraft(form,locations,chicagoToday(company?.timezone));}
+    catch(error){setError(error.message);return;}
+    const version=request.current;
+    creatingDraft.current=true;
     setSaving(true);
-    const user = await getUser();
-    const sb = supabase();
-    const { data, error: insError } = await sb
-      .from("invoices")
-      .insert({
-        company_id: company.id,
-        location_id: form.location_id || null,
-        client_name: form.client_name.trim(),
-        client_contact: form.client_contact.trim(),
-        issue_date: form.issue_date || chicagoToday(company?.timezone),
-        due_date: form.due_date || null,
-        tax_rate: tax,
-        notes: form.notes.trim(),
-        created_by: user?.id || null,
-      })
-      .select("id")
-      .single();
-    setSaving(false);
-    if (insError) {
-      setError("Could not create the invoice. " + (insError.message || ""));
-      return;
-    }
-    router.push(`/app/${company.id}/invoices/${data.id}`);
+    try{
+      const user=await getUser();
+      if(version!==request.current)return;
+      if(!user?.id){setError("Your session could not be verified. Sign in again before creating an invoice.");return;}
+      const {data,error:insError}=await supabase().from("invoices")
+        .insert({company_id:company.id,...fields,created_by:user.id})
+        .select("id,company_id,status").single();
+      if(version!==request.current)return;
+      if(insError||!data?.id||data.company_id!==company.id||data.status!=="draft"){
+        setError("The draft creation could not be confirmed. Check the invoice list before trying again; your entries are still here.");
+        return;
+      }
+      router.push(`/app/${company.id}/invoices/${data.id}`);
+    }catch{
+      if(version===request.current)setError("The draft creation could not be confirmed. Check the invoice list before trying again; your entries are still here.");
+    }finally{creatingDraft.current=false;setSaving(false);}
   }
 
   if (loading || !company) return <p>Loading…</p>;
@@ -279,15 +293,20 @@ export default function InvoicesPage() {
       <SendToBooksButton companyId={company.id} />
       <FieldPractice initial="invoice" />
 
-      {unavailable ? (
+      {readState !== "ready" ? (
         <section className="panel" style={{ padding: 20, margin: "16px 0" }}>
-          <p style={{ margin: 0 }}>
-            <strong>Invoicing isn't switched on yet.</strong>
-          </p>
-          <p style={{ color: "var(--muted)", marginBottom: 0 }}>
-            Invoicing turns on with the latest WorkTeams update. Until then, this page
-            stays empty — nothing else in the app is affected.
-          </p>
+          {readState === "loading" ? <p role="status">Loading invoices and locations…</p> : readState === "unavailable" ? (
+            <>
+              <p><strong>Invoicing isn’t switched on yet.</strong></p>
+              <p>Invoicing turns on with the latest WorkTeams update when its database setup is complete.</p>
+              <button type="button" onClick={load} style={button}>Retry</button>
+            </>
+          ) : (
+            <>
+              <p role="alert">Invoices or locations could not load. Totals and the invoice list are unavailable until the records can be verified.</p>
+              <button type="button" onClick={load} style={button}>Retry</button>
+            </>
+          )}
         </section>
       ) : (
         <>
@@ -371,7 +390,9 @@ export default function InvoicesPage() {
                   placeholder="Shown on the invoice record"
                 />
               </label>
-              {error && <p style={{ color: "#9b2d15", fontWeight: 700, margin: 0 }}>{error}</p>}
+              {error && <div role="alert"><p style={{ color: "#9b2d15", fontWeight: 700, margin: 0 }}>{error}</p>
+                {error.includes("could not be confirmed")&&<button type="button" onClick={load} style={button}>Refresh invoice list (keep entries)</button>}
+              </div>}
               <div>
                 <button type="submit" disabled={saving} style={button}>
                   {saving ? "Creating…" : "Create draft invoice"}

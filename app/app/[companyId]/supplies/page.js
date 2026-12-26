@@ -10,6 +10,8 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import { buildIdentityPayload, identityValuesEntered, isMissingIdentityColumnError, identityLineParts, supplyItemMatchesSearch } from "../../../../lib/supply-item-identity";
 
 import { readSupplyRows, missingSupplyReadColumn } from "../../../../lib/supply-register-read.mjs";
+import { restockPayload, sendRestockRequest } from "../../../../lib/validated-restock-request.mjs";
+import { supplyFormPayload } from "../../../../lib/validated-supply-form.mjs";
 
 const emptyForm = {
   name: "",
@@ -80,6 +82,7 @@ function CompanySupplies() {
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const supplySaveInFlight = useRef(false);
   const [editing, setEditing] = useState(null);
   // Inventory control (migration 078). Everything below is additive and
   // fail-soft: until 078 runs, the probes fail quietly and the page
@@ -113,6 +116,8 @@ function CompanySupplies() {
     if (scanStreamRef.current) scanStreamRef.current.getTracks().forEach((t) => t.stop());
   }, []);
   const [requestSaving, setRequestSaving] = useState(false);
+  const requestInFlight = useRef(false);
+  const requestScopeVersion = useRef(0);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "supplies", member?.role);
@@ -242,7 +247,7 @@ function CompanySupplies() {
       loadLocations();
       probeIdentity();
     }
-    return () => { readVersion.current++; inventoryVersion.current++; historyVersion.current++; locationVersion.current++; };
+    return () => { readVersion.current++; inventoryVersion.current++; historyVersion.current++; locationVersion.current++; requestScopeVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company?.id, member?.id, allowed]);
 
@@ -274,21 +279,20 @@ function CompanySupplies() {
   async function save(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "add a supply item")) return;
-    if (!form.name.trim()) {
-      alert("Name the supply.");
+    if (supplySaveInFlight.current) return;
+    if (!isManager || !allowed || !company?.id || !member?.id || readState !== "ready") {
+      alert("Inventory is not ready for changes. Refresh it first.");
       return;
     }
+    const original = editing ? items.find((i) => i.id === editing) : null;
+    const payload = supplyFormPayload(form,company.id,{editing,original,locations,locationsState});
+    if (!payload) {
+      alert("Check the supply name, stock quantity, reorder quantity, optional unit cost and stocked-at location. No changes were made.");
+      return;
+    }
+    supplySaveInFlight.current = true;
     setSaving(true);
-    const payload = {
-      company_id: company.id,
-      name: form.name.trim(),
-      category: form.category.trim() || null,
-      quantity_on_hand: parseFloat(form.quantity_on_hand) || 0,
-      unit: form.unit.trim() || "units",
-      reorder_level: parseFloat(form.reorder_level) || 0,
-      cost_per_unit: form.cost_per_unit === "" ? null : parseFloat(form.cost_per_unit),
-      notes: form.notes.trim() || null,
-    };
+    try {
     // Migration 087 identity fields, written tolerantly: the full
     // payload goes first. If those columns are not there yet, values a
     // manager entered are never silently dropped — the save stops and
@@ -299,7 +303,6 @@ function CompanySupplies() {
     const fullPayload = { ...payload, ...identity };
     let error;
     let savedId = editing;
-    const original = editing ? items.find((i) => i.id === editing) : null;
     async function writeItem(body) {
       if (editing) {
         const res = await supabase().from("supplies").update(body).eq("id", editing);
@@ -311,7 +314,6 @@ function CompanySupplies() {
     let writeRes = await writeItem(fullPayload);
     if (writeRes.error && isMissingIdentityColumnError(writeRes.error)) {
       if (entered) {
-        setSaving(false);
         alert(`"${form.name.trim()}" could not be saved yet: the vendor, SKU and stocked-at fields turn on with the latest WorkTeams update. Nothing was saved — try again once the update is in, or clear those three fields to save the item without them.`);
         return;
       }
@@ -319,7 +321,6 @@ function CompanySupplies() {
     }
     error = writeRes.error;
     savedId = writeRes.id || savedId;
-    setSaving(false);
     if (error) alert("Could not save: " + error.message);
     else {
       // Record the quantity side of the save in the movement history:
@@ -340,6 +341,12 @@ function CompanySupplies() {
       setChangeNote("");
       setJobReference("");
       load();
+    }
+    } catch {
+      alert("The supply change could not be confirmed. Your entries are kept. Refresh inventory and check the item before trying again.");
+    } finally {
+      supplySaveInFlight.current = false;
+      setSaving(false);
     }
   }
 
@@ -547,44 +554,33 @@ function CompanySupplies() {
   async function submitRequest(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "request a restock")) return;
+    if (requestInFlight.current) return;
+    if (!allowed || !company?.id || !member?.id || readState !== "ready" || !invReady || inventoryLoading) {
+      alert("Inventory is not ready. Refresh it before requesting a restock.");
+      return;
+    }
     const item = items.find((i) => i.id === requestForm.supplyId);
-    if (!item) {
-      alert("Pick the item you need.");
+    const payload = restockPayload(requestForm,item,company.id,member.id);
+    if (!payload) {
+      alert("Pick a current item, enter a valid positive quantity, and check the needed-by date and urgency.");
       return;
     }
-    const qty = parseFloat(requestForm.quantity) || 0;
-    if (qty <= 0) {
-      alert("Quantity must be at least 1.");
-      return;
-    }
+    const scope = requestScopeVersion.current;
+    requestInFlight.current = true;
     setRequestSaving(true);
-    const payload = {
-      company_id: company.id,
-      supply_id: item.id,
-      supply_name: item.name,
-      requested_by_member_id: member.id,
-      quantity: qty,
-      needed_by: requestForm.neededBy || null,
-      note: requestForm.note.trim() || null,
-      // Urgency level (Wendy, walkthrough 2026-11-19, #33; migration 099).
-      urgency: requestForm.urgency || "low",
-    };
-    let { error } = await supabase().from("supply_restock_requests").insert(payload);
-    let sentWithoutUrgency = false;
-    if (error && /urgency/.test(error.message || "")) {
-      // Migration 099 has not run yet on this database: send the
-      // request without the level rather than blocking the request,
-      // and say so — the level turns on with the latest update.
-      const { urgency: _omit, ...rest } = payload;
-      ({ error } = await supabase().from("supply_restock_requests").insert(rest));
-      sentWithoutUrgency = !error;
-    }
-    setRequestSaving(false);
-    if (error) alert("Could not send the request: " + error.message);
-    else {
-      if (sentWithoutUrgency) alert("Request sent. The urgency level turns on with the latest WorkTeams update.");
+    try {
+      const result=await sendRestockRequest(supabase(),payload);
+      if (scope !== requestScopeVersion.current) return;
+      if (!result.ok) {
+        alert(result.message);
+        return;
+      }
+      if (result.legacy) alert("Request sent. The urgency level turns on with the latest WorkTeams update.");
       setRequestForm({ supplyId: "", quantity: "1", neededBy: "", note: "", urgency: "low" });
       loadInventory();
+    } finally {
+      requestInFlight.current = false;
+      setRequestSaving(false);
     }
   }
 
@@ -1061,6 +1057,7 @@ function CompanySupplies() {
                 type="number"
                 min="0"
                 step="any"
+                required
                 value={form.quantity_on_hand}
                 onChange={(e) => setForm({ ...form, quantity_on_hand: e.target.value })}
                 style={{ ...input, marginTop: 6 }}
@@ -1072,6 +1069,7 @@ function CompanySupplies() {
                 type="number"
                 min="0"
                 step="any"
+                required
                 value={form.reorder_level}
                 onChange={(e) => setForm({ ...form, reorder_level: e.target.value })}
                 style={{ ...input, marginTop: 6 }}

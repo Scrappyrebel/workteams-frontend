@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { supabase } from "../../../../lib/supabase";
+import { readPrintableInvoice } from "../../../../lib/invoice-customer-read.mjs";
 
 // Printable invoice view — the "save as PDF" path is the browser's own
 // Print → Save as PDF. This page is a read-only rendering of the stored
@@ -35,52 +36,54 @@ function money(n) {
 
 export default function InvoicePrintPage() {
   const params = useParams();
-  const invoiceId = params.id;
-  const [state, setState] = useState("loading"); // loading | signin | missing | unavailable | ready
+  return <ScopedInvoicePrint key={params.id} invoiceId={params.id} />;
+}
+
+function ScopedInvoicePrint({ invoiceId }) {
+  const [state, setState] = useState("loading"); // loading | signin | missing | unavailable | failed | ready
   const [invoice, setInvoice] = useState(null);
   const [items, setItems] = useState([]);
   const [payments, setPayments] = useState([]);
   const [companyName, setCompanyName] = useState("");
   const printedRef = useRef(false);
+  const readVersion = useRef(0);
+
+  async function load() {
+    const current = ++readVersion.current;
+    setState("loading");
+    let result;
+    try {
+      result = await readPrintableInvoice(supabase(), invoiceId);
+    } catch {
+      result = { status: "failed" };
+    }
+    if (current !== readVersion.current) return;
+    if (result.status !== "ready") {
+      setInvoice(null);
+      setItems([]);
+      setPayments([]);
+      setCompanyName("");
+      setState(result.status);
+      return;
+    }
+    setInvoice(result.invoice);
+    setItems(result.items);
+    setPayments(result.payments);
+    setCompanyName(result.companyName);
+    setState("ready");
+  }
 
   useEffect(() => {
-    (async () => {
-      const sb = supabase();
-      const { data: { user } } = await sb.auth.getUser();
-      if (!user) {
-        setState("signin");
-        return;
-      }
-      const { data, error } = await sb
-        .from("invoices")
-        .select("*, locations(name, address)")
-        .eq("id", invoiceId)
-        .maybeSingle();
-      if (error) {
-        setState("unavailable");
-        return;
-      }
-      if (!data) {
-        setState("missing");
-        return;
-      }
-      setInvoice(data);
-      const [{ data: itemRows }, { data: payRows }, { data: comp }] = await Promise.all([
-        sb.from("invoice_line_items").select("*").eq("company_id", data.company_id).eq("invoice_id", invoiceId).order("sort_order").order("created_at"),
-        sb.from("invoice_payments").select("*").eq("company_id", data.company_id).eq("invoice_id", invoiceId).order("payment_date", { ascending: true }).order("created_at", { ascending: true }),
-        sb.from("companies").select("name").eq("id", data.company_id).maybeSingle(),
-      ]);
-      setItems(itemRows || []);
-      setPayments((payRows || []).filter((p) => !p.voided_at));
-      setCompanyName(comp?.name || "");
-      setState("ready");
-    })();
+    load();
+    return () => { readVersion.current++; };
   }, [invoiceId]);
 
   useEffect(() => {
     if (state === "ready" && !printedRef.current) {
-      printedRef.current = true;
-      const t = setTimeout(() => window.print(), 500);
+      const t = setTimeout(() => {
+        printedRef.current = true;
+        window.print();
+      }, 500);
       return () => clearTimeout(t);
     }
   }, [state]);
@@ -102,6 +105,16 @@ export default function InvoicePrintPage() {
       <div style={pageMsg}>
         <p><strong>Invoicing isn't switched on yet.</strong></p>
         <p>Invoicing turns on with the latest WorkTeams update.</p>
+      </div>
+    );
+  }
+
+  if (state === "failed") {
+    return (
+      <div style={pageMsg} role="alert">
+        <p><strong>The complete invoice could not be verified.</strong></p>
+        <p>Retry before printing or saving a customer copy.</p>
+        <button type="button" onClick={load} style={toolbarBtn}>Retry invoice load</button>
       </div>
     );
   }
