@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {draftBidFields,bidClassification,confirmedBidWrite} from "../lib/bid-write-receipt.mjs";
 import { validatedBidItem, validatedBidPricing, bidPricingPreview } from "../lib/bid-input-validation.mjs";
 const form={description:"Cleaning",quantity:"2.5",unit_price:"10.25"};
 const pricing={mode:"hourly",hours:"2.5",hourly_rate:"45.25",square_footage:"999",rate_per_sqft:"9"};
@@ -20,12 +21,16 @@ const sp=detail.slice(detail.indexOf("  async function savePricing("),detail.ind
 const ai=detail.slice(detail.indexOf("  async function addItem("),detail.indexOf("  async function removeItem("));
 const sv=list.slice(list.indexOf("  async function save(e)"),list.indexOf("  // Rate area for",list.indexOf("  async function save(e)")));
 async function run(src,name,over={}){
- const writes=[],alerts=[],saving=[];
- const sb={from(table){return {
-   async insert(row){writes.push({table,row});return {error:null}},
-   update(row){return {async eq(k,id){writes.push({table,row,id});return {error:null}}}}
+ const writes=[],alerts=[],saving=[],filters=[];
+ const sb={from(table){let row,op,where={};return {
+   insert(v){op="insert";row=v;return this},
+   update(v){op="update";row=v;return this},
+   eq(k,id){where[k]=id;return this},select(){return this},
+   async maybeSingle(){assert.equal(table,"bids");assert.deepEqual(where,{id:"fake",company_id:"company"});return {data:{id:"fake",company_id:"company",status:"draft"},error:null}},
+   async single(){writes.push(op==="update"?{table,row,id:where.id}:{table,row});if(op==="update")assert.deepEqual(where,{id:"fake",company_id:"company",status:"draft"});return {data:{id:op==="update"?"fake":"saved",...(table==="bids"&&op==="update"?{company_id:"company",status:"draft"}:{}),...row},error:null}}
  }}};
- const b={validatedBidPricing,validatedBidItem,form:{...form,client_name:"Fake",title:"Draft",pricing_mode:"hourly",client_email:"",location_id:"",valid_until:"",frequency:"weekly",job_type:"commercial",hours:"2",hourly_rate:"45"},pricing:{...pricing,client_email:"",frequency:"weekly",job_type:"commercial"},isDraft:true,bidId:"fake",company:{id:"company"},setSaving:v=>saving.push(v),alert:v=>alerts.push(v),supabase:()=>sb,load:()=>{},setForm:()=>{},emptyForm:{},...over};
+ const b={validatedBidPricing,validatedBidItem,draftBidFields,bidClassification,confirmedBidWrite,form:{...form,client_name:"Fake",title:"Draft",pricing_mode:"hourly",client_email:"",location_id:"",valid_until:"",frequency:"weekly",job_type:"commercial",hours:"2",hourly_rate:"45"},pricing:{...pricing,client_email:"",frequency:"weekly",job_type:"commercial"},isDraft:true,bidId:"fake",bid:{id:"fake",company_id:"company"},company:{id:"company"},isManager:true,allowed:true,listState:"ready",readState:{key:"key",status:"ready"},readKey:"key",draftPending:{current:false},version:{current:1},loadVersion:{current:1},locations:[],setSaving:v=>saving.push(v),alert:v=>alerts.push(v),supabase:()=>sb,load:()=>{},setForm:()=>{},setBid:()=>{},emptyForm:{},...over};
+ b.pricingNow={current:b.pricing};
  await new Function(...Object.keys(b),src+"\nreturn "+name+";")(...Object.values(b))({preventDefault(){}});return{writes,alerts,saving};
 }
 test("actual draft pricing rejects negative before update",async()=>{const r=await run(sp,"savePricing",{pricing:{...pricing,hours:"-1"}});assert.deepEqual(r.writes,[]);assert.equal(r.alerts.length,1);assert.deepEqual(r.saving,[])});

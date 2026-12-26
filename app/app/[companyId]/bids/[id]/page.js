@@ -10,6 +10,7 @@ import RateLookup from "../../../../../components/RateLookup";
 import RateGuidance from "../../../../../components/RateGuidance";
 import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
 import { validatedBidPricing, validatedBidItem } from "../../../../../lib/bid-input-validation.mjs";
+import {bidClassification,confirmedBidWrite} from "../../../../../lib/bid-write-receipt.mjs";
 
 const STATUS_LABELS = {
   draft: "Draft",
@@ -59,6 +60,8 @@ export default function BidDetailPage() {
   const [walkthroughs, setWalkthroughs] = useState([]);
   const [rateAreaName, setRateAreaName] = useState("");
   const [saving, setSaving] = useState(false);
+  const draftPending=useRef(false),pricingNow=useRef(pricing);
+  pricingNow.current=pricing;
   const loadVersion = useRef(0);
   const readKey = JSON.stringify([company?.id, bidId]);
   const [readState, setReadState] = useState({ key: "", status: "loading" });
@@ -180,37 +183,64 @@ export default function BidDetailPage() {
 
   async function savePricing() {
     if (!isDraft) return;
-    let values;
-    try { values = validatedBidPricing(pricing); }
+    if(draftPending.current||!isManager||!allowed||readState.key!==readKey||readState.status!=="ready"||bid?.id!==bidId||bid?.company_id!==company?.id)return;
+    const snapshot=pricing;let values,classification;
+    try { values = validatedBidPricing(pricing);classification=bidClassification(snapshot); }
     catch (error) { alert(error.message); return; }
-    setSaving(true);
-    const { error } = await supabase().from("bids").update({
-      ...values,
-      frequency: pricing.frequency || null,
-      job_type: pricing.job_type || "commercial",
-      client_email: pricing.client_email.trim() || null,
-    }).eq("id", bidId);
-    setSaving(false);
-    if (error) alert("Could not save pricing: " + error.message);
-    else load();
+    const patch={...values,...classification};
+    const generation=loadVersion.current;let reload=false;
+    draftPending.current=true;setSaving(true);
+    try{
+      const {data:saved,error}=await supabase().from("bids").update(patch).eq("id",bidId).eq("company_id",company.id).eq("status","draft")
+        .select("id,company_id,status,pricing_mode,hours,hourly_rate,square_footage,rate_per_sqft,frequency,job_type,client_email").single();
+      if(generation!==loadVersion.current)return;
+      if(error||!confirmedBidWrite(saved,{...patch,company_id:company.id,status:"draft"},bidId)){
+        alert("Pricing save could not be confirmed. Check this draft before retrying.");return;
+      }
+      if(pricingNow.current!==snapshot){
+        setBid(prev=>prev?.id===bidId?{...prev,...patch}:prev);
+        alert("Pricing saved. Your newer unsaved edits are still in the editor.");
+      }else reload=true;
+    }catch{
+      if(generation===loadVersion.current)alert("Pricing save could not be confirmed. Check this draft before retrying.");
+    }finally{
+      draftPending.current=false;
+      setSaving(false);if(generation===loadVersion.current&&reload)load();
+    }
   }
 
   async function addItem(e) {
     e.preventDefault();
     if (!isDraft) return; // Sent/accepted/declined bids are locked — see the Line items section.
-    let values;
+    if(draftPending.current||!isManager||!allowed||readState.key!==readKey||readState.status!=="ready"||bid?.id!==bidId||bid?.company_id!==company?.id)return;
+    const snapshot=form,priceSnapshot=pricing;let values;
     try { values = validatedBidItem(form); }
     catch (error) { alert(error.message); return; }
-    setSaving(true);
-    const { error } = await supabase().from("bid_items").insert({
-      bid_id: bidId,
-      ...values,
-    });
-    setSaving(false);
-    if (error) alert("Could not add item: " + error.message);
-    else {
-      setForm({ description: "", quantity: "1", unit_price: "" });
-      load();
+    const generation=loadVersion.current;let reload=false;
+    draftPending.current=true;setSaving(true);
+    try{
+      // Recheck the draft before inserting any line. The existing database
+      // policy remains authoritative; a concurrent finalization needs its own
+      // transactional invariant beyond this client-side preflight.
+      const parent=await supabase().from("bids").select("id,company_id,status").eq("id",bidId).eq("company_id",company.id).maybeSingle();
+      if(generation!==loadVersion.current)return;
+      if(parent.error||parent.data?.id!==bidId||parent.data?.company_id!==company.id||parent.data?.status!=="draft"){
+        alert("This bid is not a verified draft. Reload before adding a line.");return;
+      }
+      const payload={bid_id:bidId,...values};
+      const {data:saved,error}=await supabase().from("bid_items").insert(payload)
+        .select("id,bid_id,description,quantity,unit_price").single();
+      if(generation!==loadVersion.current)return;
+      if(error||!confirmedBidWrite(saved,payload)){alert("Line save could not be confirmed. Check saved lines before retrying.");return;}
+      setForm(current=>current===snapshot?{description:"",quantity:"1",unit_price:""}:current);
+      // Do not clear newer pricing inputs when refreshing the list.
+      if(pricingNow.current!==priceSnapshot){alert("Line saved. Refresh after saving or discarding your newer pricing edits.");}
+      else reload=true;
+    }catch{
+      if(generation===loadVersion.current)alert("Line save could not be confirmed. Check saved lines before retrying.");
+    }finally{
+      draftPending.current=false;
+      setSaving(false);if(generation===loadVersion.current&&reload)load();
     }
   }
 

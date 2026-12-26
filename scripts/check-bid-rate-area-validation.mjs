@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {confirmedBidWrite} from "../lib/bid-write-receipt.mjs";
 import { validatedRateAreaRates } from "../lib/bid-input-validation.mjs";
 const page=fs.readFileSync("app/app/[companyId]/bids/page.js","utf8");
 const handler=page.slice(page.indexOf("  async function saveRateArea(e)"),page.indexOf("  function startEditRa(r)"));
@@ -8,9 +9,9 @@ const form={name:" Fake ",rate_per_sqft:"0.125",rate_per_hour:"45.25",notes:" no
 async function run(raForm=form,opts={}){
  const writes=[],alerts=[],saving=[],resets=[];
  let loads=0;
- function result(){if(opts.thrown)throw Error("network");if(opts.missing)return undefined;if(opts.ambiguous)return {};return {error:opts.error?{message:"save failed"}:null}}
- const sb={from(table){return {async insert(row){writes.push({table,row});return result()},update(row){return {async eq(k,id){writes.push({table,row,k,id});return result()}}}}}};
- const bindings={raForm,editingRa:opts.editingRa??null,company:{id:"fake"},validatedRateAreaRates,supabase:()=>sb,setRaSaving:v=>saving.push(v),alert:v=>alerts.push(v),setRaForm:v=>resets.push(v),setEditingRa:v=>resets.push(v),load:()=>loads++};
+ function result(row,id){if(opts.thrown)throw Error("network");if(opts.missing)return undefined;if(opts.ambiguous)return {};return {data:opts.error?null:{...row,id:id||"saved"},error:opts.error?{message:"save failed"}:null}}
+ const sb={from(table){let row,op,where={};return {insert(v){row=v;op="insert";return this},update(v){row=v;op="update";return this},eq(k,id){where[k]=id;return this},select(){return this},async single(){if(op==="update"){assert.deepEqual(where,{id:"existing",company_id:"fake"});writes.push({table,row,k:"id",id:where.id})}else writes.push({table,row});return result(row,where.id)}}}};
+ const bindings={raForm,editingRa:opts.editingRa??null,rateAreas:[{id:"existing"}],company:{id:"fake"},validatedRateAreaRates,confirmedBidWrite,ratePending:{current:false},rateNow:{current:raForm},isManager:true,allowed:true,listState:"ready",version:{current:1},supabase:()=>sb,setRaSaving:v=>saving.push(v),alert:v=>alerts.push(v),setRaForm:v=>resets.push(typeof v==="function"?v(raForm):v),setEditingRa:v=>resets.push(typeof v==="function"?v(opts.editingRa??null):v),load:()=>loads++};
  await new Function(...Object.keys(bindings),handler+"\nreturn saveRateArea;")(...Object.values(bindings))({preventDefault(){}});
  return {writes,alerts,saving,resets,loads};
 }

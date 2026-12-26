@@ -11,6 +11,7 @@ import RateGuidance from "../../../../components/RateGuidance";
 import { chicagoToday } from "../../../../lib/dates";
 import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
 import { validatedBidPricing, bidPricingPreview, validatedRateAreaRates } from "../../../../lib/bid-input-validation.mjs";
+import {draftBidFields,confirmedBidWrite} from "../../../../lib/bid-write-receipt.mjs";
 import {
   bidAgeDays,
   bidHasNoLineItems,
@@ -89,11 +90,13 @@ function CompanyBids(){
   const [newLocBusy, setNewLocBusy] = useState(false);
   const [newLocError, setNewLocError] = useState("");
   const [saving, setSaving] = useState(false);
+  const draftPending=useRef(false),ratePending=useRef(false);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("newest");
   const [rateAreas, setRateAreas] = useState([]);
   const [raForm, setRaForm] = useState({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
+  const rateNow=useRef(raForm);rateNow.current=raForm;
   const [editingRa, setEditingRa] = useState(null);
   const [raSaving, setRaSaving] = useState(false);
 
@@ -149,8 +152,9 @@ function CompanyBids(){
 
   useEffect(() => {
     if (!loading && company && allowed && isManager) load();
+    return ()=>{version.current++;};
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed, isManager]);
 
   // Bid fix (Wendy, walkthrough 2026-11-19, #14): the same wall as
   // Walkthroughs — the location picker only listed locations that
@@ -183,37 +187,34 @@ function CompanyBids(){
 
   async function save(e) {
     e.preventDefault();
-    if (!form.client_name.trim() || !form.title.trim()) {
-      alert("Client name and title are required.");
-      return;
-    }
-    const pm = form.pricing_mode;
-    let values;
-    try { values = validatedBidPricing({ ...form, mode: pm }); }
+    if(draftPending.current||!isManager||!allowed||listState!=="ready"||!company?.id)return;
+    const snapshot=form,pm=snapshot.pricing_mode;
+    let fields,values;
+    try { values = validatedBidPricing({ ...form, mode: pm });fields=draftBidFields(snapshot,locations); }
     catch (error) { alert(error.message); return; }
-    setSaving(true);
-    const { error } = await supabase().from("bids").insert({
+    const payload={
       company_id: company.id,
-      client_name: form.client_name.trim(),
-      client_email: form.client_email.trim() || null,
-      title: form.title.trim(),
-      description: form.description.trim() || null,
-      location_id: form.location_id || null,
-      valid_until: form.valid_until || null,
+      ...fields,
       status: "draft",
       pricing_mode: pm,
       hours: values.hours,
       hourly_rate: values.hourly_rate,
       square_footage: values.square_footage,
       rate_per_sqft: values.rate_per_sqft,
-      frequency: form.frequency || null,
-      job_type: form.job_type || "commercial",
-    });
-    setSaving(false);
-    if (error) alert("Could not save bid: " + error.message);
-    else {
-      setForm(emptyForm);
-      load();
+    };
+    const generation=version.current;let reload=false;
+    draftPending.current=true;setSaving(true);
+    try{
+      const {data:saved,error}=await supabase().from("bids").insert(payload)
+        .select("id,company_id,client_name,client_email,title,description,location_id,valid_until,status,pricing_mode,hours,hourly_rate,square_footage,rate_per_sqft,frequency,job_type").single();
+      if(generation!==version.current)return;
+      if(error||!confirmedBidWrite(saved,payload)){alert("Bid save could not be confirmed. Check the saved bids before retrying.");return;}
+      setForm(current=>current===snapshot?emptyForm:current);reload=true;
+    }catch{
+      if(generation===version.current)alert("Bid save could not be confirmed. Check the saved bids before retrying.");
+    }finally{
+      draftPending.current=false;
+      setSaving(false);if(generation===version.current&&reload)load();
     }
   }
 
@@ -253,10 +254,12 @@ function CompanyBids(){
 
   async function saveRateArea(e) {
     e.preventDefault();
+    if(ratePending.current||!isManager||!allowed||listState!=="ready"||!company?.id)return;
     if (!raForm.name.trim()) {
       alert("Give the rate area a name (e.g. Riverside Heights).");
       return;
     }
+    if(editingRa&&!rateAreas.some(r=>r.id===editingRa)){alert("Reload the rate areas before editing.");return;}
     let rates;
     try {
       rates = validatedRateAreaRates(raForm);
@@ -264,7 +267,8 @@ function CompanyBids(){
       alert(error.message);
       return;
     }
-    setRaSaving(true);
+    const snapshot=raForm,editing=editingRa,generation=version.current;
+    let reload=false;ratePending.current=true;setRaSaving(true);
     const payload = {
       company_id: company.id,
       name: raForm.name.trim(),
@@ -276,26 +280,32 @@ function CompanyBids(){
       const sb = supabase();
       let result;
       if (editingRa) {
-        result = await sb.from("rate_areas").update(payload).eq("id", editingRa);
+        result = await sb.from("rate_areas").update(payload).eq("id", editingRa).eq("company_id",company.id)
+          .select("id,company_id,name,rate_per_sqft,rate_per_hour,notes").single();
       } else {
-        result = await sb.from("rate_areas").insert(payload);
+        result = await sb.from("rate_areas").insert(payload)
+          .select("id,company_id,name,rate_per_sqft,rate_per_hour,notes").single();
       }
-      if (!result || result.error !== null) {
-        alert("Could not save rate area: " + (result?.error?.message || "No confirmation received. Check your rate areas before retrying."));
+      if(generation!==version.current)return;
+      if (!result || result.error !== null || !confirmedBidWrite(result.data,payload,editing)) {
+        alert("Could not confirm rate area save. Check your rate areas before retrying.");
         return;
       }
+      if(rateNow.current===snapshot){
+        setRaForm(current=>current===snapshot?{name:"",rate_per_sqft:"",rate_per_hour:"",notes:""}:current);
+        setEditingRa(current=>current===editing?null:current);
+      }else alert("Rate area saved. Your newer edits remain in the form.");
+      reload=true;
     } catch (error) {
-      alert("Could not confirm rate area save. Check your rate areas before retrying.");
-      return;
+      if(generation===version.current)alert("Could not confirm rate area save. Check your rate areas before retrying.");
     } finally {
-      setRaSaving(false);
+      ratePending.current=false;
+      setRaSaving(false);if(generation===version.current&&reload)load();
     }
-    setRaForm({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
-    setEditingRa(null);
-    load();
   }
 
   function startEditRa(r) {
+    if(ratePending.current)return;
     setEditingRa(r.id);
     setRaForm({
       name: r.name || "",
