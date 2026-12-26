@@ -9,6 +9,7 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import { resolveEntryPayRate, MEMBER_PAY_RATE_COLUMNS } from "../../../../lib/pay-rate";
 import { chicagoToday, chicagoDaysAgo } from "../../../../lib/dates";
 import { readProfitabilityRows, readProfitabilityEntries, numericIfPresent } from "../../../../lib/profitability-complete-read.mjs";
+import { verifiedProfitabilityEntry } from "../../../../lib/profitability-entry-validation.mjs";
 
 const RANGES = [
   { key: "30", label: "Last 30 days", days: 30 },
@@ -49,6 +50,7 @@ function CompanyProfitability() {
   const [revForm, setRevForm] = useState(() => emptyEntry());
   const [expForm, setExpForm] = useState(() => emptyEntry());
   const [saving, setSaving] = useState(false);
+  const entryWrite=useRef(false);
   // Manual entry lists (migration 066 adds actor/void columns; until it
   // runs, auditReady stays false and the page keeps its pre-066 behavior:
   // entries still list and edit, void controls stay hidden).
@@ -299,57 +301,54 @@ function CompanyProfitability() {
   }, [loading, checking, company?.id, member?.id, allowed, isManager, clockedIn, range, company?.timezone]);
 
   async function saveEntry(kind, form, reset) {
-    if (!form.location_id || !form.amount) {
-      alert("Pick a location and enter an amount.");
-      return;
-    }
+    if(entryWrite.current||busy||readState.key!==readKey||readState.status!=="ready"||!["rev","exp"].includes(kind))return;
+    let fields;
+    try { fields=verifiedProfitabilityEntry(form,locations,{requireLocation:true}); }
+    catch(err){ alert(err.message); return; }
+    entryWrite.current=true;
     setSaving(true);
-    const table = kind === "rev" ? "revenue_entries" : "expense_entries";
-    const row = {
-      company_id: company.id,
-      location_id: form.location_id,
-      amount: parseFloat(form.amount) || 0,
-      description: form.description.trim() || null,
-      entry_date: form.entry_date,
-    };
-    // created_by exists only after migration 066; stamp it when present.
-    if (auditReady) row.created_by = member.user_id;
-    const { error } = await supabase().from(table).insert(row);
-    setSaving(false);
-    if (error) alert("Could not save: " + error.message);
-    else {
-      reset(() => emptyEntry(company?.timezone));
+    try{
+      const table=kind==="rev"?"revenue_entries":"expense_entries";
+      const row={company_id:company.id,...fields};
+      // created_by exists only after migration 066; stamp it when present.
+      if(auditReady)row.created_by=member.user_id;
+      const {data,error}=await supabase().from(table).insert(row).select("id,company_id").maybeSingle();
+      if(error||!data?.id||data.company_id!==company.id)throw Error(error?.message||"Saved entry could not be verified.");
+      reset(()=>emptyEntry(company?.timezone));
       compute();
+    }catch(err){
+      alert("Could not confirm the entry was saved. Check the existing entries before retrying: "+(err?.message||"Read unavailable"));
+    }finally{
+      entryWrite.current=false;
+      setSaving(false);
     }
   }
 
   async function saveEdit() {
-    if (!editing) return;
-    const amount = parseFloat(editing.amount);
-    if (!editing.entry_date || Number.isNaN(amount) || amount < 0) {
-      alert("Enter an amount of 0 or more and a date.");
-      return;
-    }
+    if(!editing||entryWrite.current||busy||saving||readState.key!==readKey||readState.status!=="ready"||!["rev","exp"].includes(editing.kind))return;
+    const list=editing.kind==="rev"?revEntries:expEntries;
+    if(!list.some(row=>row.id===editing.id&&!row.voided_at)){alert("This entry is not available for correction.");return;}
+    let patch;
+    try { patch=verifiedProfitabilityEntry(editing,locations); }
+    catch(err){alert(err.message);return;}
+    entryWrite.current=true;
     setBusy(true);
-    const table = editing.kind === "rev" ? "revenue_entries" : "expense_entries";
-    const patch = {
-      location_id: editing.location_id || null,
-      amount,
-      description: editing.description.trim() || null,
-      entry_date: editing.entry_date,
-    };
-    if (auditReady) {
-      patch.updated_at = new Date().toISOString();
-      patch.updated_by = member.user_id;
-    }
-    const { error } = await supabase().from(table).update(patch)
-      .eq("id", editing.id)
-      .eq("company_id", company.id);
-    setBusy(false);
-    if (error) alert("Could not save the correction: " + error.message);
-    else {
+    try{
+      const table=editing.kind==="rev"?"revenue_entries":"expense_entries";
+      if(auditReady){
+        patch.updated_at=new Date().toISOString();
+        patch.updated_by=member.user_id;
+      }
+      const {data,error}=await supabase().from(table).update(patch)
+        .eq("id",editing.id).eq("company_id",company.id).select("id,company_id").maybeSingle();
+      if(error||data?.id!==editing.id||data.company_id!==company.id)throw Error(error?.message||"Correction could not be verified.");
       setEditing(null);
       compute();
+    }catch(err){
+      alert("Could not confirm the correction. Check the existing entry before retrying: "+(err?.message||"Read unavailable"));
+    }finally{
+      entryWrite.current=false;
+      setBusy(false);
     }
   }
 
@@ -500,6 +499,7 @@ function CompanyProfitability() {
         {RANGES.map((r) => (
           <button
             key={r.key}
+            disabled={busy || saving}
             onClick={() => setRange(r.key)}
             style={{
               ...chip,
@@ -681,7 +681,7 @@ function CompanyProfitability() {
                 <p style={{ color: "#b3261e", fontSize: "0.9rem" }}>{voiding.error}</p>
               )}
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                <button onClick={confirmVoid} disabled={busy} style={button}>
+                <button onClick={confirmVoid} disabled={busy || saving} style={button}>
                   {busy ? "Voiding…" : "Void this entry"}
                 </button>
                 <button onClick={() => setVoiding(null)} disabled={busy} style={smallButton}>
