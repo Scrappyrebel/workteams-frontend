@@ -76,6 +76,7 @@ function InspectionWorkspace({ company, member, loading }) {
   const [tplLocationId, setTplLocationId] = useState("");
   const [tplItemsText, setTplItemsText] = useState("");
   const [tplSaving, setTplSaving] = useState(false);
+  const templateSave = useRef(false);
   const [tplError, setTplError] = useState("");
   // Stored per-item results (migration 076), counted per inspection
   // for the list: { [inspectionId]: { resulted, issues } }.
@@ -184,23 +185,39 @@ function InspectionWorkspace({ company, member, loading }) {
 
   async function addTemplate(e) {
     e.preventDefault();
+    if (templateSave.current) return;
+    if (loading || !allowed || !canInspect || activeId || saving || historyStatus !== "ready" ||
+        templateStatus !== "ready" || !templatesAvailable || !member?.id) {
+      setTplError("Checklist templates are not ready. Reopen or reload inspections before saving.");
+      return;
+    }
+    const generation = request.current;
+    templateSave.current = true;
     setTplError("");
     setTplSaving(true);
-    const result = await saveChecklistTemplate(supabase(), {
-      companyId: company.id,
-      name: tplName,
-      siteType: tplSiteType,
-      locationId: tplLocationId,
-      itemsText: tplItemsText,
-      createdBy: member?.id || null,
-    });
-    setTplSaving(false);
-    if (result.error) { setTplError(result.error); return; }
-    setTemplates([...templates, result.template]);
-    setTplName("");
-    setTplSiteType("");
-    setTplLocationId("");
-    setTplItemsText("");
+    try {
+      const result = await saveChecklistTemplate(supabase(), {
+        companyId: company.id,
+        name: tplName,
+        siteType: tplSiteType,
+        locationId: tplLocationId,
+        itemsText: tplItemsText,
+        createdBy: member.id,
+        locations,
+      });
+      if (generation !== request.current) return;
+      if (result.error) { setTplError(result.error); return; }
+      setTemplates(previous => previous.some(t => t.id === result.template.id) ? previous : [...previous, result.template]);
+      setTplName("");
+      setTplSiteType("");
+      setTplLocationId("");
+      setTplItemsText("");
+    } catch {
+      if (generation === request.current) setTplError("Could not confirm that the template saved. Check the saved templates before trying again.");
+    } finally {
+      templateSave.current = false;
+      setTplSaving(false);
+    }
   }
 
   async function removeTemplate(t) {
@@ -431,7 +448,7 @@ function InspectionWorkspace({ company, member, loading }) {
                 scores, notes and photos work the same.
               </p>
             )}
-            <button onClick={startInspection} disabled={saving} style={button}>
+            <button onClick={startInspection} disabled={saving || tplSaving} style={button}>
               {saving ? "Starting…" : "Start inspection →"}
             </button>
           </div>
@@ -468,21 +485,21 @@ function InspectionWorkspace({ company, member, loading }) {
                   </p>
                   <p style={{ fontSize: "0.88rem", color: "var(--muted)", margin: 0 }}>{t.items.join(" · ")}</p>
                   {isManager && (
-                    <button type="button" onClick={() => removeTemplate(t)} style={{ ...smallGhost, marginTop: 8 }}>Delete template</button>
+                    <button type="button" onClick={() => removeTemplate(t)} disabled={tplSaving} style={{ ...smallGhost, marginTop: 8 }}>Delete template</button>
                   )}
                 </div>
               ))}
               <form onSubmit={addTemplate} style={{ display: "grid", gap: 10, marginTop: 14, padding: 14, background: "var(--bg-soft)", borderRadius: 12 }}>
                 <h4 style={{ margin: 0 }}>Add a checklist template</h4>
-                <input value={tplName} onChange={(e) => setTplName(e.target.value)}
+                <input value={tplName} disabled={tplSaving} onChange={(e) => setTplName(e.target.value)}
                   placeholder="Template name — e.g. Medical office" style={input} required />
-                <input value={tplSiteType} onChange={(e) => setTplSiteType(e.target.value)}
+                <input value={tplSiteType} disabled={tplSaving} onChange={(e) => setTplSiteType(e.target.value)}
                   placeholder="Kind of site (optional) — e.g. Medical, Bank, Warehouse…" style={input} />
-                <select value={tplLocationId} onChange={(e) => setTplLocationId(e.target.value)} style={input}>
+                <select value={tplLocationId} disabled={tplSaving} onChange={(e) => setTplLocationId(e.target.value)} style={input}>
                   <option value="">For any location</option>
                   {locations.map((l) => <option key={l.id} value={l.id}>For {l.name} only</option>)}
                 </select>
-                <textarea value={tplItemsText} onChange={(e) => setTplItemsText(e.target.value)}
+                <textarea value={tplItemsText} disabled={tplSaving} onChange={(e) => setTplItemsText(e.target.value)}
                   placeholder={"Checklist items — one per line, e.g.\nExam rooms — surfaces disinfected\nWaiting room — chairs and tables wiped"} rows={5} style={{ ...input, resize: "vertical" }} required />
                 {tplError && <p style={{ fontSize: "0.88rem", color: "#b3261e", margin: 0 }}>{tplError}</p>}
                 <button type="submit" disabled={tplSaving} style={secondaryBtn}>
