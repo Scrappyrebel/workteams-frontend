@@ -12,6 +12,7 @@ import InspectionChecklistDetails from "../../../../../components/InspectionChec
 import { buildItemResultRows, saveItemResults, loadItemResultsBySection, ITEM_OUTCOME_LABELS } from "../../../../../lib/inspection-item-results";
 
 import { readInspectionRelatedRows, readInspectionNames } from "../../../../../lib/inspection-related-read.mjs";
+import { validateWorkOrderCreate } from "../../../../../lib/work-order-write.mjs";
 
 const SCORE_LABELS = { 1: "1 — Poor", 2: "2 — Fair", 3: "3 — Good", 4: "4 — Very good", 5: "5 — Excellent" };
 const CHECKLIST = [
@@ -58,6 +59,7 @@ function InspectionDetail() {
   const [woAssignedTo, setWoAssignedTo] = useState("");
   const [woDueDate, setWoDueDate] = useState("");
   const [woBusy, setWoBusy] = useState(false);
+  const followUpPending=useRef(false);
   const [woError, setWoError] = useState("");
   const [woCreatedId, setWoCreatedId] = useState(null);
   const [woFormReady, setWoFormReady] = useState(false);
@@ -186,6 +188,7 @@ function InspectionDetail() {
 
   useEffect(() => {
     if (!loading && company) load();
+    return () => { relatedRequest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company]);
 
@@ -247,39 +250,59 @@ function InspectionDetail() {
   // manager step on the work order itself, exactly as today.
   async function createFollowUpWorkOrder(e) {
     e.preventDefault();
-    if (!isManager || relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" ||
+    if (followUpPending.current || woCreatedId || !isManager || !allowed || loading || !company ||
+        inspection?.id !== inspectionId || inspection.company_id !== company.id ||
+        relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" ||
         (woAssignedTo && !teamMembers.some(m => m.id === woAssignedTo))) return;
     if (!requireClockedIn(clockedIn, "create a follow-up work order")) return;
     if (!woTitle.trim()) { setWoError("Give the follow-up work order a title."); return; }
+    // Keep the existing inspection record marker when a manager edits the free text.
+    const marker = `Inspection record: ${inspectionId}`;
+    const description = woDescription.trim().split("\n").some(line => line.trim() === marker)
+      ? woDescription.trim() : [woDescription.trim(),marker].filter(Boolean).join("\n");
+    const valid=validateWorkOrderCreate({
+      title:woTitle, description, location_id: inspection.location_id || null,
+      priority:woPriority, assigned_to:woAssignedTo, due_date:woDueDate, agreed_price:""
+    },company.id,inspection.location_id?[{id:inspection.location_id}]:[],teamMembers);
+    if(!valid){setWoError("Check the title, description, date, priority and assigned person.");return;}
+    // This follow-up never sets a price. Preserve its established insert shape.
+    const {agreed_price,...fields}=valid;
+    const payload={...fields,source: "inspection",status: "open"};
+    const request=relatedRequest.current;
+    const current=()=>relatedRequest.current===request;
+    followUpPending.current=true;
     setWoBusy(true);
     setWoError("");
-    const { data: created, error } = await supabase().from("work_orders").insert({
-      company_id: company.id,
-      location_id: inspection.location_id || null,
-      title: woTitle.trim(),
-      description: woDescription.trim() || null,
-      priority: woPriority,
-      assigned_to: woAssignedTo || null,
-      due_date: woDueDate || null,
-      source: "inspection",
-      status: "open",
-    }).select("id").single();
-    setWoBusy(false);
-    if (error) { setWoError("Could not create the follow-up work order: " + error.message); return; }
-    // Notify the assignee (best effort — the same call the Work
-    // Orders page makes after creating an assigned order).
-    if (created?.id && woAssignedTo) {
-      try {
-        const { data: { session } } = await supabase().auth.getSession();
-        await fetch("/api/work-orders/notify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-          body: JSON.stringify({ work_order_id: created.id, event: "assigned" }),
-        });
-      } catch {}
+    setWoCreatedId(null);
+    try{
+      const { data: created, error } = await supabase().from("work_orders").insert(payload)
+        .select("id,company_id,location_id,title,description,priority,assigned_to,due_date,source,status").single();
+      if(!current())return;
+      if(error || typeof created?.id!=="string" || !created.id ||
+          Object.entries(payload).some(([key,value])=>created[key]!==value)){
+        throw Error("The follow-up save could not be confirmed. Check the order list before trying again.");
+      }
+      // Existing assignee notification, only after the matching save is confirmed.
+      if (created.assigned_to) {
+        try {
+          const { data: { session } } = await supabase().auth.getSession();
+          if(current()) await fetch("/api/work-orders/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+            body: JSON.stringify({ work_order_id: created.id, event: "assigned" }),
+          });
+        } catch {}
+      }
+      if(current()){setWoCreatedId(created.id);load();}
+    }catch(error){
+      if(current()) {
+        setRelatedStatus(previous=>({...previous,orders:"error"}));
+        setWoError(error?.message || "The follow-up save could not be confirmed. Check the order list before trying again.");
+      }
+    }finally{
+      followUpPending.current=false;
+      setWoBusy(false);
     }
-    setWoCreatedId(created?.id || null);
-    load();
   }
 
   async function updatePortalPublication(publish) {
@@ -533,7 +556,8 @@ function InspectionDetail() {
           {woCreatedId && (
             <p style={{ color: "#1e8e4d", fontWeight: 700 }}>
               Follow-up work order created.{" "}
-              <Link href={`/app/${company.id}/work-orders/${woCreatedId}`} style={{ color: "var(--brand-deep)" }}>Open it →</Link>
+              <Link href={`/app/${company.id}/work-orders/${woCreatedId}`} style={{ color: "var(--brand-deep)" }}>Open it →</Link>{" "}
+              <button type="button" onClick={()=>setWoCreatedId(null)} style={button}>Create another follow-up</button>
             </p>
           )}
           {isManager && relatedStatus.members === "error" && <p role="alert">The assignment list could not be verified. <button onClick={() => loadRelated(inspection)} style={button}>Retry related records</button></p>}
@@ -561,7 +585,7 @@ function InspectionDetail() {
                   <input type="date" value={woDueDate} onChange={(e) => setWoDueDate(e.target.value)} style={{ ...input, marginTop: 6 }} />
                 </label>
               </div>
-              <button type="submit" disabled={woBusy || relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" || (woAssignedTo && !teamMembers.some(m => m.id === woAssignedTo))} style={button}>
+              <button type="submit" disabled={woBusy || !!woCreatedId || relatedStatus.orders !== "ready" || relatedStatus.members !== "ready" || (woAssignedTo && !teamMembers.some(m => m.id === woAssignedTo))} style={button}>
                 {woBusy ? "Creating…" : "Create follow-up work order"}
               </button>
               <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: 0 }}>
