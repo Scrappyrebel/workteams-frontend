@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useCompany } from "../../../../lib/company-context";
-import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, janitorialAccountReview, janitorialCrewCapacity, janitorialEstimate, janitorialPeriodicServicePlan, janitorialProductionPlan, janitorialSupplyPlan } from "../../../../lib/janitorial-operations.mjs";
+import { JANITORIAL_LAUNCH_CHECKLIST, JANITORIAL_SCOPE_LIBRARY, JANITORIAL_SITE_TYPES, JANITORIAL_WORKFLOWS, validatedJanitorialPlan } from "../../../../lib/janitorial-operations.mjs";
 
-const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value || 0);
+const money = (value) => value === null ? "Not applicable" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
+const percent = value => value === null ? "Not applicable" : `${value.toFixed(1)}%`;
+const planError = plan => <p role="alert" style={{color:"#b91c1c",fontWeight:700}}>{plan.error}</p>;
 const field = { display: "grid", gap: 5, fontWeight: 700 };
 const input = { border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", font: "inherit", width: "100%" };
 
@@ -18,12 +20,18 @@ export default function JanitorialOperationsPage() {
   const [periodic, setPeriodic] = useState({ jobsPerYear: 4, laborHoursPerJob: 8, loadedLaborRate: 22, materialsPerJob: 60, equipmentPerJob: 40, targetMarginPct: 25 });
   const [capacity, setCapacity] = useState({ workers: 4, paidHoursPerWorkerWeek: 30, nonServicePct: 20, contractedHoursPerWeek: 76 });
   const [checked, setChecked] = useState({});
-  const result = useMemo(() => janitorialEstimate(estimate), [estimate]);
-  const supplyResult = useMemo(() => janitorialSupplyPlan(supply), [supply]);
-  const productionResult = useMemo(() => janitorialProductionPlan(production), [production]);
-  const reviewResult = useMemo(() => janitorialAccountReview(review), [review]);
-  const periodicResult = useMemo(() => janitorialPeriodicServicePlan(periodic), [periodic]);
-  const capacityResult = useMemo(() => janitorialCrewCapacity(capacity), [capacity]);
+  const estimatePlan = useMemo(() => validatedJanitorialPlan("estimate", estimate), [estimate]);
+  const result = estimatePlan.value;
+  const supplyPlan = useMemo(() => validatedJanitorialPlan("supply", supply), [supply]);
+  const supplyResult = supplyPlan.value;
+  const productionPlan = useMemo(() => validatedJanitorialPlan("production", production), [production]);
+  const productionResult = productionPlan.value;
+  const reviewPlan = useMemo(() => validatedJanitorialPlan("review", review), [review]);
+  const reviewResult = reviewPlan.value;
+  const periodicPlan = useMemo(() => validatedJanitorialPlan("periodic", periodic), [periodic]);
+  const periodicResult = periodicPlan.value;
+  const capacityPlan = useMemo(() => validatedJanitorialPlan("capacity", capacity), [capacity]);
+  const capacityResult = capacityPlan.value;
   const change = (setter) => (event) => setter((current) => ({ ...current, [event.target.name]: event.target.value }));
 
   if (loading || !company) return <p>Loading…</p>;
@@ -56,9 +64,9 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['cleanableSqFt','Cleanable square feet'],['productionRate','Sq. ft. per labor-hour'],['workers','Workers assigned'],['visitsPerMonth','Visits per month'],['setupMinutes','Setup minutes per visit']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={production[name]} onChange={change(setProduction)} /></label>)}
       </div>
-      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginTop: 18 }}>
-        {[['Labor-hours per visit',productionResult.laborHoursPerVisit.toFixed(2)],['Crew elapsed hours',productionResult.elapsedHoursPerVisit.toFixed(2)],['Monthly labor-hours',productionResult.monthlyLaborHours.toFixed(2)],['Effective production rate',`${Math.round(productionResult.squareFeetPerLaborHour).toLocaleString()} sq. ft.`]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.25rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
-      </div>
+      {productionPlan.error ? planError(productionPlan) : <><div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginTop: 18 }}>
+        {[['Labor-hours per visit',productionResult.laborHoursPerVisit.toFixed(2)],['Crew elapsed hours',productionResult.elapsedHoursPerVisit.toFixed(2)],['Monthly labor-hours',productionResult.monthlyLaborHours.toFixed(2)],['Effective production rate',productionResult.squareFeetPerLaborHour===null?"Not applicable":`${Math.round(productionResult.squareFeetPerLaborHour).toLocaleString()} sq. ft.`]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.25rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
+      </div></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -67,9 +75,9 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['visitsPerMonth','Visits per month'],['crewHoursPerVisit','Crew-hours per visit'],['hourlyWage','Average hourly wage'],['laborBurdenPct','Labor burden %'],['monthlySupplies','Monthly supplies'],['monthlyEquipment','Monthly equipment'],['monthlyOther','Other monthly cost'],['overheadPct','Overhead %'],['targetMarginPct','Target gross margin %']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={estimate[name]} onChange={change(setEstimate)} /></label>)}
       </div>
-      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 18 }}>
+      {estimatePlan.error ? planError(estimatePlan) : <><div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 18 }}>
         {[['Monthly hours',result.monthlyHours.toFixed(2)],['Total monthly cost',money(result.totalCost)],['Recommended monthly price',money(result.recommendedPrice)],['Price per visit',money(result.pricePerVisit)],['Revenue per crew-hour',money(result.effectiveHourlyPrice)],['Projected gross profit',money(result.grossProfit)]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.25rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
-      </div>
+      </div></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -78,9 +86,9 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['monthlyPrice','Current monthly price'],['plannedHours','Planned labor-hours'],['actualHours','Actual labor-hours'],['loadedLaborRate','Loaded labor cost/hour'],['plannedSupplies','Planned supplies'],['actualSupplies','Actual supplies'],['otherActualCost','Other actual cost'],['targetMarginPct','Target margin %']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={review[name]} onChange={change(setReview)} /></label>)}
       </div>
-      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 18 }}>
-        {[['Hour variance',`${reviewResult.hourVariance.toFixed(2)} (${reviewResult.hourVariancePct.toFixed(1)}%)`],['Supply variance',money(reviewResult.supplyVariance)],['Actual monthly cost',money(reviewResult.actualCost)],['Actual gross profit',money(reviewResult.actualProfit)],['Actual margin',`${reviewResult.actualMarginPct.toFixed(1)}%`],['Price for target margin',money(reviewResult.renewalPrice)]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
-      </div>
+      {reviewPlan.error ? planError(reviewPlan) : <><div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 18 }}>
+        {[['Hour variance',`${reviewResult.hourVariance.toFixed(2)} (${percent(reviewResult.hourVariancePct)})`],['Supply variance',money(reviewResult.supplyVariance)],['Actual monthly cost',money(reviewResult.actualCost)],['Actual gross profit',money(reviewResult.actualProfit)],['Actual margin',percent(reviewResult.actualMarginPct)],['Price for target margin',money(reviewResult.renewalPrice)]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
+      </div></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -88,7 +96,7 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['occupants','People served'],['workdays','Service or workdays'],['unitsPerPersonPerDay','Units per person per day'],['packageSize','Units per package'],['onHand','Units already on hand']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={supply[name]} onChange={change(setSupply)} /></label>)}
       </div>
-      <p style={{ fontWeight: 800, marginBottom: 0 }}>Plan for {supplyResult.needed.toFixed(2)} units; order {supplyResult.packages} package{supplyResult.packages === 1 ? "" : "s"} after subtracting on-hand stock.</p>
+      {supplyPlan.error ? planError(supplyPlan) : <><p style={{ fontWeight: 800, marginBottom: 0 }}>Plan for {supplyResult.needed.toFixed(2)} units; order {supplyResult.packages} package{supplyResult.packages === 1 ? "" : "s"} after subtracting on-hand stock.</p></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -97,9 +105,9 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['jobsPerYear','Jobs per year'],['laborHoursPerJob','Labor-hours per job'],['loadedLaborRate','Loaded labor cost/hour'],['materialsPerJob','Materials per job'],['equipmentPerJob','Equipment per job'],['targetMarginPct','Target margin %']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={periodic[name]} onChange={change(setPeriodic)} /></label>)}
       </div>
-      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
+      {periodicPlan.error ? planError(periodicPlan) : <><div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
         {[['Cost per job',money(periodicResult.costPerJob)],['Price per job',money(periodicResult.pricePerJob)],['Annual quoted value',money(periodicResult.annualPrice)],['Monthly agreement reserve',money(periodicResult.monthlyReserve)]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem" }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
-      </div>
+      </div></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -108,10 +116,10 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['workers','Available workers'],['paidHoursPerWorkerWeek','Paid hours per worker/week'],['nonServicePct','Non-service time %'],['contractedHoursPerWeek','Hours already contracted/week']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={capacity[name]} onChange={change(setCapacity)} /></label>)}
       </div>
-      <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
-        {[['Service capacity/week',`${capacityResult.availableServiceHours.toFixed(2)} hours`],['Hours remaining',`${capacityResult.remainingHours.toFixed(2)} hours`],['Utilization',`${capacityResult.utilizationPct.toFixed(1)}%`],['Additional 5-hour visits',capacityResult.additionalFiveHourVisits]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem", color: capacityResult.remainingHours < 0 && label === 'Hours remaining' ? '#b91c1c' : 'inherit' }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
+      {capacityPlan.error ? planError(capacityPlan) : <><div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginTop: 18 }}>
+        {[['Service capacity/week',`${capacityResult.availableServiceHours.toFixed(2)} hours`],['Hours remaining',`${capacityResult.remainingHours.toFixed(2)} hours`],['Utilization',percent(capacityResult.utilizationPct)],['Additional 5-hour visits',capacityResult.additionalFiveHourVisits]].map(([label,value]) => <div className="portal-card" style={{ padding: 14 }} key={label}><strong style={{ fontSize: "1.2rem", color: capacityResult.remainingHours < 0 && label === 'Hours remaining' ? '#b91c1c' : 'inherit' }}>{value}</strong><p style={{ margin: "5px 0 0" }}>{label}</p></div>)}
       </div>
-      {capacityResult.remainingHours < 0 ? <p style={{ color: "#b91c1c", fontWeight: 800 }}>Current contracted work exceeds the entered service capacity. Review staffing or scope before adding work.</p> : null}
+      {capacityResult.remainingHours < 0 ? <p style={{ color: "#b91c1c", fontWeight: 800 }}>Current contracted work exceeds the entered service capacity. Review staffing or scope before adding work.</p> : null}</>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
