@@ -63,6 +63,6 @@ test("stale completion does not mutate current list or clear form",async()=>{
 });
 test("original workflow and photo operations remain outside template save",()=>{
  const ctl=page.slice(page.indexOf("  async function addTemplate(e)"),page.indexOf("  async function removeTemplate(t)"));
- assert.ok(!ctl.includes("storage.") && !ctl.includes(".from("));assert.match(page,/onClick=\{startInspection\} disabled=\{saving \|\| tplSaving\}/);
+ assert.ok(!ctl.includes("storage.") && !ctl.includes(".from("));assert.match(page,/onClick=\{startInspection\} disabled=\{saving \|\| tplSaving \|\| !copyReady\}/);
  for(const field of ["tplName","tplSiteType","tplLocationId","tplItemsText"]) assert.ok(page.includes("value={"+field+"} disabled={tplSaving}"));
 });
