@@ -10,6 +10,7 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import { buildIdentityPayload, identityValuesEntered, isMissingIdentityColumnError, identityLineParts, supplyItemMatchesSearch } from "../../../../lib/supply-item-identity";
 
 import { readSupplyRows, missingSupplyReadColumn } from "../../../../lib/supply-register-read.mjs";
+import { restockPayload, sendRestockRequest } from "../../../../lib/validated-restock-request.mjs";
 
 const emptyForm = {
   name: "",
@@ -113,6 +114,8 @@ function CompanySupplies() {
     if (scanStreamRef.current) scanStreamRef.current.getTracks().forEach((t) => t.stop());
   }, []);
   const [requestSaving, setRequestSaving] = useState(false);
+  const requestInFlight = useRef(false);
+  const requestScopeVersion = useRef(0);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "supplies", member?.role);
@@ -242,7 +245,7 @@ function CompanySupplies() {
       loadLocations();
       probeIdentity();
     }
-    return () => { readVersion.current++; inventoryVersion.current++; historyVersion.current++; locationVersion.current++; };
+    return () => { readVersion.current++; inventoryVersion.current++; historyVersion.current++; locationVersion.current++; requestScopeVersion.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, company?.id, member?.id, allowed]);
 
@@ -547,44 +550,33 @@ function CompanySupplies() {
   async function submitRequest(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "request a restock")) return;
+    if (requestInFlight.current) return;
+    if (!allowed || !company?.id || !member?.id || readState !== "ready" || !invReady || inventoryLoading) {
+      alert("Inventory is not ready. Refresh it before requesting a restock.");
+      return;
+    }
     const item = items.find((i) => i.id === requestForm.supplyId);
-    if (!item) {
-      alert("Pick the item you need.");
+    const payload = restockPayload(requestForm,item,company.id,member.id);
+    if (!payload) {
+      alert("Pick a current item, enter a valid positive quantity, and check the needed-by date and urgency.");
       return;
     }
-    const qty = parseFloat(requestForm.quantity) || 0;
-    if (qty <= 0) {
-      alert("Quantity must be at least 1.");
-      return;
-    }
+    const scope = requestScopeVersion.current;
+    requestInFlight.current = true;
     setRequestSaving(true);
-    const payload = {
-      company_id: company.id,
-      supply_id: item.id,
-      supply_name: item.name,
-      requested_by_member_id: member.id,
-      quantity: qty,
-      needed_by: requestForm.neededBy || null,
-      note: requestForm.note.trim() || null,
-      // Urgency level (Wendy, walkthrough 2026-11-19, #33; migration 099).
-      urgency: requestForm.urgency || "low",
-    };
-    let { error } = await supabase().from("supply_restock_requests").insert(payload);
-    let sentWithoutUrgency = false;
-    if (error && /urgency/.test(error.message || "")) {
-      // Migration 099 has not run yet on this database: send the
-      // request without the level rather than blocking the request,
-      // and say so — the level turns on with the latest update.
-      const { urgency: _omit, ...rest } = payload;
-      ({ error } = await supabase().from("supply_restock_requests").insert(rest));
-      sentWithoutUrgency = !error;
-    }
-    setRequestSaving(false);
-    if (error) alert("Could not send the request: " + error.message);
-    else {
-      if (sentWithoutUrgency) alert("Request sent. The urgency level turns on with the latest WorkTeams update.");
+    try {
+      const result=await sendRestockRequest(supabase(),payload);
+      if (scope !== requestScopeVersion.current) return;
+      if (!result.ok) {
+        alert(result.message);
+        return;
+      }
+      if (result.legacy) alert("Request sent. The urgency level turns on with the latest WorkTeams update.");
       setRequestForm({ supplyId: "", quantity: "1", neededBy: "", note: "", urgency: "low" });
       loadInventory();
+    } finally {
+      requestInFlight.current = false;
+      setRequestSaving(false);
     }
   }
 
