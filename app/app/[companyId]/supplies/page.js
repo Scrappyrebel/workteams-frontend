@@ -11,6 +11,7 @@ import { buildIdentityPayload, identityValuesEntered, isMissingIdentityColumnErr
 
 import { readSupplyRows, missingSupplyReadColumn } from "../../../../lib/supply-register-read.mjs";
 import { restockPayload, sendRestockRequest } from "../../../../lib/validated-restock-request.mjs";
+import { supplyFormPayload } from "../../../../lib/validated-supply-form.mjs";
 
 const emptyForm = {
   name: "",
@@ -81,6 +82,7 @@ function CompanySupplies() {
   const [search, setSearch] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const supplySaveInFlight = useRef(false);
   const [editing, setEditing] = useState(null);
   // Inventory control (migration 078). Everything below is additive and
   // fail-soft: until 078 runs, the probes fail quietly and the page
@@ -277,21 +279,20 @@ function CompanySupplies() {
   async function save(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "add a supply item")) return;
-    if (!form.name.trim()) {
-      alert("Name the supply.");
+    if (supplySaveInFlight.current) return;
+    if (!isManager || !allowed || !company?.id || !member?.id || readState !== "ready") {
+      alert("Inventory is not ready for changes. Refresh it first.");
       return;
     }
+    const original = editing ? items.find((i) => i.id === editing) : null;
+    const payload = supplyFormPayload(form,company.id,{editing,original,locations,locationsState});
+    if (!payload) {
+      alert("Check the supply name, stock quantity, reorder quantity, optional unit cost and stocked-at location. No changes were made.");
+      return;
+    }
+    supplySaveInFlight.current = true;
     setSaving(true);
-    const payload = {
-      company_id: company.id,
-      name: form.name.trim(),
-      category: form.category.trim() || null,
-      quantity_on_hand: parseFloat(form.quantity_on_hand) || 0,
-      unit: form.unit.trim() || "units",
-      reorder_level: parseFloat(form.reorder_level) || 0,
-      cost_per_unit: form.cost_per_unit === "" ? null : parseFloat(form.cost_per_unit),
-      notes: form.notes.trim() || null,
-    };
+    try {
     // Migration 087 identity fields, written tolerantly: the full
     // payload goes first. If those columns are not there yet, values a
     // manager entered are never silently dropped — the save stops and
@@ -302,7 +303,6 @@ function CompanySupplies() {
     const fullPayload = { ...payload, ...identity };
     let error;
     let savedId = editing;
-    const original = editing ? items.find((i) => i.id === editing) : null;
     async function writeItem(body) {
       if (editing) {
         const res = await supabase().from("supplies").update(body).eq("id", editing);
@@ -314,7 +314,6 @@ function CompanySupplies() {
     let writeRes = await writeItem(fullPayload);
     if (writeRes.error && isMissingIdentityColumnError(writeRes.error)) {
       if (entered) {
-        setSaving(false);
         alert(`"${form.name.trim()}" could not be saved yet: the vendor, SKU and stocked-at fields turn on with the latest WorkTeams update. Nothing was saved — try again once the update is in, or clear those three fields to save the item without them.`);
         return;
       }
@@ -322,7 +321,6 @@ function CompanySupplies() {
     }
     error = writeRes.error;
     savedId = writeRes.id || savedId;
-    setSaving(false);
     if (error) alert("Could not save: " + error.message);
     else {
       // Record the quantity side of the save in the movement history:
@@ -343,6 +341,12 @@ function CompanySupplies() {
       setChangeNote("");
       setJobReference("");
       load();
+    }
+    } catch {
+      alert("The supply change could not be confirmed. Your entries are kept. Refresh inventory and check the item before trying again.");
+    } finally {
+      supplySaveInFlight.current = false;
+      setSaving(false);
     }
   }
 
@@ -1053,6 +1057,7 @@ function CompanySupplies() {
                 type="number"
                 min="0"
                 step="any"
+                required
                 value={form.quantity_on_hand}
                 onChange={(e) => setForm({ ...form, quantity_on_hand: e.target.value })}
                 style={{ ...input, marginTop: 6 }}
@@ -1064,6 +1069,7 @@ function CompanySupplies() {
                 type="number"
                 min="0"
                 step="any"
+                required
                 value={form.reorder_level}
                 onChange={(e) => setForm({ ...form, reorder_level: e.target.value })}
                 style={{ ...input, marginTop: 6 }}
