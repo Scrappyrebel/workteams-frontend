@@ -320,6 +320,24 @@ function HeroPhones() {
   );
 }
 
+// These distinct illustrations depict work activities, not actual workers or customer sites.
+const WORK_SCENES = {
+  mopping: "/images/landing/illustration-mopping.webp",
+  desk: "/images/landing/illustration-desk.webp",
+  cart: "/images/landing/illustration-cart.webp",
+  quality: "/images/landing/illustration-quality.webp",
+};
+
+function WorkScene({ scene, hero = false }) {
+  const { t } = usePublicLang();
+  return (
+    <figure className={hero ? "wt2-m-work-scene wt2-m-work-scene-hero" : "wt2-m-work-scene"}>
+      <img src={WORK_SCENES[scene]} alt={t.workScenes[scene]} width={1200} height={800} loading={hero ? "eager" : "lazy"} decoding="async" />
+      <figcaption>{t.workScenes.caption}</figcaption>
+    </figure>
+  );
+}
+
 function Hero() {
   const { t } = usePublicLang();
   const h = t.hero;
@@ -342,6 +360,7 @@ function Hero() {
           </div>
           <p className="wt2-m-cta-note">{h.note}</p>
           <p className="wt2-m-sample-label">{h.sample}</p>
+          <WorkScene scene="mopping" hero />
         </div>
         <HeroPhones />
       </div>
@@ -410,6 +429,7 @@ function Features() {
     <section id="features" className="wt2-m-section">
       <p className="wt2-m-eyebrow">{t.features.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.features.title}</h2>
+      <WorkScene scene="desk" />
       <div className="wt2-m-feat-grid">
         {t.features.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-feat-card">
@@ -432,6 +452,7 @@ function HowItWorks() {
       <div className="wt2-m-how-inner">
         <p className="wt2-m-eyebrow">{t.how.eyebrow}</p>
         <h2 className="wt2-m-h2">{t.how.title}</h2>
+        <WorkScene scene="cart" />
         <ol className="wt2-m-steps">
           {t.how.steps.map(([title, desc], i) => (
             <li key={title} className="wt2-m-step">
@@ -504,6 +525,7 @@ function Assurance() {
     <section className="wt2-m-section wt2-m-assurance">
       <p className="wt2-m-eyebrow">{t.assurance.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.assurance.title}</h2>
+      <WorkScene scene="quality" />
       <div className="wt2-m-assure-grid">
         {t.assurance.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-assure-card">

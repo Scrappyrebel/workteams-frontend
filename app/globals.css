@@ -1618,3 +1618,28 @@ h2 {
   color: var(--b-deep); font-weight: 700; text-decoration: none;
 }
 .wt2-m-companions .wt2-m-companion-link:hover { text-decoration: underline; }
+
+
+/* Signed-out WorkTeams: distinct, clearly marked illustrative work scenes. */
+.wt2-m-site .wt2-m-work-scene {
+  margin: 22px 0 25px; overflow: hidden; min-width: 0;
+  border-radius: 18px; border: 1px solid var(--b-line);
+  background: #fff; color: var(--b-muted);
+}
+.wt2-m-site .wt2-m-work-scene img {
+  display: block; width: 100%; height: auto; aspect-ratio: 3 / 2;
+  max-height: 350px; object-fit: cover; object-position: center;
+}
+.wt2-m-site .wt2-m-work-scene figcaption {
+  padding: 7px 12px; font-size: .79rem; line-height: 1.35;
+  font-weight: 600; text-align: left;
+}
+.wt2-m-site .wt2-m-work-scene-hero {
+  margin: 22px 0 0; max-width: 560px;
+  border-color: rgba(255,255,255,.55); background: rgba(13,71,161,.85); color: #fff;
+}
+.wt2-m-site .wt2-m-work-scene-hero img { max-height: 245px; }
+@media (max-width: 599px) {
+  .wt2-m-site .wt2-m-work-scene { margin: 18px 0 21px; }
+  .wt2-m-site .wt2-m-work-scene img { max-height: none; }
+}
