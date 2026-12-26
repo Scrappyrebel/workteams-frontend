@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { formatBooksSendResult } from "../lib/books/books-receipt.mjs";
 
 export default function SendToBooksButton({ companyId }) {
   const [connected, setConnected] = useState(false);
@@ -52,25 +53,9 @@ export default function SendToBooksButton({ companyId }) {
         body: JSON.stringify({ company_id: companyId }),
       });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMessage(out.error || "The send did not go through.");
-        return;
-      }
-      if (out.error) {
-        setMessage(`The send stopped: ${out.error}`);
-        return;
-      }
-      setMessage(
-        `Sent to Ridgefront Accounting: ${out.saved} new record${
-          out.saved === 1 ? "" : "s"
-        } saved, ${out.skipped} already there and skipped${
-          out.updated ? `, ${out.updated} updated` : ""
-        }. ${out.heldBack} record${
-          out.heldBack === 1 ? "" : "s"
-        } on voided invoices were held back.`
-      );
+      setMessage(formatBooksSendResult(out, res.ok));
     } catch {
-      setMessage("The send did not go through. Check your connection and try again.");
+      setMessage("The send could not be confirmed. Check Ridgefront Accounting before trying again.");
     } finally {
       setBusy(false);
     }
@@ -81,7 +66,7 @@ export default function SendToBooksButton({ companyId }) {
       <h3 style={{ marginTop: 0 }}>Ridgefront Accounting</h3>
       <p style={{ color: "var(--muted)" }}>
         Send this company&rsquo;s invoice payments from the last 45 days to the
-        books. Anything already sent is skipped, never doubled.
+        books. Accounting reports which payments were saved or skipped; some skipped payments may need review.
       </p>
       <button type="button" onClick={send} disabled={busy}>
         {busy ? "Sending…" : "Send to books now"}
