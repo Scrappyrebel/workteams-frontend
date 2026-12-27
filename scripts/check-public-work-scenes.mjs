@@ -53,11 +53,21 @@ const approvedMedia={
   "workteams-poster-en.jpg": "aa6dfb35485b24fd1bfd4dc50868c2737046e3070585b262f39c290cfe803bd6",
   "workteams-en.vtt": "f5c34b3072a3f7f9c47d82696ecdc9b39698c8571342df6980e190811ba14b70",
   "workteams-poster-es.jpg": "955db168e4831c9f6fa66465b4846c99226ba5e58537c6e1b6d47a33f4e7082b",
-  "workteams-es.vtt": "9df1ba726049e1bc46899b9276877a58b44103f5616d5b1ce294805c121c4562",
+  "workteams-es.vtt": "617bdb3eceb9c72ac9f74e994843aeef938f5cc428712e0cbda8e1b7e527d734",
   "workteams-preview-en.mp4": "febe3c36f8c79da00ebdfc07925515da27e56dc82ef386c700415367add3b356",
   "workteams-transcript-en.txt": "4ea0d05a374253e603395be9f6ae9d2cdd961896524d30d1795bc1ab093df84f",
-  "workteams-transcript-es.txt": "f5085fa4daea4a33c66bfea200ef08594e4536edc1bd5b3ea3fc87df111d0a9b",
+  "workteams-transcript-es.txt": "ee00d40eedf4e51260e9bfedaa8b3e8324d538551cc2e54f67952be53203f94c",
   "workteams-preview-es.mp4": "822d8e835610972feae1eeeeb62971458a3c9ba59c189cc211c47c9b59cf631d"
 };
 for(const [asset,expected] of Object.entries(approvedMedia)){const data=readFileSync("public/previews/"+asset);assertPreview.equal(previewHash("sha256").update(data).digest("hex"),expected,asset);if(asset.endsWith(".mp4"))assertPreview.equal(data.toString("ascii",4,8),"ftyp");}
 console.log("Public preview controls, language, local exact media verified.");
+
+// The Spanish preview must not turn the planned offer into a live sale.
+for (const file of ["workteams-es.vtt", "workteams-transcript-es.txt"]) {
+  const text = readFileSync("public/previews/" + file, "utf8");
+  assertPreview.ok(text.includes("Oferta prevista, aún no disponible: 10 % de descuento en cada complemento."));
+  assertPreview.ok(text.includes("Añade Accounting u Office, o ambos, a una app principal a precio regular."));
+}
+const spanishCaptions = readFileSync("public/previews/workteams-es.vtt", "utf8");
+assertPreview.ok(spanishCaptions.includes("00:00:35.220 --> 00:00:39.400"));
+assertPreview.ok(spanishCaptions.includes("00:00:39.400 --> 00:00:43.740"));
