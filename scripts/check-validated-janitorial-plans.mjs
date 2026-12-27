@@ -57,3 +57,23 @@ test("undefined display uses 'Not applicable'; worksheets remain manager-only an
  assert.match(src,/percent\(reviewResult.actualMarginPct\)/);assert.match(src,/\["owner", "admin"\].includes\(member.role\)/);
  assert.doesNotMatch(src,/supabase\(|fetch\(|\.insert\(|\.update\(/);
 });
+
+test("consumable packages round up only for an exact decimal remainder",()=>{
+ const cases=[
+  [{occupants:12,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"1",onHand:"0.2"},1],
+  [{occupants:3,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"0.3",onHand:0},1],
+  [{occupants:19,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"1.9",onHand:0},1],
+  [{occupants:12,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"1",onHand:"0.1999999999999999"},2],
+  [{occupants:12,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"1",onHand:"0.2000000000000001"},1],
+  [{occupants:1,workdays:1,unitsPerPersonPerDay:"1.00000000000000001",packageSize:"1",onHand:0},2],
+  [{occupants:1,workdays:1,unitsPerPersonPerDay:"0.99999999999999999",packageSize:"1",onHand:0},1],
+  [{occupants:12,workdays:1,unitsPerPersonPerDay:"0.1",packageSize:"1",onHand:"1.2"},0],
+  [{occupants:50,workdays:22,unitsPerPersonPerDay:"0.12",packageSize:80,onHand:40},2],
+  [{occupants:0,workdays:22,unitsPerPersonPerDay:"0.12",packageSize:80,onHand:40},0]
+ ];
+ for(const [input,expected] of cases){
+  assert.equal(valid("supply",input).packages,expected,JSON.stringify(input));
+ }
+ invalid("supply",{occupants:1,workdays:1,unitsPerPersonPerDay:1,packageSize:"0.00000000000000001",onHand:0});
+ invalid("supply",{occupants:1,workdays:1,unitsPerPersonPerDay:"0."+"0".repeat(100)+"1",packageSize:1,onHand:0});
+});

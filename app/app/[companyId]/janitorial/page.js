@@ -96,7 +96,7 @@ export default function JanitorialOperationsPage() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['occupants','People served'],['workdays','Service or workdays'],['unitsPerPersonPerDay','Units per person per day'],['packageSize','Units per package'],['onHand','Units already on hand']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={supply[name]} onChange={change(setSupply)} /></label>)}
       </div>
-      {supplyPlan.error ? planError(supplyPlan) : <><p style={{ fontWeight: 800, marginBottom: 0 }}>Plan for {supplyResult.needed.toFixed(2)} units; order {supplyResult.packages} package{supplyResult.packages === 1 ? "" : "s"} after subtracting on-hand stock.</p></>}
+      {supplyPlan.error ? planError(supplyPlan) : <><p style={{ fontWeight: 800, marginBottom: 0 }}>Plan for {supplyResult.needed.toFixed(2)} units; order {supplyResult.packages} package{supplyResult.packages === 1 ? "" : "s"} after subtracting on-hand stock.</p><p style={{color:"var(--muted)", marginBottom:0}}>Package count uses the full entered precision; the unit total is displayed to two decimal places.</p></>}
     </section>
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>

@@ -30,3 +30,5 @@ assert.equal(capacity.availableServiceHours, 96);
 assert.equal(capacity.remainingHours, 20);
 assert.equal(capacity.additionalFiveHourVisits, 4);
 console.log("janitorial operations checks passed");
+
+assert.deepEqual(janitorialSupplyPlan({occupants:12,workdays:1,unitsPerPersonPerDay:0.1,packageSize:1,onHand:0.2}),{needed:1.2,netNeeded:1,packages:1});
