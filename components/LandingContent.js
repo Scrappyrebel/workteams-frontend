@@ -1,5 +1,6 @@
 "use client";
 
+import {PublicUpdateScope} from "./RidgefrontUpdate";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TIERS } from "../lib/tiers";
@@ -221,6 +222,7 @@ function LandingBody({ homeHref }) {
 
   return (
     <main className="wt2-m-site">
+      <PublicUpdateScope />
       <div style={{ background: "#0d47a1", color: "#fff", textAlign: "center", padding: "9px 12px", fontWeight: 600, fontSize: "14px", lineHeight: 1.35 }}>
         {t.banner}
       </div>

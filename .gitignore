@@ -27,3 +27,6 @@ pnpm-debug.log*
 
 # Generated standalone offline clock (prebuild/predev)
 /public/offline-clock-shell.js
+
+# Generated per deployment by ridgefront-stamp-build
+/public/version.json

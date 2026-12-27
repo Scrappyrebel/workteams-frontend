@@ -1,4 +1,5 @@
 import "./globals.css";
+import {RidgefrontUpdate} from "../components/RidgefrontUpdate";
 import ServiceWorkerRegister from "../components/ServiceWorkerRegister";
 
 export const metadata = {
@@ -12,9 +13,10 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html lang="en" data-ridgefront-build={process.env.NEXT_PUBLIC_RIDGEFRONT_BUILD}>
       <body>
         <ServiceWorkerRegister />
+        <RidgefrontUpdate appId="workteams" build={process.env.NEXT_PUBLIC_RIDGEFRONT_BUILD} />
         {children}
       </body>
     </html>

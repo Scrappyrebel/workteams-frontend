@@ -1,5 +1,7 @@
 "use client";
 
+import WorkTeamsUpdateScope from "../../../../components/WorkTeamsUpdateScope";
+import {getSafetyRegistry} from "../../../../lib/ridgefront-update-safety.mjs";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -167,6 +169,17 @@ export default function TimeClockPage() {
   // The open shift is the SERVER's row, nothing else: no local
   // projection overlays it (restoration, 2026-12-11).
   const open = serverOpen;
+  // Update guard only: the existing punch, retry, proof and vault states
+  // still decide when work is complete. Fresh server and device probes
+  // independently fail closed if any pending item may exist.
+  useEffect(()=>getSafetyRegistry().registerGuard(()=>
+    !loading && !offlineMode && !open && !proofEntry && !busy && !failedTap &&
+    !waitingForServerClock && !punchAttemptRef.current && !legacyDrainRef.current &&
+    legacyPending.length===0 && vaultCount===0 && !shiftLoading &&
+    !Object.values(manualForm).some(Boolean) &&
+    !proofRef.current?.hasPendingUploads?.() && !proofRef.current?.hasUnsavedRecording?.()
+  ),[loading,offlineMode,open,proofEntry,busy,failedTap,waitingForServerClock,legacyPending,vaultCount,shiftLoading,manualForm]);
+
   // Saved-offline proof (media vault): keep the waiting count current
   // so the banner below is never stale. This effect MUST stay below the
   // state declarations above: its dependency list reads `open`, and
@@ -909,6 +922,7 @@ export default function TimeClockPage() {
 
   return (
     <div>
+      <WorkTeamsUpdateScope userId={member?.user_id} companyId={company?.id} memberId={member?.id} />
       <p className="eyebrow">TIME CLOCK</p>
       <h2 style={{ fontSize: "1.8rem" }}>Clock in / out</h2>
 
@@ -960,7 +974,7 @@ export default function TimeClockPage() {
         </p>
       )}
 
-      <section className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
+      <section data-rf-managed-work className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
         {open ? (
           <div>
             <p style={{ fontWeight: 800, fontSize: "1.1rem" }}>
