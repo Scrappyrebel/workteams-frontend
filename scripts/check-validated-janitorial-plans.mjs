@@ -77,3 +77,28 @@ test("consumable packages round up only for an exact decimal remainder",()=>{
  invalid("supply",{occupants:1,workdays:1,unitsPerPersonPerDay:1,packageSize:"0.00000000000000001",onHand:0});
  invalid("supply",{occupants:1,workdays:1,unitsPerPersonPerDay:"0."+"0".repeat(100)+"1",packageSize:1,onHand:0});
 });
+
+test("crew capacity counts only full five-hour visits and preserves shortfalls",()=>{
+ const cases=[
+  [1,25,80,0,5,1],
+  [1,50,80,5,5,1],
+  [1,10,0,"5.00000000000000001",4.99999999999999999,0],
+  [1,10,0,"4.99999999999999999",5.00000000000000001,1],
+  [1,5,0,"5.00000000000000001",-1e-17,0],
+  [3,25,80,5,10,2],
+  [4,30,20,76,20,4],
+  [1,20,50,10,0,0],
+  [1,20,50,11,-1,0],
+  [0,20,50,1,-1,0]
+ ];
+ for(const [workers,paidHoursPerWorkerWeek,nonServicePct,contractedHoursPerWeek,remaining,visits] of cases) {
+  const input={workers,paidHoursPerWorkerWeek,nonServicePct,contractedHoursPerWeek};
+  const value=valid("capacity",input);
+  assert.equal(value.additionalFiveHourVisits,visits,JSON.stringify(input));
+  assert.equal(value.remainingHours,remaining,JSON.stringify(input));
+ }
+ invalid("capacity",{workers:"1.00000000000000001"});
+ invalid("capacity",{nonServicePct:"100.00000000000000001"});
+ invalid("capacity",{workers:1000000000,paidHoursPerWorkerWeek:1000000000,nonServicePct:0});
+ assert.match(src,/Additional visits use full entered precision/);
+});

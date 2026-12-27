@@ -112,7 +112,7 @@ export default function JanitorialOperationsPage() {
 
     <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
       <h3 style={{ marginTop: 0 }}>Crew capacity planner</h3>
-      <p style={{ color: "var(--muted)" }}>Check whether the current team has room for another account after allowing for paid training, travel, setup and other non-service time.</p>
+      <p style={{ color: "var(--muted)" }}>Check whether the current team has room for another account after allowing for paid training, travel, setup and other non-service time. Additional visits use full entered precision; displayed hours are rounded to two decimals.</p>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
         {[['workers','Available workers'],['paidHoursPerWorkerWeek','Paid hours per worker/week'],['nonServicePct','Non-service time %'],['contractedHoursPerWeek','Hours already contracted/week']].map(([name,label]) => <label style={field} key={name}>{label}<input style={input} name={name} type="number" min="0" step="0.01" value={capacity[name]} onChange={change(setCapacity)} /></label>)}
       </div>
