@@ -45,10 +45,27 @@ function conditionOf(item) {
   return item?.condition && CONDITION_LABEL[item.condition] ? item.condition : "good";
 }
 
+// The inventory schema stores both needed_by and due_back_at as SQL DATE.
+// They name a calendar day, not a UTC instant or a timekeeping event.
+function inventoryCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+}
+
 function fmtDate(value) {
-  if (!value) return "";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
+  const date = inventoryCalendarDate(value);
+  return date ? date.toLocaleDateString(undefined, { timeZone: "UTC" }) : value ? "Date unavailable" : "";
+}
+
+function restockIsOverdue(request, now = new Date()) {
+  if (request.status !== "open" || !inventoryCalendarDate(request.needed_by)) return false;
+  const localToday = [
+    String(now.getFullYear()).padStart(4, "0"),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  return request.needed_by < localToday;
 }
 
 function fmtWhen(value) {
@@ -832,7 +849,7 @@ function CompanySupplies() {
         <div style={{ display: "grid", gap: 8, marginTop: 16 }}>
           {ordered.length === 0 && <p style={{ color: "var(--muted)", margin: 0 }}>No restock requests yet.</p>}
           {ordered.map((r) => {
-            const overdue = r.status === "open" && r.needed_by && new Date(r.needed_by) < new Date(new Date().toDateString());
+            const overdue = restockIsOverdue(r);
             return (
               <div key={r.id} style={{ fontSize: "0.92rem" }}>
                 <strong>{r.supply_name}</strong> × {Number(r.quantity)}
