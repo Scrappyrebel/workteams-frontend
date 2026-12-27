@@ -228,6 +228,7 @@ function LandingBody({ homeHref }) {
       <Hero />
       <CrewSignInStrip />
       <BadgeStrip />
+      <ProductPreview />
       <FounderStrip />
       <Features />
       <HowItWorks />
@@ -240,6 +241,36 @@ function LandingBody({ homeHref }) {
       <FinalCta />
       <SiteFooter />
     </main>
+  );
+}
+
+function ProductPreview() {
+  const { lang } = usePublicLang();
+  const previewLang = lang === "es" ? "es" : "en";
+  const spanish = previewLang === "es";
+  const media = `/previews/workteams`;
+  return (
+    <section id="product-preview" aria-labelledby="product-preview-title" className="wt2-m-section">
+      <h2 id="product-preview-title" style={{ textAlign: "center", marginBottom: 8 }}>
+        {spanish ? "Velo en acción" : "See it in action"}
+      </h2>
+      <p style={{ textAlign: "center", margin: "0 auto 16px", maxWidth: 700 }}>
+        {spanish ? "Vista previa ilustrada. Inscripciones próximamente." : "Illustrated product preview. Enrollment coming soon."}
+      </p>
+      <div style={{ width: "100%", maxWidth: 900, margin: "0 auto" }}>
+        <video key={previewLang} controls playsInline preload="none"
+          aria-label={spanish ? "Video de presentación" : "Product introduction video"}
+          poster={`${media}-poster-${previewLang}.jpg`}
+          style={{ display: "block", width: "100%", height: "auto", aspectRatio: "16 / 9", background: "#101c30", borderRadius: 12 }}>
+          <source src={`${media}-preview-${previewLang}.mp4`} type="video/mp4" />
+          <track kind="captions" srcLang={previewLang} label={spanish ? "Español" : "English"} src={`${media}-${previewLang}.vtt`} />
+          <a href={`${media}-preview-${previewLang}.mp4`}>{spanish ? "Descargar el video" : "Download the video"}</a>
+        </video>
+        <p style={{ textAlign: "center", marginTop: 10 }}>
+          <a href={`${media}-transcript-${previewLang}.txt`}>{spanish ? "Leer la transcripción" : "Read the transcript"}</a>
+        </p>
+      </div>
+    </section>
   );
 }
 
