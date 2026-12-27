@@ -1,27 +1,38 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { PUBLIC_TEXT } from "../lib/public-i18n.mjs";
 const landing=readFileSync(new URL("../components/LandingContent.js",import.meta.url),"utf8");
 const css=readFileSync(new URL("../app/globals.css",import.meta.url),"utf8");
-const scenes=["mopping","desk","cart","quality"];
-for(const name of scenes){
-  const file=new URL("../public/images/landing/illustration-"+name+".webp",import.meta.url);
+const scenes=[["crew","crew-vacuum",1400,788,true],["cart","cart",1200,800,false],["planning","planning",1400,788,true],["desk","desk",1200,800,false]];
+const hashes=new Set();
+for(const [name,asset,width,height,generated] of scenes){
+  const file=new URL("../public/images/landing/illustration-"+asset+".webp",import.meta.url);
   const bytes=readFileSync(file);
   assert(bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP");
   assert(bytes.length>1000&&bytes.length<150000);
+  hashes.add(createHash("sha256").update(bytes).digest("hex"));
   assert.equal(landing.split('scene="'+name+'"').length-1,1);
-  assert.equal(landing.split("illustration-"+name+".webp").length-1,1);
+  assert.equal(landing.split("illustration-"+asset+".webp").length-1,1);
+  assert(landing.includes(name+': { src: "/images/landing/illustration-'+asset+'.webp", width: '+width+', height: '+height+(generated?', generated: true':'')+' }'));
   assert(PUBLIC_TEXT.en.workScenes[name]&&PUBLIC_TEXT.es.workScenes[name]);
   assert.notEqual(PUBLIC_TEXT.en.workScenes[name],PUBLIC_TEXT.es.workScenes[name]);
 }
+assert.equal(hashes.size,scenes.length);
+assert.equal((landing.match(/<WorkScene scene=/g)||[]).length,scenes.length);
 assert.equal(PUBLIC_TEXT.en.workScenes.caption,"Illustrative scene");
 assert.equal(PUBLIC_TEXT.es.workScenes.caption,"Escena ilustrativa");
+assert.equal(PUBLIC_TEXT.en.workScenes.generatedCaption,"AI-generated illustrative scene");
+assert.equal(PUBLIC_TEXT.es.workScenes.generatedCaption,"Escena ilustrativa generada por IA");
 assert(landing.includes("alt={t.workScenes[scene]}"));
-assert(landing.includes('{t.workScenes.caption}'));
+assert(landing.includes('{photo.generated ? t.workScenes.generatedCaption : t.workScenes.caption}'));
+assert(landing.includes('width={photo.width} height={photo.height}'));
 assert(landing.includes('loading={hero ? "eager" : "lazy"}'));
+assert(landing.indexOf('<WorkScene scene="crew" hero />')<landing.indexOf('className="wt2-m-lede"'));
 assert(css.includes(".wt2-m-site .wt2-m-work-scene img"));
+assert(css.includes("display: block; width: 100%; height: auto;"));
 assert(landing.includes('href="/signup"'));
 assert(landing.includes("t.nav.signupPreview"));
 assert(landing.includes("pr.closed"));
 assert(landing.includes("Temporary staffing remains closed."));
-console.log("WorkTeams public illustration source, assets, localization and preview locks passed.");
+console.log("WorkTeams public illustration source, distinct assets, bilingual labels, layout and preview locks passed.");
