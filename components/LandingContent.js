@@ -222,7 +222,7 @@ function LandingBody({ homeHref }) {
 
   return (
     <main className="wt2-m-site">
-      <PublicUpdateScope />
+      <PublicUpdateScope appId="workteams" />
       <div style={{ background: "#0d47a1", color: "#fff", textAlign: "center", padding: "9px 12px", fontWeight: 600, fontSize: "14px", lineHeight: 1.35 }}>
         {t.banner}
       </div>

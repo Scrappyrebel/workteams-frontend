@@ -98,3 +98,11 @@ const state=Object.fromEntries(refs.map(k=>[k,{current:false}]));
 const childVolatile=Function(...refs,"return "+fn)(...refs.map(k=>state[k]));
 assert.equal(childVolatile(),false);for(const k of ["recordingRef","videoUploadPromiseRef","photoUploadPromiseRef","noBookSavePromiseRef","overrideSavingRef","volatileProofForUpdate"]){state[k].current=k==="overrideSavingRef"?1:k==="volatileProofForUpdate"?true:{};assert.equal(childVolatile(),true,k);state[k].current=false}
 console.log("15 exact time-page unsafe states and six child proof lease states refused automatic navigation.");
+
+// A submitted form remains unknown after a cosmetic reset, including
+// a public form that may have browser-autofilled fields.
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"public",probe:async()=>true});
+const submittedForm={isConnected:true,closest:()=>null,contains:()=>false};
+f.fire("submit",submittedForm);f.fire("reset",submittedForm);
+assert.equal(await f.registry.prepareReload(),false);
+console.log("Public form submit/reset cannot falsely authorize reload.");
