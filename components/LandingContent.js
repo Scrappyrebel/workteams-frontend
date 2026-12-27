@@ -322,18 +322,19 @@ function HeroPhones() {
 
 // These distinct illustrations depict work activities, not actual workers or customer sites.
 const WORK_SCENES = {
-  mopping: "/images/landing/illustration-mopping.webp",
-  desk: "/images/landing/illustration-desk.webp",
-  cart: "/images/landing/illustration-cart.webp",
-  quality: "/images/landing/illustration-quality.webp",
+  crew: { src: "/images/landing/illustration-crew-vacuum.webp", width: 1400, height: 788, generated: true },
+  cart: { src: "/images/landing/illustration-cart.webp", width: 1200, height: 800 },
+  planning: { src: "/images/landing/illustration-planning.webp", width: 1400, height: 788, generated: true },
+  desk: { src: "/images/landing/illustration-desk.webp", width: 1200, height: 800 },
 };
 
 function WorkScene({ scene, hero = false }) {
   const { t } = usePublicLang();
+  const photo = WORK_SCENES[scene];
   return (
     <figure className={hero ? "wt2-m-work-scene wt2-m-work-scene-hero" : "wt2-m-work-scene"}>
-      <img src={WORK_SCENES[scene]} alt={t.workScenes[scene]} width={1200} height={800} loading={hero ? "eager" : "lazy"} decoding="async" />
-      <figcaption>{t.workScenes.caption}</figcaption>
+      <img src={photo.src} alt={t.workScenes[scene]} width={photo.width} height={photo.height} loading={hero ? "eager" : "lazy"} decoding="async" />
+      <figcaption>{photo.generated ? t.workScenes.generatedCaption : t.workScenes.caption}</figcaption>
     </figure>
   );
 }
@@ -351,6 +352,7 @@ function Hero() {
               <span key={line} className="wt2-m-line">{line}</span>
             ))}
           </h1>
+          <WorkScene scene="crew" hero />
           <p className="wt2-m-lede">{h.lede}</p>
           <div className="wt2-m-cta-row">
             <a href="#features" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
@@ -360,7 +362,6 @@ function Hero() {
           </div>
           <p className="wt2-m-cta-note">{h.note}</p>
           <p className="wt2-m-sample-label">{h.sample}</p>
-          <WorkScene scene="mopping" hero />
         </div>
         <HeroPhones />
       </div>
@@ -429,7 +430,7 @@ function Features() {
     <section id="features" className="wt2-m-section">
       <p className="wt2-m-eyebrow">{t.features.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.features.title}</h2>
-      <WorkScene scene="desk" />
+      <WorkScene scene="cart" />
       <div className="wt2-m-feat-grid">
         {t.features.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-feat-card">
@@ -452,7 +453,7 @@ function HowItWorks() {
       <div className="wt2-m-how-inner">
         <p className="wt2-m-eyebrow">{t.how.eyebrow}</p>
         <h2 className="wt2-m-h2">{t.how.title}</h2>
-        <WorkScene scene="cart" />
+        <WorkScene scene="planning" />
         <ol className="wt2-m-steps">
           {t.how.steps.map(([title, desc], i) => (
             <li key={title} className="wt2-m-step">
@@ -525,7 +526,7 @@ function Assurance() {
     <section className="wt2-m-section wt2-m-assurance">
       <p className="wt2-m-eyebrow">{t.assurance.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.assurance.title}</h2>
-      <WorkScene scene="quality" />
+      <WorkScene scene="desk" />
       <div className="wt2-m-assure-grid">
         {t.assurance.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-assure-card">
