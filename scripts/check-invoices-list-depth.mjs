@@ -92,6 +92,7 @@ test("CSV export carries stored fields only, with formula-injection-safe cells",
     "function csvCell(value)",
     '"workteams-invoices.csv"',
     '"Totals for the invoices shown"',
+    "This CSV is an invoice summary report for review, not an Accounting import file. Do not import it into Accounting.",
   ]) {
     assert.ok(page.includes(needle), `csv export adds: ${needle}`);
   }

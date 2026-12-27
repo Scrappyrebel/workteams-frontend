@@ -455,6 +455,9 @@ function CompanyInvoices() {
                   <button type="button" onClick={exportCsv} disabled={visible.length === 0} style={button}>
                     Download CSV of the invoices shown
                   </button>
+                  <p style={{ color: "var(--muted)", marginBottom: 0 }}>
+                    This CSV is an invoice summary report for review, not an Accounting import file. Do not import it into Accounting.
+                  </p>
                 </div>
               </section>
 
