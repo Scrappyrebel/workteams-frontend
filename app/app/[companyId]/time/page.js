@@ -169,6 +169,13 @@ export default function TimeClockPage() {
   // The open shift is the SERVER's row, nothing else: no local
   // projection overlays it (restoration, 2026-12-11).
   const open = serverOpen;
+  const volatileTapForUpdate=useRef(false);
+  volatileTapForUpdate.current=!!failedTap||busy||waitingForServerClock||Object.values(manualForm).some(Boolean);
+  useEffect(()=>getSafetyRegistry().registerGuard(
+    ()=>!volatileTapForUpdate.current&&!punchAttemptRef.current,
+    {retainOnUnmount:()=>volatileTapForUpdate.current||!!punchAttemptRef.current}
+  ),[]);
+
   // Update guard only: the existing punch, retry, proof and vault states
   // still decide when work is complete. Fresh server and device probes
   // independently fail closed if any pending item may exist.

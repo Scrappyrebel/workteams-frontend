@@ -1,5 +1,6 @@
 "use client";
 
+import {getSafetyRegistry} from "../lib/ridgefront-update-safety.mjs";
 import { forwardRef, useImperativeHandle, useRef, useState, useEffect } from "react";
 import * as tus from "tus-js-client";
 import {uploadWorkTeamsB2Video} from "../lib/workteams-b2-client";
@@ -117,6 +118,23 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   const bookOverrideSavedRef = useRef(false);
   const overrideSavingRef = useRef(0); // in-flight override saves
   const waitersRef = useRef([]); // resolve fns waiting for uploads
+  // Safety checkpoint only: unresolved capture/override work remains
+  // an update hold even if this panel unmounts before its receipt.
+  const volatileProofForUpdate=useRef(false);
+  volatileProofForUpdate.current=
+    ["recording","paused","finishing","recorded","uploading"].includes(recState)&&!videoSavedRef.current
+    || (!!photoFile&&!photoSavedRef.current&&!bookOverrideSavedRef.current)
+    || (noBookAtLocation&&!noBookSavedRef.current&&!bookOverrideSavedRef.current)
+    || (videoOverrideOpen&&videoOverrideStatus!=="saved")
+    || (bookOverrideOpen&&bookOverrideStatus!=="saved");
+  useEffect(()=>{
+    const volatile=()=>volatileProofForUpdate.current||
+      (!!recordingRef.current&&!videoSavedRef.current&&!videoOverrideSavedRef.current)||
+      !!videoUploadPromiseRef.current||!!photoUploadPromiseRef.current||
+      !!noBookSavePromiseRef.current||overrideSavingRef.current>0;
+    return getSafetyRegistry().registerGuard(()=>!volatile(),{retainOnUnmount:volatile});
+  },[]);
+
 
   // Reuse previously verified required uploads after a reload. This read-only
   // check never closes the entry and does not accept employee exceptions.
@@ -1000,7 +1018,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   }, [entryId]);
 
   return (
-    <div>
+    <div data-rf-managed-work>
       {vaultNote && (
         <p role="status" style={{ background: "#fff7e0", border: "1px solid #d9a400", borderRadius: 8, padding: "10px 14px", fontWeight: 700 }}>
           {vaultNote}

@@ -60,7 +60,41 @@ f=registryFixture();let resolve;f.registry.registerScope({path:"/app",kind:"prot
 f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});
 const edit={type:"text",tagName:"INPUT",value:"",defaultValue:"",isConnected:true,matches:()=>true};
 f.fields.push(edit);f.fire("focusin",edit);edit.value="unfinished";f.fire("input",edit);assert.equal(await f.registry.prepareReload(),false);edit.value="";f.fire("input",edit);assert.equal(await f.registry.prepareReload(),true);done("unfinished input blocks; reverted input can auto apply");
-f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});const button={isConnected:true,closest:()=>null};f.fire("click",{closest:()=>button});assert.equal(await f.registry.prepareReload(),false);button.isConnected=false;assert.equal(await f.registry.prepareReload(),true);done("unrecognized button action remains unsafe until gone");
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});const button={isConnected:true,closest:()=>null};f.fire("click",{closest:()=>button});assert.equal(await f.registry.prepareReload(),false);button.isConnected=false;assert.equal(await f.registry.prepareReload(),false);done("removing unknown action button is not a durable receipt");
 f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});const managed={isConnected:true,closest:s=>s.includes("managed-work")?{}:null};f.fire("click",{closest:()=>managed});assert.equal(await f.registry.prepareReload(),true);done("explicitly managed protected action uses registered synchronous guard");
 f=registryFixture();f.registry.registerScope({path:"/app",kind:"public",probe:async()=>true});assert.equal(await f.registry.prepareReload(),true);f.doc.visibilityState="hidden";assert.equal(f.registry.canReload(),false);f.doc.visibilityState="visible";f.win.location.pathname="/other";assert.equal(await f.registry.prepareReload(),false);done("foreground and exact scope required; other route not implicitly authorized");
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});let volatile=true;
+const unmount=f.registry.registerGuard(()=>!volatile,{retainOnUnmount:()=>volatile});
+assert.equal(await f.registry.prepareReload(),false);unmount();volatile=false;
+assert.equal(await f.registry.prepareReload(),false);done("unmounted unresolved original tap/volatile capture still blocks automatic navigation");
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});
+const doneGuard=f.registry.registerGuard(()=>true,{retainOnUnmount:()=>false});doneGuard();
+assert.equal(await f.registry.prepareReload(),true);done("safe unmount does not leave orphan hold");
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});f.registry.registerScope({path:"/other",kind:"protected",probe:async()=>true});
+const unknown={isConnected:true,closest:()=>null};f.fire("click",{closest:()=>unknown});f.win.location.pathname="/other";unknown.isConnected=false;
+assert.equal(await f.registry.prepareReload(),false);done("route switch cannot erase unresolved untracked action");
 console.log(pass+" isolated protected-update safety groups passed");
+
+// Execute the exact protected time page predicate and child proof leases.
+const {readFileSync}=await import("node:fs");
+const time=readFileSync("app/app/[companyId]/time/page.js","utf8");
+const start=time.indexOf("registerGuard(()=>\n    !loading");
+const end=time.indexOf("\n  ),[loading",start);
+assert.ok(start>=0&&end>start);
+const expression=time.slice(start+"registerGuard(()=>".length,end);
+const names=["loading","offlineMode","open","proofEntry","busy","failedTap","waitingForServerClock","punchAttemptRef","legacyDrainRef","legacyPending","vaultCount","shiftLoading","manualForm","proofRef"];
+const predicate=Function(...names,"return ("+expression+")");
+const base={loading:false,offlineMode:false,open:null,proofEntry:null,busy:false,failedTap:null,waitingForServerClock:false,punchAttemptRef:{current:null},legacyDrainRef:{current:false},legacyPending:[],vaultCount:0,shiftLoading:false,manualForm:{reason:""},proofRef:{current:null}};
+const call=patch=>predicate(...names.map(k=>({...base,...patch})[k]));
+assert.equal(call({}),true);
+for(const patch of [{loading:true},{offlineMode:true},{open:{id:"fictional"}},{proofEntry:{id:"fictional"}},{busy:true},{failedTap:{at:"original"}},{waitingForServerClock:true},{punchAttemptRef:{current:{}}},{legacyDrainRef:{current:true}},{legacyPending:[{}]},{vaultCount:1},{shiftLoading:true},{manualForm:{reason:"draft"}},{proofRef:{current:{hasPendingUploads:()=>true}}},{proofRef:{current:{hasUnsavedRecording:()=>true}}}])assert.equal(call(patch),false);
+const proof=readFileSync("components/EndShiftProof.js","utf8");
+const from=proof.indexOf("const volatile=()=>volatileProofForUpdate.current||");
+const to=proof.indexOf(";\n    return getSafetyRegistry()",from);
+assert.ok(from>=0&&to>from);
+const fn=proof.slice(from+"const volatile=".length,to);
+const refs=["volatileProofForUpdate","recordingRef","videoSavedRef","videoOverrideSavedRef","videoUploadPromiseRef","photoUploadPromiseRef","noBookSavePromiseRef","overrideSavingRef"];
+const state=Object.fromEntries(refs.map(k=>[k,{current:false}]));
+const childVolatile=Function(...refs,"return "+fn)(...refs.map(k=>state[k]));
+assert.equal(childVolatile(),false);for(const k of ["recordingRef","videoUploadPromiseRef","photoUploadPromiseRef","noBookSavePromiseRef","overrideSavingRef","volatileProofForUpdate"]){state[k].current=k==="overrideSavingRef"?1:k==="volatileProofForUpdate"?true:{};assert.equal(childVolatile(),true,k);state[k].current=false}
+console.log("15 exact time-page unsafe states and six child proof lease states refused automatic navigation.");
