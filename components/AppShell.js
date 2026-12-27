@@ -93,9 +93,22 @@ function navQueryVariants(query) {
   return [...variants];
 }
 
+function normalizeNavSearch(value) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+function scheduleWords(value) {
+  return value.replace(/\bschedul(?:e|es|ing|ed)\b/g, "schedule");
+}
 function navLabelMatches(label, query) {
-  const text = label.toLowerCase();
-  return navQueryVariants(query).some((variant) => text.includes(variant));
+  const text = normalizeNavSearch(label);
+  const term = normalizeNavSearch(query);
+  if (!term) return false;
+  if (navQueryVariants(term).some((variant) => text.includes(variant))) return true;
+  // Find existing scheduling tools from common action phrases, without
+  // changing the permission-filtered list, route, or menu order.
+  const scheduleQuery = /^(?:schedule (?:a )?shifts?|assign shifts?|shift scheduling|horarios?|programacion|programar turnos?|asignar turnos?|turnos?)$/.test(term)
+    ? "schedule" : scheduleWords(term);
+  return navQueryVariants(scheduleQuery).some((variant) => scheduleWords(text).includes(variant));
 }
 
 function roleAtLeast(role, level) {
