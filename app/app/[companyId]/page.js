@@ -125,12 +125,15 @@ export default function CompanyDashboard() {
       let openWorkOrders = null;
       let woQ = sb
         .from("work_orders")
-        .select("id")
+        .select("id", { count: "exact", head: true })
         .eq("company_id", company.id)
         .in("status", ["open", "in_progress"]);
       if (!mgr) woQ = woQ.eq("assigned_to", member.id);
       const woResult = await woQ;
-      if (!woResult.error) openWorkOrders = (woResult.data || []).length;
+      // The row response may be capped. Only a verified exact count is a total.
+      if (!woResult.error && Number.isSafeInteger(woResult.count) && woResult.count >= 0) {
+        openWorkOrders = woResult.count;
+      }
 
       setCounts({
         shiftsToday: (shiftRows || []).length,
@@ -212,7 +215,7 @@ export default function CompanyDashboard() {
           <Link className="portal-card" href={`/app/${company.id}/schedule`}
                 style={{ minHeight: 86, padding: 16 }}>
             <strong>📅 Schedule</strong>
-            <p style={{ margin: "6px 0 0" }}>Monday–Sunday calendar →</p>
+            <p style={{ margin: "6px 0 0" }}>{isManager ? "Manage team shifts and recurring schedules →" : "Monday–Sunday calendar →"}</p>
           </Link>
           <Link className="portal-card" href={`/app/${company.id}/time#end-shift-proof`}
                 style={{ minHeight: 86, padding: 16 }}>
