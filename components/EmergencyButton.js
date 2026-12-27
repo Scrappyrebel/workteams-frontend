@@ -1,25 +1,47 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getSafetyRegistry } from "../lib/ridgefront-update-safety.mjs";
+import { makeEmergencyUpdateObservation, verifiedEmergencyReceipt } from "../lib/dashboard-update-observations.mjs";
 import { supabase } from "../lib/supabase";
 import { useCompany } from "../lib/company-context";
 
 // Big red emergency button. Opens a sheet: pick who gets alerted (Owner or
 // Managers & Supervisors), type what's wrong, send. The alert goes out as a
 // push notification plus an in-app record.
-export default function EmergencyButton({ compact = false }) {
+export default function EmergencyButton({ compact = false, updateScopeLabel }) {
   const { company, member } = useCompany();
   const [open, setOpen] = useState(false);
   const [audience, setAudience] = useState("owner");
   const [message, setMessage] = useState("");
   const [category, setCategory] = useState("emergency");
   const [sending, setSending] = useState(false);
+  const updateCurrent=useRef(null);
+  updateCurrent.current={open,message,category,sending};
+  const updateObservation = useMemo(() => makeEmergencyUpdateObservation(() => {
+    if(typeof window!=="undefined")getSafetyRegistry().invalidate();
+  }),[company?.id,member?.id]);
+  useEffect(() => {
+    if(!company?.id||!member?.id)return;
+    return getSafetyRegistry().registerGuard(()=>updateObservation.safe()&&!updateCurrent.current?.open&&
+      updateCurrent.current?.message===""&&updateCurrent.current?.category==="emergency"&&!updateCurrent.current?.sending,
+      {retainOnUnmount:updateObservation.retain,label:updateScopeLabel});
+  },[company?.id,member?.id,updateObservation,updateScopeLabel]);
+  useEffect(()=>{
+    if(!open&&!message&&category==="emergency"&&!sending&&updateObservation.safe())
+      getSafetyRegistry().signalCheckpoint();
+  },[open,message,category,sending,updateObservation]);
+  function observedOpen(value){updateObservation.opening(value);setOpen(value)}
+  function observedMessage(value){updateObservation.message(value);setMessage(value)}
+  function observedCategory(value){updateObservation.category(value);setCategory(value)}
+  function observedAudience(value){updateObservation.audience();setAudience(value)}
 
   async function send() {
     if (!message.trim()) {
       alert("Tell them what's wrong first.");
       return;
     }
+    const updateTicket=updateObservation.begin();
     setSending(true);
     try {
       const { data: { session } } = await supabase().auth.getSession();
@@ -38,15 +60,17 @@ export default function EmergencyButton({ compact = false }) {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Send failed");
-      setOpen(false);
-      setMessage("");
-      setCategory("emergency");
+      updateObservation.finish(updateTicket,verifiedEmergencyReceipt(res,json));
+      observedOpen(false);
+      observedMessage("");
+      observedCategory("emergency");
       alert(
         json.pushReady
           ? "🚨 Alert sent. They're being notified now."
           : "Alert saved in the app. Push notifications aren't set up yet — tell your manager to enable them in the app menu."
       );
     } catch (e) {
+      updateObservation.finish(updateTicket,false);
       alert("Could not send: " + e.message);
     }
     setSending(false);
@@ -57,7 +81,8 @@ export default function EmergencyButton({ compact = false }) {
   return (
     <>
       <button
-        onClick={() => setOpen(true)}
+        data-rf-managed-work=""
+        onClick={() => observedOpen(true)}
         style={{
           background: "#b3261e",
           color: "#fff",
@@ -75,7 +100,8 @@ export default function EmergencyButton({ compact = false }) {
 
       {open && (
         <div
-          onClick={() => setOpen(false)}
+          data-rf-managed-work=""
+          onClick={() => observedOpen(false)}
           style={{
             position: "fixed",
             inset: 0,
@@ -111,7 +137,7 @@ export default function EmergencyButton({ compact = false }) {
               ].map((a) => (
                 <button
                   key={a.key}
-                  onClick={() => setAudience(a.key)}
+                  onClick={() => observedAudience(a.key)}
                   style={{
                     textAlign: "left",
                     padding: "12px 16px",
@@ -141,7 +167,7 @@ export default function EmergencyButton({ compact = false }) {
                 <button
                   type="button"
                   key={key}
-                  onClick={() => setCategory(key)}
+                  onClick={() => observedCategory(key)}
                   style={{
                     textAlign: "left",
                     padding: "10px 14px",
@@ -160,7 +186,7 @@ export default function EmergencyButton({ compact = false }) {
             <div style={{ fontWeight: 800, fontSize: "0.9rem", marginBottom: 8 }}>What's wrong?</div>
             <textarea
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => observedMessage(e.target.value)}
               placeholder="e.g. Pipe burst at a client's site, water everywhere — need help now"
               rows={3}
               maxLength={500}
@@ -177,7 +203,7 @@ export default function EmergencyButton({ compact = false }) {
 
             <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
               <button
-                onClick={() => setOpen(false)}
+                onClick={() => observedOpen(false)}
                 style={{
                   flex: 1,
                   padding: "14px",

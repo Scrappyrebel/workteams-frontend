@@ -7,6 +7,7 @@ import { useCompany } from "../../../lib/company-context";
 import { planDisplayName } from "../../../lib/tiers";
 import { roleLabel } from "../../../lib/roles";
 import { chicagoToday, formatTime12h } from "../../../lib/dates";
+import WorkTeamsUpdateScope from "../../../components/WorkTeamsUpdateScope";
 import EmergencyButton from "../../../components/EmergencyButton";
 import CompanyShiftProofSettings from "../../../components/CompanyShiftProofSettings";
 import CompanyFeatureToggles from "../../../components/CompanyFeatureToggles";
@@ -150,6 +151,7 @@ export default function CompanyDashboard() {
 
   return (
     <div>
+      <WorkTeamsUpdateScope userId={member?.user_id} companyId={company.id} memberId={member?.id} surface="dashboard" dashboardManager={isManager===true} />
       <div className="dashboard-header" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: 200 }}>
           <p className="eyebrow">DASHBOARD</p>
@@ -159,7 +161,7 @@ export default function CompanyDashboard() {
             {isManager && <Link href={`/app/${company.id}/plans`} style={{ color: "var(--brand-deep)", fontWeight: 700 }}>Plans →</Link>}
           </p>
         </div>
-        <EmergencyButton compact />
+        <EmergencyButton compact updateScopeLabel="dashboard-emergency" />
       </div>
 
       <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -265,7 +267,7 @@ export default function CompanyDashboard() {
       </p>
 
       {isManager && <CompanyShiftProofSettings companyId={company.id} />}
-      {isManager && <CompanyFeatureToggles bookApplicable={company.industry_key === "janitorial_cleaning"} companyId={company.id} initialFlags={{ videos: company.enable_shift_videos !== false, book: company.enable_comm_book !== false }} />}
+      {isManager && <CompanyFeatureToggles bookApplicable={company.industry_key === "janitorial_cleaning"} companyId={company.id} updateBaselineKnown={typeof company.enable_shift_videos==="boolean"&&typeof company.enable_comm_book==="boolean"} initialFlags={{ videos: company.enable_shift_videos !== false, book: company.enable_comm_book !== false }} />}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { isProductOwner } from "../lib/product";
 import { roleRank } from "../lib/roles";
 import { ensurePush, enablePush } from "../lib/push-client";
 import { supabase } from "../lib/supabase";
+import { getSafetyRegistry } from "../lib/ridgefront-update-safety.mjs";
 
 const NAV = [
   { key: "timeclock", label: "Time Clock", href: (c) => `/app/${c}/time`, minRole: null },
@@ -199,11 +200,18 @@ export default function AppShell({ company, member, children }) {
   // Set up push notifications for emergency alerts (once per session).
   useEffect(() => {
     if (!company?.id || !member?.id) return;
-    ensurePush({
+    // Observe the original notification setup promise; do not change the
+    // setup, subscription writes, worker, retry or permission behavior.
+    let pending=true,failed=false;
+    const registry=getSafetyRegistry();
+    const unregister=registry.registerGuard(()=>!pending&&!failed,{retainOnUnmount:()=>pending||failed,label:"shell-push-initial"});
+    const task=ensurePush({
       companyId: company.id,
       getSession: () => supabase().auth.getSession(),
       onStatus: setPushStatus,
     });
+    Promise.resolve(task).then(()=>{pending=false;registry.signalCheckpoint()},()=>{pending=false;failed=true;registry.invalidate()});
+    return unregister;
   }, [company?.id, member?.id]);
 
   // Poll for unacknowledged alerts aimed at this viewer (leaders only —

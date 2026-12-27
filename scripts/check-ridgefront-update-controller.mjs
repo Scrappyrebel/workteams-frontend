@@ -29,4 +29,6 @@ m=mock({storage:false});await m.c.check();const firstNoStore=m.calls[0];stale=mo
 m=mock();await m.c.check();const updated=mock({running:fresh,served:fresh,url:m.calls[0],saved:Object.fromEntries(m.savedMap)});await updated.c.check();assert.equal(updated.status.at(-1).state,"current");assert.equal(updated.savedMap.size,0);assert.equal(updated.calls.length,0);done("new served document verifies and clears marker");
 m=mock({safe:false});await m.c.check();m.c.dispose();m.setSafe(true);await m.c.check();assert.equal(m.calls.length,0);assert.equal(m.events.size,0);assert.equal(m.timers.size,0);done("dispose prevents stale listener/async navigation");
 m=mock({prepared:false});await m.c.check();assert.equal(m.calls.length,0);assert.equal(m.status.at(-1).state,"waiting-safe");done("failed fresh checkpoint cannot be bypassed by sync guard");
+m=mock({response:"503"});await m.c.check();assert.equal(m.calls.length,0);m.setKind("json");m.timers.get(1)();await m.c.check();assert.equal(m.calls.length,1);done("temporary version failure resumes automatically without foreground or manual refresh");
+m=mock();await m.c.check();m.setBuild(next);m.fire("w","focus");await m.c.check();assert.equal(m.calls.length,1);done("no second replacement from a document already navigating");
 console.log(pass+" automatic update controller groups passed");
