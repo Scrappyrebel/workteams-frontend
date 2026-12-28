@@ -114,7 +114,12 @@ function DashboardReadScope({company, member}) {
       const entryRows=entryResult.data;
       let completedHours = null;
       if (!entryResult.error && Array.isArray(entryRows) && entryResult.count===entryRows.length && new Set(entryRows.map(e=>e.id)).size===entryRows.length && entryRows.every(e=>e.id && e.member_id && (mgr || e.member_id===member.id) && Number.isFinite(Date.parse(e.clock_in)) && (e.clock_out===null || (Number.isFinite(Date.parse(e.clock_out)) && Date.parse(e.clock_out)>=Date.parse(e.clock_in))))) {
-        completedHours=entryRows.reduce((n,e)=>n+(e.clock_out?(Date.parse(e.clock_out)-Date.parse(e.clock_in))/3600000:0),0);
+        completedHours = 0;
+        for (const e of entryRows) {
+          if (e.clock_out) {
+            completedHours += (new Date(e.clock_out) - new Date(e.clock_in)) / 3600000;
+          }
+        }
       }
 
       let clockedInNow = null;
