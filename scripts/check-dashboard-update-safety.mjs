@@ -188,3 +188,6 @@ activate("unknown");assert.equal(scopes.length,0);
 done("Actual scope function holds missing identity, missing shell, active clock or device queue; exact paths only");
 
 console.log(pass+" dashboard update-safety groups passed. No actual alert, settings write or account.");
+
+// Independent reviewed own-member notification save corridor.
+await import("./check-notification-update-safety.mjs");
