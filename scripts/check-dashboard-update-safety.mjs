@@ -159,12 +159,13 @@ const tierGet=source("app/api/admin/tier-prices/route.js").split("// POST")[0];
 assert.doesNotMatch(tierGet,/\.(?:insert|update|upsert|delete|create)\(/);
 done("Two exact read-only surfaces and their original authenticated read dependencies pinned; no Stripe request executed");
 const scopeFn=scope.slice(scope.indexOf("export default function")).replace("export default ","");
-let calls,deviceSafe,clockSafe,scopes;
+let calls,deviceSafe,clockSafe,fallbackSafe,scopes;
 function activate(surface,identity={}){
- calls=[];scopes=[];deviceSafe=true;clockSafe=true;
- const fn=new Function("useEffect","supabase","getSafetyRegistry","probeDeviceQueues","probeWorkTeamsClock","window",
+ calls=[];scopes=[];deviceSafe=true;clockSafe=true;fallbackSafe=true;
+ const fn=new Function("useEffect","supabase","getSafetyRegistry","probeDeviceFallback","probeDeviceQueues","probeWorkTeamsClock","window",
    scopeFn+";return WorkTeamsUpdateScope")(
    cb=>cb(),()=>({mock:true}),()=>({registerScope:s=>{scopes.push(s);return ()=>{}}}),
+   (app,w)=>{calls.push(["fallback",app,w.fixture]);return fallbackSafe},
    async(app,w)=>{calls.push(["queue",app,w.fixture]);return deviceSafe},
    async(db,user,member)=>{calls.push(["clock",db.mock,user,member]);return clockSafe},
    {fixture:true});
@@ -173,7 +174,8 @@ function activate(surface,identity={}){
 for(const surface of ["connections","sales"]){
  activate(surface);assert.equal(scopes.length,1);assert.equal(scopes[0].path,"/app/fictional-company/"+surface);
  assert.equal(scopes[0].kind,"protected");assert.deepEqual(scopes[0].requiredGuards,["shell-push-initial"]);
- assert.equal(await scopes[0].probe(),true);assert.deepEqual(calls,[["queue","workteams",true],["clock",true,"fictional-user","fictional-member"]]);
+ assert.equal(await scopes[0].probe(),true);assert.deepEqual(calls,[["queue","workteams",true],["clock",true,"fictional-user","fictional-member"],["queue","workteams",true]]);
+ assert.equal(scopes[0].finalCheck(),true);fallbackSafe=false;assert.equal(scopes[0].finalCheck(),false);fallbackSafe=true;
  deviceSafe=false;calls=[];assert.equal(await scopes[0].probe(),false);assert.equal(calls.length,1);
  deviceSafe=true;clockSafe=false;assert.equal(await scopes[0].probe(),false);
  f=fixture();f.win.location.pathname=scopes[0].path;clockSafe=true;

@@ -1,7 +1,7 @@
 "use client";
 import {useEffect} from "react";
 import {supabase} from "../lib/supabase";
-import {getSafetyRegistry,probeDeviceQueues,probeWorkTeamsClock} from "../lib/ridgefront-update-safety.mjs";
+import {getSafetyRegistry,probeDeviceFallback,probeDeviceQueues,probeWorkTeamsClock} from "../lib/ridgefront-update-safety.mjs";
 export default function WorkTeamsUpdateScope({userId,companyId,memberId,surface="time",dashboardManager=false}){
   useEffect(()=>{
     if(!userId||!companyId||!memberId||!["time","dashboard","connections","sales"].includes(surface))return;
@@ -9,7 +9,8 @@ export default function WorkTeamsUpdateScope({userId,companyId,memberId,surface=
       requiredGuards:surface==="dashboard"?["shell-push-initial","dashboard-emergency",
         ...(dashboardManager?["dashboard-proof-settings","dashboard-feature-settings"]:[])]:
         (surface==="connections"||surface==="sales"?["shell-push-initial"]:[]),
-      probe:async()=>await probeDeviceQueues("workteams",window)&&await probeWorkTeamsClock(supabase(),userId,memberId)});
+      probe:async()=>await probeDeviceQueues("workteams",window)&&await probeWorkTeamsClock(supabase(),userId,memberId)&&await probeDeviceQueues("workteams",window),
+      finalCheck:()=>probeDeviceFallback("workteams",window)});
   },[userId,companyId,memberId,surface,dashboardManager]);
   return null;
 }

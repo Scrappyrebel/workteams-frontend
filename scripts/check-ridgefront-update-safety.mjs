@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {countExistingStore,probeDeviceQueues,probeWorkforceClock,probeWorkTeamsClock,makeSafetyRegistry} from "../lib/ridgefront-update-safety.mjs";
+import {countExistingStore,probeDeviceFallback,probeDeviceQueues,probeWorkforceClock,probeWorkTeamsClock,makeSafetyRegistry} from "../lib/ridgefront-update-safety.mjs";
 let pass=0;const done=s=>{pass++;console.log("PASS",s)};
 const fakeIDB=(counts={},mode="normal",ops=[])=>({open(name){
  ops.push(["open",name]);const req={};
@@ -48,11 +48,12 @@ done("WorkTeams membership inventory exact, all own active/pending entry count; 
 function registryFixture(){
  let now=1000;const listeners=new Map(),fields=[];
  const doc={visibilityState:"visible",querySelectorAll:()=>fields,querySelector:()=>null,addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)};
- const win={location:{pathname:"/app"},navigator:{onLine:true}};
+ const windowListeners=new Map();
+ const win={location:{pathname:"/app"},navigator:{onLine:true},addEventListener:(k,fn)=>windowListeners.set(k,fn),removeEventListener:k=>windowListeners.delete(k),dispatchEvent:()=>{}};
  const registry=makeSafetyRegistry(win,doc,()=>now);
  const remove=registry.mount();
- const fire=(name,target)=>listeners.get(name)?.({target});
- return {registry,doc,win,fields,fire,remove,advance:n=>now+=n};
+ const fire=(name,target,extra={})=>listeners.get(name)?.({type:name,target,...extra});
+ return {registry,doc,win,fields,fire,storage:()=>windowListeners.get("storage")?.({}),remove,advance:n=>now+=n};
 }
 let f=registryFixture();assert.equal(await f.registry.prepareReload(),false);const unregister=f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});assert.equal(await f.registry.prepareReload(),true);assert.equal(f.registry.canReload(),true);f.advance(3001);assert.equal(f.registry.canReload(),false);unregister();assert.equal(await f.registry.prepareReload(),false);done("unknown scope and stale checkpoint fail closed");
 f=registryFixture();let active=true;f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});const release=f.registry.registerGuard(()=>!active);assert.equal(await f.registry.prepareReload(),false);active=false;assert.equal(await f.registry.prepareReload(),true);assert.equal(f.registry.canReload(),true);active=true;assert.equal(f.registry.canReload(),false);release();done("active or resumed protected work prevents reload synchronously");
@@ -73,6 +74,50 @@ assert.equal(await f.registry.prepareReload(),true);done("safe unmount does not 
 f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});f.registry.registerScope({path:"/other",kind:"protected",probe:async()=>true});
 const unknown={isConnected:true,closest:()=>null};f.fire("click",{closest:()=>unknown});f.win.location.pathname="/other";unknown.isConnected=false;
 assert.equal(await f.registry.prepareReload(),false);done("route switch cannot erase unresolved untracked action");
+
+// No new data access: recheck the same fallback and same user after
+// the asynchronous reads, invalidate tickets on storage/IME transitions.
+for(const [app,dbs] of [["workforce",wf],["workteams",wt]]){
+ let reads=0;const env={...device(dbs),localStorage:{getItem(){return ++reads===1?null:"[{}]"}}};
+ assert.equal(await probeDeviceQueues(app,env),false);assert.equal(reads,2);
+ assert.equal(probeDeviceFallback(app,device(dbs)),true);
+ assert.equal(probeDeviceFallback(app,device(dbs,"[{}]")),false);
+}done("Fallback appended during IndexedDB counts cannot be missed");
+for(const [probe,args] of [[probeWorkforceClock,["u1"]],[probeWorkTeamsClock,["u1","m1"]]]){
+ const changed=mockDb();let calls=0;
+ changed.auth.getUser=async()=>({data:{user:{id:++calls===1?"u1":"u2"}},error:null});
+ assert.equal(await probe(changed,...args),false);assert.equal(calls,2);
+ const bad=mockDb();calls=0;
+ bad.auth.getUser=async()=>++calls===1?{data:{user:{id:"u1"}},error:null}:{error:{message:"session no longer confirmed"}};
+ assert.equal(await probe(bad,...args),false);assert.equal(calls,2);
+}done("Same authenticated identity required before and after exact zero count");
+f=registryFixture();let fresh=true;f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true,finalCheck:()=>fresh});
+ assert.equal(await f.registry.prepareReload(),true);fresh=false;
+ assert.equal(f.registry.canReload(),false);assert.equal(await f.registry.prepareReload(),false);
+ fresh=true;assert.equal(await f.registry.prepareReload(),true);assert.equal(f.registry.canReload(),true);
+ f.storage();assert.equal(f.registry.canReload(),false);assert.equal(await f.registry.prepareReload(),true);
+done("Final synchronous fallback and cross-document storage fence reverify automatically");
+f=registryFixture();let releaseStorage;
+f.registry.registerScope({path:"/app",kind:"protected",probe:()=>new Promise(r=>releaseStorage=r)});
+ const midStorage=f.registry.prepareReload();f.storage();releaseStorage(true);assert.equal(await midStorage,false);
+done("Cross-document storage signal invalidates in-flight asynchronous proof");
+f=registryFixture();f.registry.registerScope({path:"/app",kind:"protected",probe:async()=>true});
+ const ime={type:"text",tagName:"INPUT",value:"",defaultValue:"",isConnected:true,matches:()=>true};
+ f.fields.push(ime);f.fire("focusin",ime);f.fire("compositionstart",ime,{isTrusted:true});
+ assert.equal(await f.registry.prepareReload(),false);
+ f.fire("compositionend",ime,{isTrusted:false});f.fire("input",ime,{isTrusted:true,isComposing:false});
+ assert.equal(await f.registry.prepareReload(),false);
+ f.fire("compositionend",ime,{isTrusted:true});assert.equal(await f.registry.prepareReload(),false);
+ f.fire("input",ime,{isTrusted:true,isComposing:false});
+ assert.equal(await f.registry.prepareReload(),true);
+ f.fire("beforeinput",ime,{isTrusted:true});assert.equal(f.registry.canReload(),false);
+ f.fire("compositionstart",ime,{isTrusted:true});f.fire("compositionend",ime,{isTrusted:true});
+ f.fire("focusout",ime,{isTrusted:true});assert.equal(await f.registry.prepareReload(),true);
+ f.fire("compositionstart",ime,{isTrusted:true});f.win.location.pathname="/other";ime.isConnected=false;
+ f.registry.registerScope({path:"/other",kind:"protected",probe:async()=>true});
+ assert.equal(await f.registry.prepareReload(),false);
+done("IME composition holds until trusted final input or actual focus departure; unknown unmount stays held");
+
 console.log(pass+" isolated protected-update safety groups passed");
 
 // Execute the exact protected time page predicate and child proof leases.
