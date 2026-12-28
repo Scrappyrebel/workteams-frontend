@@ -7,6 +7,7 @@ import { TIERS } from "../lib/tiers";
 import { SUPPORT_EMAIL } from "../lib/app-url";
 import { getPublicTierPrices } from "../lib/product";
 import { PublicLangProvider, LangSwitch, usePublicLang } from "./PublicLang";
+import { publicBrochureHref } from "../lib/public-i18n.mjs";
 
 // Public national sales page for WorkTeams — restyled 2026-10-20 to the
 // owner's approved mockup layout (deep-navy hero, dual phone mockups, badge
@@ -542,7 +543,7 @@ function Staffing() {
           ) : (
             <p>{s.cardBody}</p>
           )}
-          <Link href="/temp" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
+          <Link href={publicBrochureHref(lang, "/temp")} className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
             {s.cardButton} {I.arrow}
           </Link>
         </div>
@@ -685,7 +686,7 @@ function FinalCta() {
 }
 
 function SiteFooter() {
-  const { t } = usePublicLang();
+  const { lang, t } = usePublicLang();
   const f = t.footer;
   return (
     <footer className="wt2-m-footer">
@@ -697,7 +698,7 @@ function SiteFooter() {
         <p>{f.tagline}</p>
         <p>{f.questions} <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
         <span className="wt2-m-footer-links">
-          <Link href="/temp">{f.temp}</Link>
+          <Link href={publicBrochureHref(lang, "/temp")}>{f.temp}</Link>
           <Link href="/privacy">{f.privacy}</Link>
           <Link href="/terms">{f.terms}</Link>
           <Link href="/login">{f.signIn}</Link>
