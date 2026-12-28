@@ -15,7 +15,7 @@ import InspectionChecklistDetails from "../../../../components/InspectionCheckli
 import { buildItemResultRows, saveItemResults } from "../../../../lib/inspection-item-results";
 import { normalizeChecklistTemplate, saveChecklistTemplate, deleteChecklistTemplate } from "../../../../lib/inspection-checklist-templates";
 
-import { readInspectionHistory } from "../../../../lib/inspection-read.mjs";
+import { readInspectionHistory, readInspectionCopyPlan } from "../../../../lib/inspection-read.mjs";
 
 const SCORE_LABELS = { 1: "1 — Poor", 2: "2 — Fair", 3: "3 — Good", 4: "4 — Very good", 5: "5 — Excellent" };
 const CHECKLIST = [
@@ -60,6 +60,7 @@ function InspectionWorkspace({ company, member, loading }) {
   // checklist items and a look-for note for starters). Scores, checklist
   // passes, notes, and photos are always entered live by the inspector.
   const [startFrom, setStartFrom] = useState("blank");
+  const [copyPlan, setCopyPlan] = useState(null);
   const [plan, setPlan] = useState(null);
   const [planPos, setPlanPos] = useState(0);
   // Checklist templates (migration 084): a company-owned template can
@@ -76,6 +77,7 @@ function InspectionWorkspace({ company, member, loading }) {
   const [tplLocationId, setTplLocationId] = useState("");
   const [tplItemsText, setTplItemsText] = useState("");
   const [tplSaving, setTplSaving] = useState(false);
+  const templateSave = useRef(false);
   const [tplError, setTplError] = useState("");
   // Stored per-item results (migration 076), counted per inspection
   // for the list: { [inspectionId]: { resulted, issues } }.
@@ -115,9 +117,31 @@ function InspectionWorkspace({ company, member, loading }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, allowed]);
 
+  // Verify a copy selection while the form is being filled, rather than
+  // beginning a new inspection before knowing its section names.
+  const copySelected = startFrom.startsWith("copy:");
+  const copyReady = !copySelected || (copyPlan?.selection === startFrom &&
+    copyPlan.generation === request.current && copyPlan.status === "ready" && historyStatus === "ready");
+  useEffect(() => {
+    if (!copySelected || loading || !allowed || !canInspect || activeId || historyStatus !== "ready") return;
+    let current = true;
+    const generation = request.current;
+    const sourceId = startFrom.slice("copy:".length);
+    const source = inspections.find(row => row.id === sourceId);
+    const update = (status, sections = []) => {
+      if (current && request.current === generation) setCopyPlan({ selection: startFrom, generation, status, sections });
+    };
+    update("loading");
+    if (!source) update("error");
+    else Promise.resolve().then(() => readInspectionCopyPlan(supabase(), company.id, sourceId, source.section_count))
+      .then(sections => update("ready", sections), () => update("error"));
+    return () => { current = false; };
+  }, [startFrom, copySelected, historyStatus, inspections, company.id, loading, allowed, canInspect, activeId]);
+
   async function startInspection() {
     if (!requireClockedIn(clockedIn, "start an inspection")) return;
     if (!locationId) { alert("Pick a location first."); return; }
+    if (!copyReady) { alert("The copied section plan is not ready. Retry loading or select a different plan."); return; }
     setSaving(true);
     const sb = supabase();
     const { data, error } = await sb.from("inspections").insert({
@@ -141,18 +165,8 @@ function InspectionWorkspace({ company, member, loading }) {
           sections: starter.sections.map((s) => ({ name: s.name, focus: s.focus || [], lookFor: s.lookFor || "" })),
         };
       }
-    } else if (startFrom.startsWith("copy:")) {
-      const { data: srcItems } = await sb
-        .from("inspection_items")
-        .select("section_name, sort_order")
-        .eq("inspection_id", startFrom.slice("copy:".length))
-        .order("sort_order");
-      if (srcItems && srcItems.length > 0) {
-        nextPlan = {
-          label: "Copied inspection",
-          sections: srcItems.map((s) => ({ name: s.section_name, focus: [], lookFor: "" })),
-        };
-      }
+    } else if (copySelected && copyPlan.sections.length > 0) {
+      nextPlan = { label: "Copied inspection", sections: copyPlan.sections };
     }
     // A picked checklist template applies to this inspection only:
     // its sections use the template's items instead of the standard
@@ -184,23 +198,39 @@ function InspectionWorkspace({ company, member, loading }) {
 
   async function addTemplate(e) {
     e.preventDefault();
+    if (templateSave.current) return;
+    if (loading || !allowed || !canInspect || activeId || saving || historyStatus !== "ready" ||
+        templateStatus !== "ready" || !templatesAvailable || !member?.id) {
+      setTplError("Checklist templates are not ready. Reopen or reload inspections before saving.");
+      return;
+    }
+    const generation = request.current;
+    templateSave.current = true;
     setTplError("");
     setTplSaving(true);
-    const result = await saveChecklistTemplate(supabase(), {
-      companyId: company.id,
-      name: tplName,
-      siteType: tplSiteType,
-      locationId: tplLocationId,
-      itemsText: tplItemsText,
-      createdBy: member?.id || null,
-    });
-    setTplSaving(false);
-    if (result.error) { setTplError(result.error); return; }
-    setTemplates([...templates, result.template]);
-    setTplName("");
-    setTplSiteType("");
-    setTplLocationId("");
-    setTplItemsText("");
+    try {
+      const result = await saveChecklistTemplate(supabase(), {
+        companyId: company.id,
+        name: tplName,
+        siteType: tplSiteType,
+        locationId: tplLocationId,
+        itemsText: tplItemsText,
+        createdBy: member.id,
+        locations,
+      });
+      if (generation !== request.current) return;
+      if (result.error) { setTplError(result.error); return; }
+      setTemplates(previous => previous.some(t => t.id === result.template.id) ? previous : [...previous, result.template]);
+      setTplName("");
+      setTplSiteType("");
+      setTplLocationId("");
+      setTplItemsText("");
+    } catch {
+      if (generation === request.current) setTplError("Could not confirm that the template saved. Check the saved templates before trying again.");
+    } finally {
+      templateSave.current = false;
+      setTplSaving(false);
+    }
   }
 
   async function removeTemplate(t) {
@@ -371,6 +401,7 @@ function InspectionWorkspace({ company, member, loading }) {
               <select value={startFrom}
                 onChange={(e) => {
                   const v = e.target.value;
+                  setCopyPlan(null);
                   setStartFrom(v);
                   if (v.startsWith("copy:")) {
                     const src = inspections.find((i) => i.id === v.slice("copy:".length));
@@ -407,6 +438,18 @@ function InspectionWorkspace({ company, member, loading }) {
                 results, notes, or photos.
               </p>
             )}
+            {copySelected && !copyReady && (
+              <div role="status" style={{ fontSize: "0.88rem", color: "var(--muted)" }}>
+                {copyPlan?.selection === startFrom && copyPlan.status === "error" ? (
+                  <>Could not verify all copied sections. <button type="button" onClick={load} style={smallGhost}>Retry loading</button></>
+                ) : "Checking the selected inspection's complete section plan…"}
+              </div>
+            )}
+            {copySelected && copyReady && (
+              <p style={{ fontSize: "0.88rem", color: "var(--muted)" }}>
+                {copyPlan.sections.length} verified section{copyPlan.sections.length === 1 ? "" : "s"} ready to copy.
+              </p>
+            )}
             {templatesAvailable ? (
               <label style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
                 Checklist template
@@ -431,7 +474,7 @@ function InspectionWorkspace({ company, member, loading }) {
                 scores, notes and photos work the same.
               </p>
             )}
-            <button onClick={startInspection} disabled={saving} style={button}>
+            <button onClick={startInspection} disabled={saving || tplSaving || !copyReady} style={button}>
               {saving ? "Starting…" : "Start inspection →"}
             </button>
           </div>
@@ -468,21 +511,21 @@ function InspectionWorkspace({ company, member, loading }) {
                   </p>
                   <p style={{ fontSize: "0.88rem", color: "var(--muted)", margin: 0 }}>{t.items.join(" · ")}</p>
                   {isManager && (
-                    <button type="button" onClick={() => removeTemplate(t)} style={{ ...smallGhost, marginTop: 8 }}>Delete template</button>
+                    <button type="button" onClick={() => removeTemplate(t)} disabled={tplSaving} style={{ ...smallGhost, marginTop: 8 }}>Delete template</button>
                   )}
                 </div>
               ))}
               <form onSubmit={addTemplate} style={{ display: "grid", gap: 10, marginTop: 14, padding: 14, background: "var(--bg-soft)", borderRadius: 12 }}>
                 <h4 style={{ margin: 0 }}>Add a checklist template</h4>
-                <input value={tplName} onChange={(e) => setTplName(e.target.value)}
+                <input value={tplName} disabled={tplSaving} onChange={(e) => setTplName(e.target.value)}
                   placeholder="Template name — e.g. Medical office" style={input} required />
-                <input value={tplSiteType} onChange={(e) => setTplSiteType(e.target.value)}
+                <input value={tplSiteType} disabled={tplSaving} onChange={(e) => setTplSiteType(e.target.value)}
                   placeholder="Kind of site (optional) — e.g. Medical, Bank, Warehouse…" style={input} />
-                <select value={tplLocationId} onChange={(e) => setTplLocationId(e.target.value)} style={input}>
+                <select value={tplLocationId} disabled={tplSaving} onChange={(e) => setTplLocationId(e.target.value)} style={input}>
                   <option value="">For any location</option>
                   {locations.map((l) => <option key={l.id} value={l.id}>For {l.name} only</option>)}
                 </select>
-                <textarea value={tplItemsText} onChange={(e) => setTplItemsText(e.target.value)}
+                <textarea value={tplItemsText} disabled={tplSaving} onChange={(e) => setTplItemsText(e.target.value)}
                   placeholder={"Checklist items — one per line, e.g.\nExam rooms — surfaces disinfected\nWaiting room — chairs and tables wiped"} rows={5} style={{ ...input, resize: "vertical" }} required />
                 {tplError && <p style={{ fontSize: "0.88rem", color: "#b3261e", margin: 0 }}>{tplError}</p>}
                 <button type="submit" disabled={tplSaving} style={secondaryBtn}>

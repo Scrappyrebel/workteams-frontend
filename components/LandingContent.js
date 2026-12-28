@@ -1,11 +1,13 @@
 "use client";
 
+import {PublicUpdateScope} from "./RidgefrontUpdate";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TIERS } from "../lib/tiers";
 import { SUPPORT_EMAIL } from "../lib/app-url";
 import { getPublicTierPrices } from "../lib/product";
 import { PublicLangProvider, LangSwitch, usePublicLang } from "./PublicLang";
+import { publicBrochureHref } from "../lib/public-i18n.mjs";
 
 // Public national sales page for WorkTeams — restyled 2026-10-20 to the
 // owner's approved mockup layout (deep-navy hero, dual phone mockups, badge
@@ -39,6 +41,17 @@ const Svg = ({ children, size = 24 }) => (
 );
 
 const I = {
+  book: (
+    <Svg>
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+    </Svg>
+  ),
+  folder: (
+    <Svg>
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </Svg>
+  ),
   calendar: (
     <Svg>
       <rect x="3" y="4.5" width="18" height="17" rx="2.5" />
@@ -210,6 +223,7 @@ function LandingBody({ homeHref }) {
 
   return (
     <main className="wt2-m-site">
+      <PublicUpdateScope appId="workteams" />
       <div style={{ background: "#0d47a1", color: "#fff", textAlign: "center", padding: "9px 12px", fontWeight: 600, fontSize: "14px", lineHeight: 1.35 }}>
         {t.banner}
       </div>
@@ -217,17 +231,49 @@ function LandingBody({ homeHref }) {
       <Hero />
       <CrewSignInStrip />
       <BadgeStrip />
+      <ProductPreview />
       <FounderStrip />
       <Features />
       <HowItWorks />
       <Staffing />
       {/* Testimonials section goes here once real, approved quotes exist. */}
       <Assurance />
+      <Companions />
       <Pricing tierKeys={tierKeys} prices={prices} />
       <Faq />
       <FinalCta />
       <SiteFooter />
     </main>
+  );
+}
+
+function ProductPreview() {
+  const { lang } = usePublicLang();
+  const previewLang = lang === "es" ? "es" : "en";
+  const spanish = previewLang === "es";
+  const media = `/previews/workteams`;
+  return (
+    <section id="product-preview" aria-labelledby="product-preview-title" className="wt2-m-section">
+      <h2 id="product-preview-title" style={{ textAlign: "center", marginBottom: 8 }}>
+        {spanish ? "Velo en acción" : "See it in action"}
+      </h2>
+      <p style={{ textAlign: "center", margin: "0 auto 16px", maxWidth: 700 }}>
+        {spanish ? "Vista previa ilustrada. Inscripciones próximamente." : "Illustrated product preview. Enrollment coming soon."}
+      </p>
+      <div style={{ width: "100%", maxWidth: 900, margin: "0 auto" }}>
+        <video key={previewLang} controls playsInline preload="none"
+          aria-label={spanish ? "Video de presentación" : "Product introduction video"}
+          poster={`${media}-poster-${previewLang}.jpg`}
+          style={{ display: "block", width: "100%", height: "auto", aspectRatio: "16 / 9", background: "#101c30", borderRadius: 12 }}>
+          <source src={`${media}-preview-${previewLang}.mp4`} type="video/mp4" />
+          <track kind="captions" srcLang={previewLang} label={spanish ? "Español" : "English"} src={`${media}-${previewLang}.vtt`} />
+          <a href={`${media}-preview-${previewLang}.mp4`}>{spanish ? "Descargar el video" : "Download the video"}</a>
+        </video>
+        <p style={{ textAlign: "center", marginTop: 10 }}>
+          <a href={`${media}-transcript-${previewLang}.txt`}>{spanish ? "Leer la transcripción" : "Read the transcript"}</a>
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -308,6 +354,25 @@ function HeroPhones() {
   );
 }
 
+// These distinct illustrations depict work activities, not actual workers or customer sites.
+const WORK_SCENES = {
+  crew: { src: "/images/landing/illustration-crew-vacuum.webp", width: 1400, height: 788, generated: true },
+  cart: { src: "/images/landing/illustration-cart.webp", width: 1200, height: 800 },
+  planning: { src: "/images/landing/illustration-planning.webp", width: 1400, height: 788, generated: true },
+  desk: { src: "/images/landing/illustration-desk.webp", width: 1200, height: 800 },
+};
+
+function WorkScene({ scene, hero = false }) {
+  const { t } = usePublicLang();
+  const photo = WORK_SCENES[scene];
+  return (
+    <figure className={hero ? "wt2-m-work-scene wt2-m-work-scene-hero" : "wt2-m-work-scene"}>
+      <img src={photo.src} alt={t.workScenes[scene]} width={photo.width} height={photo.height} loading={hero ? "eager" : "lazy"} decoding="async" />
+      <figcaption>{photo.generated ? t.workScenes.generatedCaption : t.workScenes.caption}</figcaption>
+    </figure>
+  );
+}
+
 function Hero() {
   const { t } = usePublicLang();
   const h = t.hero;
@@ -321,6 +386,7 @@ function Hero() {
               <span key={line} className="wt2-m-line">{line}</span>
             ))}
           </h1>
+          <WorkScene scene="crew" hero />
           <p className="wt2-m-lede">{h.lede}</p>
           <div className="wt2-m-cta-row">
             <a href="#features" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-lg wt2-m-btn-glow">
@@ -398,6 +464,7 @@ function Features() {
     <section id="features" className="wt2-m-section">
       <p className="wt2-m-eyebrow">{t.features.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.features.title}</h2>
+      <WorkScene scene="cart" />
       <div className="wt2-m-feat-grid">
         {t.features.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-feat-card">
@@ -420,6 +487,7 @@ function HowItWorks() {
       <div className="wt2-m-how-inner">
         <p className="wt2-m-eyebrow">{t.how.eyebrow}</p>
         <h2 className="wt2-m-h2">{t.how.title}</h2>
+        <WorkScene scene="planning" />
         <ol className="wt2-m-steps">
           {t.how.steps.map(([title, desc], i) => (
             <li key={title} className="wt2-m-step">
@@ -475,7 +543,7 @@ function Staffing() {
           ) : (
             <p>{s.cardBody}</p>
           )}
-          <Link href="/temp" className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
+          <Link href={publicBrochureHref(lang, "/temp")} className="wt2-m-btn wt2-m-btn-primary wt2-m-btn-block">
             {s.cardButton} {I.arrow}
           </Link>
         </div>
@@ -492,12 +560,51 @@ function Assurance() {
     <section className="wt2-m-section wt2-m-assurance">
       <p className="wt2-m-eyebrow">{t.assurance.eyebrow}</p>
       <h2 className="wt2-m-h2">{t.assurance.title}</h2>
+      <WorkScene scene="desk" />
       <div className="wt2-m-assure-grid">
         {t.assurance.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-assure-card">
             <span className="wt2-m-assure-ic">{ASSURANCE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* Companion apps (Dec 26, 2026, Sammy's direction via Wendy): Ridgefront
+   Accounting and Ridgefront Office are separate Ridgefront apps made to
+   sit alongside WorkTeams. This section only encourages adding them and
+   links out to their own sites — informational links only: no prices, no
+   bundle numbers, no sign-up or purchase happens here, and nothing here
+   claims the apps exchange data. Wording lives in lib/public-i18n.mjs
+   (English + Spanish), like every other string on this page. */
+const COMPANION_CARDS = [
+  { key: "accounting", icon: I.book, href: "https://ridgefrontaccounting.com" },
+  { key: "office", icon: I.folder, href: "https://ridgefrontoffice.com" },
+];
+
+function Companions() {
+  const { t } = usePublicLang();
+  const c = t.companions;
+  return (
+    <section className="wt2-m-section wt2-m-companions">
+      <p className="wt2-m-eyebrow">{c.eyebrow}</p>
+      <h2 className="wt2-m-h2">{c.title}</h2>
+      <p className="wt2-m-section-sub">{c.body}</p>
+      <div className="wt2-m-companion-grid">
+        {COMPANION_CARDS.map(({ key, icon, href }) => (
+          <article key={key} className="wt2-m-assure-card">
+            <span className="wt2-m-assure-ic">{icon}</span>
+            <strong>{c[`${key}Title`]}</strong>
+            <p>{c[`${key}Body`]}</p>
+            <p className="wt2-m-companion-linkrow">
+              <a href={href} target="_blank" rel="noopener noreferrer" className="wt2-m-companion-link">
+                {c[`${key}Link`]} {I.arrow}
+              </a>
+            </p>
           </article>
         ))}
       </div>
@@ -579,7 +686,7 @@ function FinalCta() {
 }
 
 function SiteFooter() {
-  const { t } = usePublicLang();
+  const { lang, t } = usePublicLang();
   const f = t.footer;
   return (
     <footer className="wt2-m-footer">
@@ -591,7 +698,7 @@ function SiteFooter() {
         <p>{f.tagline}</p>
         <p>{f.questions} <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></p>
         <span className="wt2-m-footer-links">
-          <Link href="/temp">{f.temp}</Link>
+          <Link href={publicBrochureHref(lang, "/temp")}>{f.temp}</Link>
           <Link href="/privacy">{f.privacy}</Link>
           <Link href="/terms">{f.terms}</Link>
           <Link href="/login">{f.signIn}</Link>

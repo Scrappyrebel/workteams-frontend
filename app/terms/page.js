@@ -1,3 +1,4 @@
+import { PublicUpdateScope } from "../../components/RidgefrontUpdate";
 import Link from "next/link";
 
 export const metadata = {
@@ -12,6 +13,7 @@ const p = { lineHeight: 1.7, color: "var(--ink-soft)" };
 export default function TermsPage() {
   return (
     <main className="site-shell" style={{ maxWidth: 760 }}>
+      <PublicUpdateScope appId="workteams" />
       <p className="eyebrow">LEGAL</p>
       <h1 style={{ fontSize: "2rem", margin: "6px 0 4px" }}>Terms of Service</h1>
       <p style={{ color: "var(--muted)", marginBottom: 26 }}>Last updated: October 7, 2026</p>

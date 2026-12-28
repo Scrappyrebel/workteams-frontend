@@ -1,5 +1,7 @@
 "use client";
 
+import WorkTeamsUpdateScope from "../../../../components/WorkTeamsUpdateScope";
+
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -9,7 +11,7 @@ import { TIERS } from "../../../../lib/tiers";
 const TIER_ORDER = ["starter", "plus", "pro"];
 
 export default function SalesPage() {
-  const { company, loading } = useCompany();
+  const { company, member, loading } = useCompany();
   const [owner, setOwner] = useState(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -40,6 +42,7 @@ export default function SalesPage() {
 
   return (
     <div>
+      {company?.id && data && !error && <WorkTeamsUpdateScope userId={member?.user_id} companyId={company.id} memberId={member?.id} surface="sales" />}
       <p className="eyebrow">PRODUCT OWNER</p>
       <h2 style={{ fontSize: "1.8rem" }}>App Sales dashboard</h2>
       <p style={{ color: "var(--muted)" }}>

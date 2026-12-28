@@ -50,11 +50,11 @@ const PAGE = "app/app/[companyId]/bids/page.js";
 const DETAIL = "app/app/[companyId]/bids/[id]/page.js";
 const TODAY = "2026-11-03";
 
-test("existing load selects, create payload, filters and wording are unchanged", () => {
+test("counted load preserves fields, create payload, filters and wording", () => {
   const page = read(PAGE);
   for (const needle of [
-    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")',
-    '.from("bid_items").select("bid_id, quantity, unit_price")',
+    '.select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)", { count: "exact" })',
+    '.select("id, bid_id, quantity, unit_price", { count: "exact" })',
     '.eq("company_id", company.id)',
     '.order("created_at", { ascending: false })',
     'status: "draft"',
@@ -75,29 +75,15 @@ test("existing load selects, create payload, filters and wording are unchanged",
   }
   // The create insert carries exactly the fields it always has —
   // no total, no new column, nothing removed.
-  const insertStart = page.indexOf('.from("bids").insert({');
+  const insertStart = page.indexOf('.from("bids").insert(payload)');
   assert.ok(insertStart > -1, "bids insert present");
-  const insertBlock = page.slice(insertStart, page.indexOf("});", insertStart));
-  for (const key of [
-    "company_id: company.id",
-    "client_name: form.client_name.trim()",
-    "client_email: form.client_email.trim() || null",
-    "title: form.title.trim()",
-    "description: form.description.trim() || null",
-    "location_id: form.location_id || null",
-    "valid_until: form.valid_until || null",
-    'status: "draft"',
-    "pricing_mode: pm",
-    'hours: pm === "hourly" ? parseFloat(form.hours) || null : null',
-    'hourly_rate: pm === "hourly" ? parseFloat(form.hourly_rate) || null : null',
-    'square_footage: pm === "sqft" ? parseFloat(form.square_footage) || null : null',
-    'rate_per_sqft: pm === "sqft" ? parseFloat(form.rate_per_sqft) || null : null',
-    "frequency: form.frequency || null",
-    'job_type: form.job_type || "commercial"',
-  ]) {
-    assert.ok(insertBlock.includes(key), `create payload keeps: ${key}`);
-  }
-  assert.ok(!insertBlock.includes("total"), "create payload still stores no total (totals are derived)");
+  const saveStart=page.indexOf("async function save(e)");
+  const block=page.slice(page.indexOf("const payload=",saveStart),insertStart);
+  const writeHelper=read("lib/bid-write-receipt.mjs");
+  for(const key of ["company_id: company.id","...fields",'status: "draft"',"pricing_mode: pm","hours: values.hours","hourly_rate: values.hourly_rate","square_footage: values.square_footage","rate_per_sqft: values.rate_per_sqft"])assert.ok(block.includes(key),"create payload keeps: "+key);
+  for(const key of ["client_name:","client_email","title:","description:","location_id","valid_until:","frequency","job_type"])assert.ok(writeHelper.includes(key),"validated draft keeps: "+key);
+  assert.ok(page.indexOf("validatedBidPricing({ ...form, mode: pm })") < insertStart && page.includes("validatedBidPricing({ ...form, mode: pm })")&&page.includes("draftBidFields(snapshot,locations)"), "create numeric and detail validation before writing");
+  assert.ok(!block.includes("total"), "create payload still stores no total (totals are derived)");
 });
 
 test("only the directed writes exist; protected areas absent; detail page untouched by this build", () => {
@@ -248,3 +234,5 @@ test("page wires the glance panel, follow-up panel, search, sort, and honest emp
   }
   assert.ok(page.includes("No {STATUS_LABELS[filter]} bids."), "filter-aware empty state present");
 });
+
+await import("./check-bid-list-pagination.mjs");

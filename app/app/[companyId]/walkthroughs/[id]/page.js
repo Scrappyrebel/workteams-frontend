@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "../../../../../lib/supabase";
 import { useCompany } from "../../../../../lib/company-context";
@@ -25,6 +25,11 @@ import {
   validatePhotoFile,
   withSignedUrls,
 } from "../../../../../lib/walkthrough-photos";
+
+import { readWalkthroughAreas } from "../../../../../lib/walkthrough-area-read.mjs";
+import { saveWalkthroughArea } from "../../../../../lib/walkthrough-area-write.mjs";
+import { appointmentIso, confirmWalkthroughDetails } from "../../../../../lib/walkthrough-detail-write.mjs";
+import { areaMeasurementPayload, areaNumber, measuredAreaPreview, useManualAreaOnEdit } from "../../../../../lib/walkthrough-measurements.mjs";
 
 const emptyArea = { area_name: "", length_ft: "", width_ft: "", square_footage: "", notes: "", custom_task: "", floor_type: "", toilets_count: "", urinals_count: "", sinks_count: "" };
 
@@ -142,16 +147,25 @@ export default function WalkthroughDetailPage() {
   const wid = params.id;
   const { company, member, loading } = useCompany();
   const [walkthrough, setWalkthrough] = useState(null);
-  const [areas, setAreas] = useState([]);
+  const [areaRead, setAreaRead] = useState({ key: null, status: "loading", rows: [] });
+  const areaRequest = useRef(0);
+  const areaKey = JSON.stringify([company?.id, wid, member?.id, member?.role]);
+  const areaReady = areaRead.key === areaKey && areaRead.status === "ready";
+  const areas = areaReady ? areaRead.rows : [];
   const [form, setForm] = useState(emptyArea);
   const [checked, setChecked] = useState([]);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const areaSaveInFlight = useRef(false);
+  const currentAreaKey = useRef(areaKey);
+  currentAreaKey.current = areaKey;
   const [manualSqft, setManualSqft] = useState(false);
   const [copied, setCopied] = useState(false);
   const [editingWt, setEditingWt] = useState(false);
   const [wtForm, setWtForm] = useState({ name: "", notes: "" });
   const [savingWt, setSavingWt] = useState(false);
+  const detailsBusy = useRef(null);
+  const detailsParent = useRef(null);
   const [creatingWOs, setCreatingWOs] = useState(false);
   const [linkedBid, setLinkedBid] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -176,17 +190,27 @@ export default function WalkthroughDetailPage() {
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "walkthroughs", member?.role);
 
   async function load() {
-    const sb = supabase();
-    const { data } = await sb
+    const request = ++areaRequest.current;
+    detailsParent.current = null;
+    setAreaRead({ key: areaKey, status: "loading", rows: [] });
+    setLoadError(null);
+    let parentLoaded = false;
+    try {
+      const sb = supabase();
+    const { data, error } = await sb
       .from("walkthroughs")
       .select("*, locations(name)")
       .eq("id", wid)
       .eq("company_id", company.id)
       .single();
-    if (!data) {
-      setLoadError("Couldn't open this walkthrough. It may have been deleted.");
+    if (request !== areaRequest.current) return;
+    if (error || !data) {
+      setAreaRead({ key: areaKey, status: "error", rows: [] });
+      setLoadError("Could not load this walkthrough. Retry before relying on the record.");
       return;
     }
+    parentLoaded = true;
+    if (data.id === wid && data.company_id === company.id) detailsParent.current = areaKey;
     setWalkthrough(data);
     // Conversion trail: when a bid is linked, read its stored title and
     // status so the record can show where that bid stands. Fail-soft —
@@ -229,19 +253,25 @@ export default function WalkthroughDetailPage() {
       setPhotosReady(true);
       setPhotos(await withSignedUrls(sb, ph || []));
     }
-    const { data: ar } = await sb
-      .from("walkthrough_areas")
-      .select("*")
-      .eq("walkthrough_id", wid)
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true });
-    setAreas(ar || []);
+    if (request !== areaRequest.current) return;
+    const rows = await readWalkthroughAreas(sb, wid);
+    if (request === areaRequest.current) setAreaRead({ key: areaKey, status: "ready", rows });
+    } catch {
+      if (request === areaRequest.current) {
+        setAreaRead({ key: areaKey, status: "error", rows: [] });
+        if (!parentLoaded) setLoadError("Could not load this walkthrough. Retry before relying on the record.");
+      }
+    }
   }
 
   useEffect(() => {
     if (!loading && company && allowed && isManager) load();
+    return () => { areaRequest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company, allowed, isManager, wid]);
+
+  // Never retain a typed area from a different company, user or walkthrough.
+  useEffect(() => { cancelEdit(); setSaving(false); setEditingWt(false); setSavingWt(false); setSavingIntake(false); setSavingAnswers(false); }, [areaKey]);
 
   const totalSqft = areas.reduce((s, a) => s + Number(a.square_footage || 0), 0);
 
@@ -271,7 +301,7 @@ export default function WalkthroughDetailPage() {
       sinks_count: a.sinks_count != null ? String(a.sinks_count) : "",
     });
     setAreaAnswers(a.details && typeof a.details === "object" ? a.details : {});
-    setManualSqft(!(a.length_ft && a.width_ft));
+    setManualSqft(useManualAreaOnEdit(a));
     setChecked(Array.isArray(a.tasks) ? [...a.tasks] : []);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -286,80 +316,123 @@ export default function WalkthroughDetailPage() {
 
   async function saveArea(e) {
     e.preventDefault();
+    if (!areaReady) return;
+    if (areaSaveInFlight.current || loading || !company || !allowed || !isManager ||
+        walkthrough?.id !== wid || walkthrough.company_id !== company.id) return;
     if (!form.area_name.trim()) {
       alert("Give the area a name (e.g. Lobby, Restroom 1).");
       return;
     }
+    let measurements;
+    try {
+      measurements = areaMeasurementPayload(form, manualSqft, areaQReady);
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
+    const request = areaRequest.current;
+    const stillCurrent = () => currentAreaKey.current === areaKey && areaRequest.current === request;
+    areaSaveInFlight.current = true;
     setSaving(true);
     const payload = {
       area_name: form.area_name.trim(),
-      length_ft: parseFloat(form.length_ft) || null,
-      width_ft: parseFloat(form.width_ft) || null,
-      square_footage: parseFloat(form.square_footage) || 0,
+      ...measurements,
       tasks: checked,
       notes: form.notes.trim() || null,
     };
     if (areaQReady) {
       payload.floor_type = form.floor_type || null;
-      payload.toilets_count = parseInt(form.toilets_count, 10) || null;
-      payload.urinals_count = parseInt(form.urinals_count, 10) || null;
-      payload.sinks_count = parseInt(form.sinks_count, 10) || null;
       payload.details = pruneAnswers(areaAnswers);
     }
-    let error;
-    if (editing) {
-      ({ error } = await supabase().from("walkthrough_areas").update(payload).eq("id", editing));
-    } else {
-      ({ error } = await supabase().from("walkthrough_areas").insert({
-        walkthrough_id: wid,
-        sort_order: areas.length,
-        ...payload,
-      }));
-    }
-    setSaving(false);
-    if (error) alert("Could not save area: " + error.message);
-    else {
+    try {
+      const sb = supabase();
+      const receipt = await saveWalkthroughArea(sb, {walkthroughId:wid,editing,areas,payload});
+      if (!stillCurrent()) return;
+      // The confirmed receipt is separate from refreshing the complete area list.
+      // Do not reload the whole walkthrough and discard unsaved phone answers.
       cancelEdit();
-      load();
+      setAreaRead({ key: areaKey, status: "loading", rows: [] });
+      try {
+        const rows = await readWalkthroughAreas(sb, wid);
+        if (!stillCurrent()) return;
+        if (!rows.some(row=>row.id===receipt.id)) throw Error("Saved area missing");
+        setAreaRead({ key: areaKey, status: "ready", rows });
+      } catch {
+        if (stillCurrent()) {
+          setAreaRead({ key: areaKey, status: "error", rows: [] });
+          alert("Area saved, but the complete list could not be refreshed. Retry loading the list before using it.");
+        }
+      }
+    } catch (error) {
+      if (stillCurrent()) {
+        setAreaRead({ key: areaKey, status: "error", rows: [] });
+        alert(error?.message || "The area save could not be confirmed. Refresh the saved area list before trying again.");
+      }
+    } finally {
+      areaSaveInFlight.current = false;
+      if (currentAreaKey.current === areaKey) setSaving(false);
     }
   }
 
   async function removeArea(id) {
+    if (!areaReady) return;
     if (!confirm("Delete this area?")) return;
     const { error } = await supabase().from("walkthrough_areas").delete().eq("id", id);
     if (error) alert("Could not delete: " + error.message);
     else load();
   }
 
-  async function saveIntake() {
-    setSavingIntake(true);
-    const patch = {
-      intake: pruneAnswers(intakeForm),
-      scheduled_at: apptForm.scheduled_at ? new Date(apptForm.scheduled_at).toISOString() : null,
-      meet_contact: apptForm.meet_contact.trim() || null,
-      entry_notes: apptForm.entry_notes.trim() || null,
-    };
-    const { error } = await supabase().from("walkthroughs").update(patch).eq("id", wid);
-    setSavingIntake(false);
-    if (error) {
-      if (isMissingSchemaError(error)) setWtQReady(false);
-      alert("Could not save phone answers: " + error.message);
-    } else {
-      setWalkthrough((w) => (w ? { ...w, ...patch } : w));
+  async function saveDetails(kind, patch, setPending) {
+    if (detailsBusy.current) return false;
+    if (loading || !company || !isManager || !allowed || detailsParent.current !== areaKey ||
+        walkthrough?.id !== wid || walkthrough.company_id !== company.id) {
+      alert("Refresh this walkthrough before saving its details.");
+      return false;
+    }
+    const request=areaRequest.current;
+    const stillCurrent=()=>currentAreaKey.current===areaKey && areaRequest.current===request;
+    const action={kind};
+    detailsBusy.current=action;
+    setPending(true);
+    try {
+      const receipt=await confirmWalkthroughDetails(supabase(),{companyId:company.id,walkthroughId:wid,patch});
+      if (!stillCurrent()) return false;
+      setWalkthrough(w=>w?.id===wid&&w.company_id===company.id?{...w,...receipt}:w);
+      return true;
+    } catch(error) {
+      if (stillCurrent()) {
+        if (kind!=="header" && isMissingSchemaError(error)) setWtQReady(false);
+        detailsParent.current=null;
+        alert("Could not confirm the walkthrough save. Refresh the saved record before retrying.");
+      }
+      return false;
+    } finally {
+      if (detailsBusy.current===action) detailsBusy.current=null;
+      if(currentAreaKey.current===areaKey) setPending(false);
     }
   }
 
+  async function saveHeader() {
+    if (!wtForm.name.trim()) { alert("Name is required."); return; }
+    if (await saveDetails("header",{name:wtForm.name.trim(),notes:wtForm.notes.trim()||null},setSavingWt)) setEditingWt(false);
+  }
+
+  async function saveIntake() {
+    let scheduled_at;
+    try { scheduled_at=appointmentIso(apptForm.scheduled_at); }
+    catch(error){ alert(error.message); return; }
+    const patch = {
+      intake: pruneAnswers(intakeForm),
+      scheduled_at,
+      meet_contact: apptForm.meet_contact.trim() || null,
+      entry_notes: apptForm.entry_notes.trim() || null,
+    };
+    await saveDetails("intake",patch,setSavingIntake);
+  }
+
   async function saveAnswers() {
-    setSavingAnswers(true);
     const patch = { answers: pruneAnswers(answersForm) };
-    const { error } = await supabase().from("walkthroughs").update(patch).eq("id", wid);
-    setSavingAnswers(false);
-    if (error) {
-      if (isMissingSchemaError(error)) setWtQReady(false);
-      alert("Could not save walkthrough answers: " + error.message);
-    } else {
-      setWalkthrough((w) => (w ? { ...w, ...patch } : w));
-    }
+    await saveDetails("answers",patch,setSavingAnswers);
   }
 
   async function addPhotos(e) {
@@ -403,6 +476,7 @@ export default function WalkthroughDetailPage() {
   }
 
   async function copyScope() {
+    if (!areaReady) return;
     const text = buildScope(walkthrough, areas);
     try {
       await navigator.clipboard.writeText(text);
@@ -426,6 +500,7 @@ export default function WalkthroughDetailPage() {
   }
 
   async function useInBid() {
+    if (!areaReady) return;
     const sb = supabase();
     if (walkthrough.bid_id) {
       // Link existing draft bid: fill its sqft total.
@@ -471,6 +546,7 @@ export default function WalkthroughDetailPage() {
   }
 
   async function createWorkOrders() {
+    if (!areaReady) return;
     if (areas.length === 0) {
       alert("Add at least one area first.");
       return;
@@ -521,7 +597,8 @@ export default function WalkthroughDetailPage() {
       <div>
         <p className="eyebrow">WALKTHROUGHS</p>
         <section className="panel" style={{ padding: 22, marginTop: 18 }}>
-          <p>{loadError}</p>
+          <p role="alert">{loadError}</p>
+          <button type="button" onClick={load} style={ghostBtn}>Retry loading</button>
           <Link href={`/app/${company.id}/walkthroughs`} style={{ color: "var(--brand-deep)", fontWeight: 700 }}>
             ← Back to walkthroughs
           </Link>
@@ -531,7 +608,12 @@ export default function WalkthroughDetailPage() {
   }
   if (!walkthrough) return <p>Loading…</p>;
 
-  const scopeText = buildScope(walkthrough, areas);
+  let displayedSqft = "—";
+  try {
+    const value = areaNumber(form.square_footage);
+    if (value !== null) displayedSqft = value.toLocaleString();
+  } catch { displayedSqft = "Invalid measurement"; }
+  const scopeText = areaReady ? buildScope(walkthrough, areas) : "";
   const intakeSaved = walkthrough.intake && typeof walkthrough.intake === "object" ? walkthrough.intake : {};
   const answersSaved = walkthrough.answers && typeof walkthrough.answers === "object" ? walkthrough.answers : {};
 
@@ -556,25 +638,17 @@ export default function WalkthroughDetailPage() {
       ) : (
         <div className="panel" style={{ padding: 18, marginBottom: 16 }}>
           <div style={{ display: "grid", gap: 8 }}>
-            <input value={wtForm.name} onChange={(e) => setWtForm({ ...wtForm, name: e.target.value })} placeholder="Walkthrough name" style={input} />
-            <input value={wtForm.notes} onChange={(e) => setWtForm({ ...wtForm, notes: e.target.value })} placeholder="Notes" style={input} />
+            <input disabled={savingWt} value={wtForm.name} onChange={(e) => setWtForm({ ...wtForm, name: e.target.value })} placeholder="Walkthrough name" style={input} />
+            <input disabled={savingWt} value={wtForm.notes} onChange={(e) => setWtForm({ ...wtForm, notes: e.target.value })} placeholder="Notes" style={input} />
             <div style={{ display: "flex", gap: 8 }}>
               <button
-                disabled={savingWt}
-                onClick={async () => {
-                  if (!wtForm.name.trim()) { alert("Name is required."); return; }
-                  setSavingWt(true);
-                  const sb = supabase();
-                  const { error } = await sb.from("walkthroughs").update({ name: wtForm.name.trim(), notes: wtForm.notes.trim() || null }).eq("id", wid);
-                  setSavingWt(false);
-                  if (error) alert("Could not save: " + error.message);
-                  else { setWalkthrough({ ...walkthrough, name: wtForm.name.trim(), notes: wtForm.notes.trim() || null }); setEditingWt(false); }
-                }}
+                disabled={savingWt || savingIntake || savingAnswers}
+                onClick={saveHeader}
                 style={primaryBtn}
               >
                 {savingWt ? "Saving…" : "Save"}
               </button>
-              <button onClick={() => setEditingWt(false)} style={ghostBtnWide}>Cancel</button>
+              <button disabled={savingWt} onClick={() => setEditingWt(false)} style={ghostBtnWide}>Cancel</button>
             </div>
           </div>
         </div>
@@ -637,6 +711,7 @@ export default function WalkthroughDetailPage() {
         </p>
       </section>
 
+
       {wtQReady === false && (
         <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "0 0 16px" }}>
           The phone-question set turns on with the latest WorkTeams update.
@@ -686,13 +761,22 @@ export default function WalkthroughDetailPage() {
                 style={{ ...input, marginTop: 6, fontWeight: 400 }}
               />
             </label>
-            <button onClick={saveIntake} disabled={savingIntake} style={primaryBtn}>
+            <button onClick={saveIntake} disabled={savingIntake || savingWt || savingAnswers} style={primaryBtn}>
               {savingIntake ? "Saving…" : "Save phone answers"}
             </button>
           </div>
         </section>
       )}
 
+      {!areaReady && (
+        <section className="panel" style={{ padding: 18, marginBottom: 16 }}>
+          {areaRead.key === areaKey && areaRead.status === "error" ? <>
+            <p role="alert">The complete area list could not be verified. Square footage, scope, bid conversion and area work orders are unavailable until it loads.</p>
+            <button type="button" onClick={load} style={ghostBtn}>Retry loading areas</button>
+          </> : <p role="status">Loading all walkthrough areas…</p>}
+        </section>
+      )}
+      {areaReady && <>
       <div className="panel" style={{ padding: 18, marginBottom: 16, background: "var(--brand)", color: "#fff", border: "none" }}>
         <div style={{ fontSize: "0.85rem", opacity: 0.85 }}>Total square footage</div>
         <div style={{ fontSize: "2rem", fontWeight: 800 }}>{Math.round(totalSqft).toLocaleString()} sq ft</div>
@@ -709,6 +793,7 @@ export default function WalkthroughDetailPage() {
           </p>
         )}
         <form onSubmit={saveArea} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <fieldset disabled={saving} style={{ display: "contents" }}>
           <input
             value={form.area_name}
             onChange={(e) => setForm({ ...form, area_name: e.target.value })}
@@ -723,8 +808,7 @@ export default function WalkthroughDetailPage() {
                 value={form.length_ft}
                 onChange={(e) => {
                   const v = e.target.value;
-                  const l = parseFloat(v) || 0, w = parseFloat(form.width_ft) || 0;
-                  setForm({ ...form, length_ft: v, square_footage: l && w ? String(Math.round(l * w * 100) / 100) : form.square_footage });
+                  setForm({ ...form, length_ft: v, square_footage: measuredAreaPreview(v, form.width_ft) });
                   setManualSqft(false);
                 }}
                 placeholder="e.g. 20"
@@ -739,8 +823,7 @@ export default function WalkthroughDetailPage() {
                 value={form.width_ft}
                 onChange={(e) => {
                   const v = e.target.value;
-                  const l = parseFloat(form.length_ft) || 0, w = parseFloat(v) || 0;
-                  setForm({ ...form, width_ft: v, square_footage: l && w ? String(Math.round(l * w * 100) / 100) : form.square_footage });
+                  setForm({ ...form, width_ft: v, square_footage: measuredAreaPreview(form.length_ft, v) });
                   setManualSqft(false);
                 }}
                 placeholder="e.g. 12.5"
@@ -751,7 +834,7 @@ export default function WalkthroughDetailPage() {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <div style={{ flex: 1, padding: "11px 13px", borderRadius: 12, border: "1px solid var(--line)", background: "#f7f5f0", fontWeight: 800 }}>
-              = {form.square_footage ? Number(form.square_footage).toLocaleString() : "—"} sq ft
+              = {displayedSqft} sq ft
             </div>
           </div>
           {manualSqft ? (
@@ -879,6 +962,7 @@ export default function WalkthroughDetailPage() {
               <button type="button" onClick={cancelEdit} style={ghostBtn}>Cancel</button>
             )}
           </div>
+          </fieldset>
         </form>
       </section>
 
@@ -914,13 +998,14 @@ export default function WalkthroughDetailPage() {
                 {a.notes && <div style={{ fontSize: "0.85rem", color: "var(--muted)", marginTop: 6 }}>Note: {a.notes}</div>}
               </div>
               <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                <button onClick={() => startEdit(a)} style={ghostBtn}>Edit</button>
+                <button disabled={saving} onClick={() => startEdit(a)} style={ghostBtn}>Edit</button>
                 <button onClick={() => removeArea(a.id)} style={dangerGhost}>✕</button>
               </div>
             </div>
           </div>
         ))}
       </div>
+      </>}
 
       {wtQReady === false && (
         <p style={{ fontSize: "0.85rem", color: "var(--muted)", margin: "0 0 20px" }}>
@@ -978,7 +1063,7 @@ export default function WalkthroughDetailPage() {
                 />
               </div>
             </div>
-            <button onClick={saveAnswers} disabled={savingAnswers} style={primaryBtn}>
+            <button onClick={saveAnswers} disabled={savingAnswers || savingWt || savingIntake} style={primaryBtn}>
               {savingAnswers ? "Saving…" : "Save walkthrough answers"}
             </button>
           </div>
@@ -1036,7 +1121,7 @@ export default function WalkthroughDetailPage() {
         </section>
       )}
 
-      {areas.length > 0 && (
+      {areaReady && areas.length > 0 && (
         <section className="panel" style={{ padding: 18, marginBottom: 20 }}>
           <h3 style={{ margin: "0 0 10px", fontSize: "1.1rem" }}>Scope of work</h3>
           <pre style={{ whiteSpace: "pre-wrap", fontSize: "0.85rem", background: "var(--surface-muted, #f6f7f9)", padding: 12, borderRadius: 10, margin: "0 0 12px" }}>

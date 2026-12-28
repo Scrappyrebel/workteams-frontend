@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCompany } from "../../../../lib/company-context";
 import { supabase } from "../../../../lib/supabase";
 import { ensurePush, enablePush, disablePush } from "../../../../lib/push-client";
 import EmergencyButton from "../../../../components/EmergencyButton";
+import WorkTeamsUpdateScope from "../../../../components/WorkTeamsUpdateScope";
+import { getSafetyRegistry } from "../../../../lib/ridgefront-update-safety.mjs";
+import { makeNotificationObservation, notificationWriteObservation, readNotificationControls } from "../../../../lib/notification-update-observation.mjs";
 
 // Per-category phone-notification choices (migration 068). A member with
 // no saved row has every category ON. Until the migration runs, the panel
@@ -45,24 +48,72 @@ export default function NotificationSettingsPage() {
   const [quietReady, setQuietReady] = useState(true);
   const [savingQuiet, setSavingQuiet] = useState(false);
 
+  // Update observation only: two original request roots and one exact
+  // existing member settings row. No change to alert or push behavior.
+  const prefsRoot=useRef(null),quietRoot=useRef(null),updateCurrent=useRef(null);
+  updateCurrent.current={companyId:company?.id,memberId:member?.id,userId:member?.user_id,status,
+    prefs,prefsReady,savingKey,quiet,quietReady,savingQuiet};
+  const updateObservation=useMemo(()=>makeNotificationObservation({companyId:company?.id,memberId:member?.id,userId:member?.user_id},
+    ()=>{if(typeof window!=="undefined")getSafetyRegistry().invalidate()}),[company?.id,member?.id,member?.user_id]);
+  const updateSafe=()=>updateObservation.safe(updateCurrent.current,
+    readNotificationControls(prefsRoot.current,"prefs"),readNotificationControls(quietRoot.current,"quiet"));
+  useEffect(()=>{
+    if(!company?.id)return;
+    let removePrefs,removeQuiet;
+    try {
+      const registry=getSafetyRegistry();
+      removePrefs=registry.registerManagedRoot(()=>prefsRoot.current,updateSafe,
+        {retainOnUnmount:updateObservation.retain,label:"notifications-prefs"});
+      removeQuiet=registry.registerManagedRoot(()=>quietRoot.current,updateSafe,
+        {retainOnUnmount:updateObservation.retain,label:"notifications-quiet",
+         allowsButton:el=>el.matches('button[data-rf-notification-save="quiet"]')});
+    } catch { /* absent guard means updater waits; original page still runs */ }
+    return ()=>{try{removePrefs?.();removeQuiet?.()}catch{}};
+  },[updateObservation]);
+  function signalUpdateIfSafe(){try{if(updateSafe())getSafetyRegistry().signalCheckpoint()}catch{}}
+  useEffect(signalUpdateIfSafe,[status,prefs,quiet,prefsReady,quietReady,savingKey,savingQuiet,updateObservation]);
+  function observeSaved(ticket,error,stamp){
+    // Original write has settled, separate from its still-pending read.
+    // Another original action may now occur; only the exact final full
+    // row of an all-acknowledged sequence can certify safe replacement.
+    if(!updateObservation.acknowledgeWrite(ticket,error,updateCurrent.current))return;
+    const currentScope={companyId:company.id,memberId:member.id,userId:member.user_id};
+    try{
+      void notificationWriteObservation(supabase(),currentScope,stamp).then(receipt=>{
+        updateObservation.finishWrite(ticket,receipt,updateCurrent.current);
+        signalUpdateIfSafe();
+      });
+    }catch{updateObservation.finishWrite(ticket,{state:"failed"},updateCurrent.current)}
+  }
+  function observedQuiet(next){updateObservation.editQuiet(next);setQuiet(next)}
+
+
   useEffect(() => {
     if (!company?.id) return;
-    ensurePush({
+    const updatePush=updateObservation.beginPush();
+    const originalPush=ensurePush({
       companyId: company.id,
       getSession: () => supabase().auth.getSession(),
       onStatus: setStatus,
     });
+    Promise.resolve(originalPush).then(result=>{
+      let permission=null;try{permission=typeof Notification==="undefined"?null:Notification.permission}catch{}
+      updateObservation.finishPush(updatePush,result,permission);
+      signalUpdateIfSafe();
+    },()=>updateObservation.finishPush(updatePush,null,null));
   }, [company?.id]);
 
   useEffect(() => {
     if (!company?.id || !member?.id) return;
     (async () => {
+      const updateRead=updateObservation.beginLoad("prefs");
       const { data, error } = await supabase()
         .from("member_notification_preferences")
         .select("schedule_changes, messages, customer_replies, pay")
         .eq("company_id", company.id)
         .eq("member_id", member.id)
         .maybeSingle();
+      updateObservation.finishLoad(updateRead,{data,error});
       if (error) {
         // Table not there yet (migration 068 not run): show the panel in
         // its honest "turns on with the update" state.
@@ -87,12 +138,14 @@ export default function NotificationSettingsPage() {
   useEffect(() => {
     if (!company?.id || !member?.id) return;
     (async () => {
+      const updateRead=updateObservation.beginLoad("quiet");
       const { data, error } = await supabase()
         .from("member_notification_preferences")
         .select("quiet_hours_start, quiet_hours_end")
         .eq("company_id", company.id)
         .eq("member_id", member.id)
         .maybeSingle();
+      updateObservation.finishLoad(updateRead,{data,error});
       if (error) {
         setQuietReady(false);
         setQuiet({ start: "", end: "" });
@@ -118,6 +171,9 @@ export default function NotificationSettingsPage() {
     }
     const off = !start || start === end;
     setSavingQuiet(true);
+    const stamp=new Date().toISOString();
+    const updateTicket=updateObservation.beginWrite("quiet",updateCurrent.current,
+      {prefs,quiet:off?{start:"",end:""}:{start,end}},stamp);
     const { error } = await supabase()
       .from("member_notification_preferences")
       .upsert(
@@ -126,16 +182,18 @@ export default function NotificationSettingsPage() {
           member_id: member.id,
           quiet_hours_start: off ? null : start,
           quiet_hours_end: off ? null : end,
-          updated_at: new Date().toISOString(),
+          updated_at: stamp,
         },
         { onConflict: "company_id,member_id" }
       );
     setSavingQuiet(false);
     if (error) {
+      observeSaved(updateTicket,error,stamp);
       alert("Could not save quiet hours: " + error.message);
       return;
     }
     setQuiet(off ? { start: "", end: "" } : { start, end });
+    observeSaved(updateTicket,error,stamp);
   }
 
   async function togglePref(key) {
@@ -143,10 +201,12 @@ export default function NotificationSettingsPage() {
     const next = { ...prefs, [key]: !prefs[key] };
     setPrefs(next);
     setSavingKey(key);
+    const stamp=new Date().toISOString();
+    const updateTicket=updateObservation.beginWrite("prefs",updateCurrent.current,{prefs:next,quiet},stamp);
     const { error } = await supabase()
       .from("member_notification_preferences")
       .upsert(
-        { company_id: company.id, member_id: member.id, [key]: next[key], updated_at: new Date().toISOString() },
+        { company_id: company.id, member_id: member.id, [key]: next[key], updated_at: stamp },
         { onConflict: "company_id,member_id" }
       );
     setSavingKey(null);
@@ -154,6 +214,7 @@ export default function NotificationSettingsPage() {
       setPrefs(prefs); // put it back — never show a choice that didn't save
       alert("Could not save that choice: " + error.message);
     }
+    observeSaved(updateTicket,error,stamp);
   }
 
   if (loading || !company) return <p>Loading…</p>;
@@ -177,6 +238,7 @@ export default function NotificationSettingsPage() {
 
   return (
     <div>
+      <WorkTeamsUpdateScope userId={member?.user_id} companyId={company.id} memberId={member?.id} surface="notifications" notificationOwner={isOwner===true} />
       <p className="eyebrow">NOTIFICATIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Notification settings</h2>
 
@@ -201,7 +263,7 @@ export default function NotificationSettingsPage() {
         {status === "blocked" && <p style={{ color: "#b3261e", fontWeight: 700 }}>Notifications are blocked in your device/browser settings. Allow notifications for WorkTeams, then return here.</p>}
       </section>
 
-      <section className="panel" style={{ padding: 20, marginTop: 16 }}>
+      <section ref={prefsRoot} className="panel" style={{ padding: 20, marginTop: 16 }}>
         <h3>Which alerts buzz your phone</h3>
         <p style={{ color: "var(--muted)" }}>
           Pick the kinds of phone notifications you want. Everything starts on.
@@ -244,6 +306,7 @@ export default function NotificationSettingsPage() {
             >
               <input
                 type="checkbox"
+                data-rf-notification-field={c.key}
                 checked={prefs ? prefs[c.key] : true}
                 disabled={!prefsReady || !prefs || savingKey === c.key}
                 onChange={() => togglePref(c.key)}
@@ -260,7 +323,7 @@ export default function NotificationSettingsPage() {
         </div>
       </section>
 
-      <section className="panel" style={{ padding: 20, marginTop: 16 }}>
+      <section ref={quietRoot} className="panel" style={{ padding: 20, marginTop: 16 }}>
         <h3>Quiet hours</h3>
         <p style={{ color: "var(--muted)" }}>
           Set a window and non-urgent phone notifications will not buzz your phone during it — they still
@@ -278,9 +341,10 @@ export default function NotificationSettingsPage() {
             <span style={{ fontWeight: 700 }}>Start</span>
             <input
               type="time"
+              data-rf-notification-field="start"
               value={quiet?.start || ""}
               disabled={!quietReady || !quiet || savingQuiet}
-              onChange={(e) => setQuiet({ ...(quiet || { start: "", end: "" }), start: e.target.value })}
+              onChange={(e) => observedQuiet({ ...(quiet || { start: "", end: "" }), start: e.target.value })}
               style={{ padding: "10px 12px", borderRadius: 10, border: "1px solid var(--line)", fontSize: "1rem" }}
             />
           </label>
@@ -288,13 +352,15 @@ export default function NotificationSettingsPage() {
             <span style={{ fontWeight: 700 }}>End</span>
             <input
               type="time"
+              data-rf-notification-field="end"
               value={quiet?.end || ""}
               disabled={!quietReady || !quiet || savingQuiet}
-              onChange={(e) => setQuiet({ ...(quiet || { start: "", end: "" }), end: e.target.value })}
+              onChange={(e) => observedQuiet({ ...(quiet || { start: "", end: "" }), end: e.target.value })}
               style={{ padding: "10px 12px", borderRadius: 10, border: "1px solid var(--line)", fontSize: "1rem" }}
             />
           </label>
           <button
+            data-rf-notification-save="quiet"
             onClick={() => saveQuiet(quiet)}
             disabled={!quietReady || !quiet || savingQuiet}
             style={{ padding: "10px 18px", borderRadius: 999, border: 0, background: "var(--brand)", color: "#fff", fontWeight: 800 }}
@@ -303,6 +369,7 @@ export default function NotificationSettingsPage() {
           </button>
           {(quiet?.start || quiet?.end) && (
             <button
+              data-rf-notification-save="quiet"
               onClick={() => saveQuiet({ start: "", end: "" })}
               disabled={!quietReady || savingQuiet}
               style={{ padding: "10px 18px", borderRadius: 999, border: "1px solid var(--line)", background: "#fff", fontWeight: 800 }}
@@ -326,7 +393,7 @@ export default function NotificationSettingsPage() {
         <section className="panel" style={{ padding: 20, marginTop: 16 }}>
           <h3>Need management right now?</h3>
           <p style={{ color: "var(--muted)" }}>Use the emergency button for clock problems, safety issues, customer problems, proof uploads, coverage issues, or anything that cannot wait.</p>
-          <EmergencyButton />
+          <EmergencyButton updateScopeLabel="notifications-emergency" />
         </section>
       )}
     </div>

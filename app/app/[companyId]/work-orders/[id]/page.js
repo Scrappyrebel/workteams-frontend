@@ -8,6 +8,8 @@ import { useCompany } from "../../../../../lib/company-context";
 import { useClockedIn, requireClockedIn } from "../../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../../lib/tiers";
 import WorkOrderCustomerPublication from "../../../../../components/WorkOrderCustomerPublication";
+import { readSupplyRows } from "../../../../../lib/supply-register-read.mjs";
+import {validateWorkOrderComment,confirmedWorkOrderComment} from "../../../../../lib/work-order-write.mjs";
 import {
   loadWorkOrderEvents,
   recordWorkOrderEvent,
@@ -46,6 +48,7 @@ function CompanyWorkOrder({ orderId }) {
   const [comments, setComments] = useState([]);
   const [newComment, setNewComment] = useState("");
   const [commentSaving, setCommentSaving] = useState(false);
+  const commentPending=useRef(false);
   // Depth (D-WT-30): assignee display name, recorded events, and the
   // optional completion / cancellation text captured alongside a
   // status change. All additive — nothing below changes an existing
@@ -83,11 +86,11 @@ function CompanyWorkOrder({ orderId }) {
         router.replace(`/app/${company.id}/work-orders`);
         return;
       }
-      const cmts = await sb
+      const cmts = await readSupplyRows(() => sb
         .from("work_order_comments")
-        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
+        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name:display_name)", { count: "exact" })
         .eq("work_order_id", orderId)
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: true }).order("id"));
       if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
       let name = "";
       if (data.assigned_to) {
@@ -108,7 +111,9 @@ function CompanyWorkOrder({ orderId }) {
       }
       let nextMembers = [];
       if (isManager) {
-        const result = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).order("display_name");
+        const result = await readSupplyRows(() => sb.from("team_directory")
+          .select("id, display_name", { count: "exact" })
+          .eq("company_id", company.id).order("display_name").order("id"));
         if (result.error || !Array.isArray(result.data)) throw new Error("Team unavailable");
         nextMembers = result.data;
       }
@@ -187,18 +192,23 @@ function CompanyWorkOrder({ orderId }) {
   async function addComment(e) {
     e.preventDefault();
     if (!requireClockedIn(clockedIn, "post an update")) return;
-    if (!newComment.trim()) return;
-    setCommentSaving(true);
-    const { error } = await supabase().from("work_order_comments").insert({
-      work_order_id: orderId,
-      company_id: company.id,
-      author_id: member.id,
-      body: newComment.trim(),
-    });
-    setCommentSaving(false);
-    if (error) { alert("Could not add update: " + error.message); return; }
-    setNewComment("");
-    load();
+    if(commentPending.current||!allowed||readState!=="ready"||!order||order.id!==orderId||order.company_id!==company?.id||(!isManager&&order.assigned_to!==member?.id))return;
+    const snapshot=newComment,payload=validateWorkOrderComment(snapshot,company.id,orderId,member.id);
+    if(!payload){alert("Enter update text of 1–3,000 characters.");return;}
+    const generation=request.current;let reload=false;
+    commentPending.current=true;setCommentSaving(true);
+    try{
+      const {data:saved,error}=await supabase().from("work_order_comments").insert(payload)
+        .select("id,company_id,work_order_id,author_id,body").single();
+      if(generation!==request.current)return;
+      if(error||!confirmedWorkOrderComment(saved,payload)){alert("The update could not be confirmed. Check saved updates before retrying.");return;}
+      setNewComment(current=>current===snapshot?"":current);reload=true;
+    }catch{
+      if(generation===request.current)alert("The update could not be confirmed. Check saved updates before retrying.");
+    }finally{
+      commentPending.current=false;
+      if(generation===request.current){setCommentSaving(false);if(reload)load();}
+    }
   }
 
   async function deleteComment(id) {

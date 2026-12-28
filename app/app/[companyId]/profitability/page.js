@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { useClockedIn } from "../../../../lib/use-clocked-in";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { resolveEntryPayRate, MEMBER_PAY_RATE_COLUMNS } from "../../../../lib/pay-rate";
 import { chicagoToday, chicagoDaysAgo } from "../../../../lib/dates";
+import { readProfitabilityRows, readProfitabilityEntries, numericIfPresent } from "../../../../lib/profitability-complete-read.mjs";
+import { verifiedProfitabilityEntry } from "../../../../lib/profitability-entry-validation.mjs";
 
 const RANGES = [
   { key: "30", label: "Last 30 days", days: 30 },
@@ -33,15 +35,22 @@ function downloadCsv(filename, lines) {
 }
 
 export default function ProfitabilityPage() {
+  const { company, member } = useCompany();
+  return <CompanyProfitability key={JSON.stringify([company?.id, member?.id, member?.role, company?.effectiveTier || company?.tier])}/>;
+}
+function CompanyProfitability() {
   const { company, member, loading } = useCompany();
   const { clockedIn, checking } = useClockedIn(true);
   const [locations, setLocations] = useState([]);
   const [rows, setRows] = useState([]);
   const [range, setRange] = useState("90");
   const [computing, setComputing] = useState(false);
+  const [readState, setReadState] = useState({key:null,status:"loading"});
+  const version=useRef(0);
   const [revForm, setRevForm] = useState(() => emptyEntry());
   const [expForm, setExpForm] = useState(() => emptyEntry());
   const [saving, setSaving] = useState(false);
+  const entryWrite=useRef(false);
   // Manual entry lists (migration 066 adds actor/void columns; until it
   // runs, auditReady stays false and the page keeps its pre-066 behavior:
   // entries still list and edit, void controls stay hidden).
@@ -73,22 +82,28 @@ export default function ProfitabilityPage() {
   const isManager = member && (member.role === "owner" || member.role === "admin");
   const allowed = canUseWithRole(company?.effectiveTier || company?.tier, "profitability", member?.role);
 
+  const readKey=JSON.stringify([company?.id,member?.id,range,company?.timezone,allowed,isManager,member?.role==="owner"||clockedIn]);
+  const activeReadKey=useRef(readKey);
+  activeReadKey.current=readKey;
   async function compute() {
+    if(activeReadKey.current!==readKey||loading||checking||!company?.id||!allowed||!isManager||(member.role!=="owner"&&!clockedIn))return;
+    const seq=++version.current;
     setComputing(true);
+    setReadState({key:readKey,status:"loading"});
+    try {
     const sb = supabase();
     const sel = RANGES.find((r) => r.key === range);
     const since = sel.days ? chicagoDaysAgo(sel.days, company?.timezone) : null;
 
-    const { data: locs } = await sb.from("locations").select("id, name").eq("company_id", company.id).order("name");
-    const locList = locs || [];
-    setLocations(locList);
+    const own=row=>row.company_id===company.id;
+    const locList=await readProfitabilityRows(()=>sb.from("locations").select("id, name, company_id",{count:"exact"}).eq("company_id",company.id).order("name").order("id"),own);
+    const locIds=new Set(locList.map(l=>l.id));
+    const linked=row=>!row.location_id||locIds.has(row.location_id);
 
     // Accepted bid totals per location (pricing-mode aware).
-    let bidQ = sb.from("bids")
-      .select("id, location_id, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft")
-      .eq("company_id", company.id)
-      .eq("status", "accepted");
-    const { data: bids } = await bidQ;
+    const bids=await readProfitabilityRows(()=>sb.from("bids")
+      .select("id, company_id, status, location_id, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft",{count:"exact"})
+      .eq("company_id", company.id).eq("status", "accepted").order("id"),row=>own(row)&&linked(row)&&row.status==="accepted"&&[row.hours,row.hourly_rate,row.square_footage,row.rate_per_sqft].every(numericIfPresent));
     const bidLoc = {};
     const lineIds = [];
     let bidTotals = {};
@@ -122,7 +137,12 @@ export default function ProfitabilityPage() {
       bidTotals[lid] = (bidTotals[lid] || 0) + amt;
     }
     if (lineIds.length > 0) {
-      const { data: items } = await sb.from("bid_items").select("bid_id, quantity, unit_price").in("bid_id", lineIds);
+      const items=[];
+      for(let i=0;i<lineIds.length;i+=50){
+        const batch=lineIds.slice(i,i+50),allowedBids=new Set(batch);
+        const part=await readProfitabilityRows(()=>sb.from("bid_items").select("id, bid_id, quantity, unit_price",{count:"exact"}).in("bid_id",batch).order("id"),row=>allowedBids.has(row.bid_id)&&row.quantity!=null&&row.unit_price!=null&&numericIfPresent(row.quantity)&&numericIfPresent(row.unit_price));
+        items.push(...part);
+      }
       for (const it of items || []) {
         const lid = bidLoc[it.bid_id];
         const amt = Number(it.quantity) * Number(it.unit_price);
@@ -137,46 +157,14 @@ export default function ProfitabilityPage() {
     // Manual revenue + expense entries. Full rows are kept for the entry
     // lists below the add forms; voided rows (migration 066) are listed
     // as voided and excluded from every total.
-    let revQ = sb.from("revenue_entries")
-      .select("id, location_id, amount, description, entry_date, created_at")
-      .eq("company_id", company.id)
-      .order("entry_date", { ascending: false });
-    if (since) revQ = revQ.gte("entry_date", since);
-    const { data: revs } = await revQ;
-    let expQ = sb.from("expense_entries")
-      .select("id, location_id, amount, description, entry_date, created_at")
-      .eq("company_id", company.id)
-      .order("entry_date", { ascending: false });
-    if (since) expQ = expQ.gte("entry_date", since);
-    const { data: exps } = await expQ;
-
-    // The 066 audit columns may not exist yet (the owner runs migrations
-    // separately). Probe them tolerantly — the widest read that fails
-    // falls back to legacy behavior instead of breaking the page.
-    const auditByKey = {};
-    let auditOk = false;
-    {
-      const probe = "id, voided_at, voided_by, void_reason";
-      const { data: ra, error: raErr } = await sb.from("revenue_entries").select(probe).eq("company_id", company.id);
-      const { data: ea, error: eaErr } = await sb.from("expense_entries").select(probe).eq("company_id", company.id);
-      if (!raErr && !eaErr) {
-        auditOk = true;
-        for (const r of ra || []) auditByKey["rev:" + r.id] = r;
-        for (const r of ea || []) auditByKey["exp:" + r.id] = r;
-      }
-    }
-    setAuditReady(auditOk);
-    const withAudit = (list, kind) =>
-      (list || []).map((e) => ({
-        ...e,
-        kind,
-        voided_at: auditByKey[kind + ":" + e.id]?.voided_at || null,
-        void_reason: auditByKey[kind + ":" + e.id]?.void_reason || null,
-      }));
-    const revList = withAudit(revs, "rev");
-    const expList = withAudit(exps, "exp");
-    setRevEntries(revList);
-    setExpEntries(expList);
+    const [revRead,expRead]=await Promise.all([
+      readProfitabilityEntries(sb,"revenue_entries",company.id,since),
+      readProfitabilityEntries(sb,"expense_entries",company.id,since)
+    ]);
+    if(revRead.auditReady!==expRead.auditReady||!revRead.rows.every(linked)||!expRead.rows.every(linked))throw Error("Unverified entry audit or location");
+    const auditOk=revRead.auditReady;
+    const revList=revRead.rows.map(r=>({...r,kind:"rev"}));
+    const expList=expRead.rows.map(r=>({...r,kind:"exp"}));
 
     let revTotals = {};
     let unallocRev = 0;
@@ -210,15 +198,15 @@ export default function ProfitabilityPage() {
     // rate → legacy hourly_rate). This page previously read only the legacy
     // hourly_rate column, which the dual-rate Team editor no longer
     // maintains, so labor priced at $0/stale and profit was overstated.
-    let timeQ = sb
-      .from("time_entries")
-      .select("location_id, clock_in, clock_out, member_id, clock_in_role, pay_rate_applied")
-      .eq("company_id", company.id)
-      .not("clock_out", "is", null);
-    if (since) timeQ = timeQ.gte("clock_in", since + "T00:00:00");
-    const { data: entries } = await timeQ;
-    // Pay rates live in member_pay (owner/admin-only table).
-    const { data: pay } = await sb.from("member_pay").select(MEMBER_PAY_RATE_COLUMNS).eq("company_id", company.id);
+    const entries=await readProfitabilityRows(()=>{
+      let timeQ=sb.from("time_entries")
+        .select("id, company_id, location_id, clock_in, clock_out, member_id, clock_in_role, pay_rate_applied",{count:"exact"})
+        .eq("company_id",company.id).not("clock_out","is",null).order("id");
+      if(since)timeQ=timeQ.gte("clock_in",since+"T00:00:00");
+      return timeQ;
+    },row=>own(row)&&linked(row)&&!!row.clock_out&&Number.isFinite(Date.parse(row.clock_in))&&Number.isFinite(Date.parse(row.clock_out))&&numericIfPresent(row.pay_rate_applied));
+    // Existing owner/admin-only pay rate read; same resolution and scope.
+    const pay=await readProfitabilityRows(()=>sb.from("member_pay").select(MEMBER_PAY_RATE_COLUMNS+", company_id",{count:"exact"}).eq("company_id",company.id).order("member_id"),row=>own(row)&&[row.cleaner_hourly_rate,row.manager_hourly_rate,row.hourly_rate].every(numericIfPresent),"member_id");
     const payByMember = {};
     for (const p of pay || []) payByMember[p.member_id] = p;
     let laborTotals = {};
@@ -271,20 +259,14 @@ export default function ProfitabilityPage() {
     // is by issue_date, the same basis Money by Location uses. Paid is
     // the ledger-derived amount_paid on those same invoices, so
     // Still owed = Invoiced - Paid holds per location and in total.
-    let invQ = sb.from("invoices")
-      .select("id, invoice_number, location_id, client_name, issue_date, status, total, amount_paid")
-      .eq("company_id", company.id)
-      .in("status", ["issued", "paid"])
-      .order("issue_date", { ascending: false });
-    if (since) invQ = invQ.gte("issue_date", since);
-    const { data: invs, error: invErr } = await invQ;
-    if (invErr) {
-      setInvError(true);
-      setInvRows([]);
-      setInvList([]);
-    } else {
-      setInvError(false);
-      setInvList(invs || []);
+    const invs=await readProfitabilityRows(()=>{
+      let invQ=sb.from("invoices")
+        .select("id, company_id, invoice_number, location_id, client_name, issue_date, status, total, amount_paid",{count:"exact"})
+        .eq("company_id",company.id).in("status", ["issued", "paid"]).order("issue_date",{ascending:false}).order("id");
+      if(since)invQ=invQ.gte("issue_date", since);
+      return invQ;
+    },row=>own(row)&&linked(row)&&["issued","paid"].includes(row.status)&&row.total!=null&&row.amount_paid!=null&&numericIfPresent(row.total)&&numericIfPresent(row.amount_paid));
+    {
       const byLoc = {};
       let unInv = null;
       for (const inv of invs || []) {
@@ -299,70 +281,74 @@ export default function ProfitabilityPage() {
         .filter((l) => byLoc[l.id])
         .map((l) => ({ id: l.id, name: l.name, ...byLoc[l.id] }));
       if (unInv) irows.push({ id: "__unallocated", name: "No location", ...unInv });
-      setInvRows(irows);
+      if(seq!==version.current||activeReadKey.current!==readKey)return;
+      setLocations(locList);setAuditReady(auditOk);setRevEntries(revList);setExpEntries(expList);
+      setInvRows(irows);setInvList(invs);setInvError(false);setRows(out);
+      setReadState({key:readKey,status:"ready"});
     }
-
-    setRows(out);
-    setComputing(false);
+    } catch {
+      if(seq===version.current&&activeReadKey.current===readKey)setReadState({key:readKey,status:"failed"});
+    } finally {
+      if(seq===version.current&&activeReadKey.current===readKey)setComputing(false);
+    }
   }
 
   useEffect(() => {
+    activeReadKey.current=readKey;
     if (!loading && !checking && company && allowed && isManager && (member.role === "owner" || clockedIn)) compute();
+    return () => { version.current++; activeReadKey.current=null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed, range]);
+  }, [loading, checking, company?.id, member?.id, allowed, isManager, clockedIn, range, company?.timezone]);
 
   async function saveEntry(kind, form, reset) {
-    if (!form.location_id || !form.amount) {
-      alert("Pick a location and enter an amount.");
-      return;
-    }
+    if(entryWrite.current||busy||readState.key!==readKey||readState.status!=="ready"||!["rev","exp"].includes(kind))return;
+    let fields;
+    try { fields=verifiedProfitabilityEntry(form,locations,{requireLocation:true}); }
+    catch(err){ alert(err.message); return; }
+    entryWrite.current=true;
     setSaving(true);
-    const table = kind === "rev" ? "revenue_entries" : "expense_entries";
-    const row = {
-      company_id: company.id,
-      location_id: form.location_id,
-      amount: parseFloat(form.amount) || 0,
-      description: form.description.trim() || null,
-      entry_date: form.entry_date,
-    };
-    // created_by exists only after migration 066; stamp it when present.
-    if (auditReady) row.created_by = member.user_id;
-    const { error } = await supabase().from(table).insert(row);
-    setSaving(false);
-    if (error) alert("Could not save: " + error.message);
-    else {
-      reset(() => emptyEntry(company?.timezone));
+    try{
+      const table=kind==="rev"?"revenue_entries":"expense_entries";
+      const row={company_id:company.id,...fields};
+      // created_by exists only after migration 066; stamp it when present.
+      if(auditReady)row.created_by=member.user_id;
+      const {data,error}=await supabase().from(table).insert(row).select("id,company_id").maybeSingle();
+      if(error||!data?.id||data.company_id!==company.id)throw Error(error?.message||"Saved entry could not be verified.");
+      reset(()=>emptyEntry(company?.timezone));
       compute();
+    }catch(err){
+      alert("Could not confirm the entry was saved. Check the existing entries before retrying: "+(err?.message||"Read unavailable"));
+    }finally{
+      entryWrite.current=false;
+      setSaving(false);
     }
   }
 
   async function saveEdit() {
-    if (!editing) return;
-    const amount = parseFloat(editing.amount);
-    if (!editing.entry_date || Number.isNaN(amount) || amount < 0) {
-      alert("Enter an amount of 0 or more and a date.");
-      return;
-    }
+    if(!editing||entryWrite.current||busy||saving||readState.key!==readKey||readState.status!=="ready"||!["rev","exp"].includes(editing.kind))return;
+    const list=editing.kind==="rev"?revEntries:expEntries;
+    if(!list.some(row=>row.id===editing.id&&!row.voided_at)){alert("This entry is not available for correction.");return;}
+    let patch;
+    try { patch=verifiedProfitabilityEntry(editing,locations); }
+    catch(err){alert(err.message);return;}
+    entryWrite.current=true;
     setBusy(true);
-    const table = editing.kind === "rev" ? "revenue_entries" : "expense_entries";
-    const patch = {
-      location_id: editing.location_id || null,
-      amount,
-      description: editing.description.trim() || null,
-      entry_date: editing.entry_date,
-    };
-    if (auditReady) {
-      patch.updated_at = new Date().toISOString();
-      patch.updated_by = member.user_id;
-    }
-    const { error } = await supabase().from(table).update(patch)
-      .eq("id", editing.id)
-      .eq("company_id", company.id);
-    setBusy(false);
-    if (error) alert("Could not save the correction: " + error.message);
-    else {
+    try{
+      const table=editing.kind==="rev"?"revenue_entries":"expense_entries";
+      if(auditReady){
+        patch.updated_at=new Date().toISOString();
+        patch.updated_by=member.user_id;
+      }
+      const {data,error}=await supabase().from(table).update(patch)
+        .eq("id",editing.id).eq("company_id",company.id).select("id,company_id").maybeSingle();
+      if(error||data?.id!==editing.id||data.company_id!==company.id)throw Error(error?.message||"Correction could not be verified.");
       setEditing(null);
       compute();
+    }catch(err){
+      alert("Could not confirm the correction. Check the existing entry before retrying: "+(err?.message||"Read unavailable"));
+    }finally{
+      entryWrite.current=false;
+      setBusy(false);
     }
   }
 
@@ -453,6 +439,7 @@ export default function ProfitabilityPage() {
   );
 
   function exportCsv() {
+    if(readState.key!==readKey||readState.status!=="ready"||computing)return;
     const basis =
       "Revenue = accepted bids (all time -- bids record no acceptance date) + manual revenue entries in the range. Cost = labor (closed shifts in the range x each shift's pay rate) + manual expense entries in the range. The invoiced section below = issued invoices with an issue date in the range, shown separately and never added to Revenue (an invoice can bill work already counted in an accepted bid).";
     const lines = [
@@ -512,6 +499,7 @@ export default function ProfitabilityPage() {
         {RANGES.map((r) => (
           <button
             key={r.key}
+            disabled={busy || saving}
             onClick={() => setRange(r.key)}
             style={{
               ...chip,
@@ -530,8 +518,10 @@ export default function ProfitabilityPage() {
         in every range.
       </p>
 
-      {computing ? (
-        <p>Crunching numbers…</p>
+      {readState.key!==readKey || computing || readState.status==="loading" ? (
+        <p role="status">Crunching numbers…</p>
+      ) : readState.status==="failed" ? (
+        <p role="alert">Profitability records could not be verified completely. No totals or entry changes are available until the records load. <button onClick={compute}>Retry</button></p>
       ) : (
         <>
           <section className="panel" style={{ padding: 22, marginBottom: 18 }}>
@@ -691,7 +681,7 @@ export default function ProfitabilityPage() {
                 <p style={{ color: "#b3261e", fontSize: "0.9rem" }}>{voiding.error}</p>
               )}
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                <button onClick={confirmVoid} disabled={busy} style={button}>
+                <button onClick={confirmVoid} disabled={busy || saving} style={button}>
                   {busy ? "Voiding…" : "Void this entry"}
                 </button>
                 <button onClick={() => setVoiding(null)} disabled={busy} style={smallButton}>

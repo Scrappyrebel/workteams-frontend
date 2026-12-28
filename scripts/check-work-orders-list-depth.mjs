@@ -34,13 +34,13 @@ const read = (p) => readFileSync(p, "utf8");
 const PAGE = "app/app/[companyId]/work-orders/page.js";
 const TODAY = "2026-11-02";
 
-test("existing load, create form, clock-in gate and notify path are unchanged", () => {
-  const page = read(PAGE);
+test("complete read preserves fields and scope; create form, clock-in gate and notify path are unchanged", () => {
+  const page = read(PAGE) + read("lib/work-order-read.mjs");
   for (const needle of [
-    '.select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)")',
-    '.eq("company_id", company.id)',
+    '.select("id, title, description, priority, status, due_date, assigned_to, created_at, source, agreed_price, locations(name)", { count: "exact" })',
+    '.eq("company_id", companyId)',
     '.order("created_at", { ascending: false })',
-    'if (!isManager) q = q.eq("assigned_to", member.id);',
+    'if (!isManager) q = q.eq("assigned_to", memberId);',
     'if (!requireClockedIn(clockedIn, "create a work order")) return;',
     "Price $ (if billable)",
     "Create work order",
@@ -154,3 +154,5 @@ test("no writes or sends added; no category/checklist/recurrence invented; prote
     assert.ok(!lib.includes(banned), `helper lib performs no ${banned}`);
   }
 });
+
+await import("./check-work-order-pagination.mjs");

@@ -16,7 +16,10 @@ test("staffing release is closed in the dashboard, public pages, and API", async
   for (const file of [page, layout, middleware]) {
     assert.match(file, /import \{ TEMP_AGENCY_OPEN \} from .*temp-agency-release\.mjs/);
   }
-  assert.match(layout, /if \(!TEMP_AGENCY_OPEN\)[\s\S]*?<TempAgencyConstructionNotice \/>[\s\S]*?return children/);
+  assert.match(layout, /if \(!TEMP_AGENCY_OPEN\)[\s\S]*?<ClosedTempPublicNotice \/>[\s\S]*?return children/);
+  const closedPublic = read("components/ClosedTempPublicNotice.js");
+  assert.match(closedPublic, /<PublicLangProvider page="temp"><ClosedNotice \/><\/PublicLangProvider>/);
+  assert.doesNotMatch(closedPublic, /<form|<input|supabase\(|fetch\(|\/temp\/(book|apply)/);
   assert.match(middleware, /if \(!TEMP_AGENCY_OPEN \|\| process\.env\.TEMP_AGENCY_OPEN !== "true"\)/);
   assert.match(middleware, /matcher: \["\/api\/temp\/:path\*", "\/api\/portal\/temp\/:path\*"\]/);
   assert.doesNotMatch(read("app/app/[companyId]/temp-pay/page.js"), /temp-agency-release/);

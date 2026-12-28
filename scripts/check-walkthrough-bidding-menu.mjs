@@ -142,3 +142,32 @@ test("the guard itself is wired into the prebuild chain", () => {
     "prebuild runs this guard",
   );
 });
+
+// Exercise the exact existing menu matcher, not a parallel implementation.
+test("schedule action phrases and bilingual search find only existing labels", () => {
+  const shell = read(SHELL);
+  const start = shell.indexOf("function navQueryVariants(");
+  const end = shell.indexOf("function roleAtLeast(", start);
+  assert.ok(start >= 0 && end > start);
+  const matches = new Function(`${shell.slice(start, end)}\nreturn navLabelMatches;`)();
+  const cases = [
+    ["Schedule", "scheduling", true],
+    ["Schedule", "schedule a shift", true],
+    ["Schedule", "assign shifts", true],
+    ["Schedule", "  SCHEDULE   SHIFTS  ", true],
+    ["Schedule", "programar turnos", true],
+    ["Schedule", "programación", true],
+    ["My Schedule", "shift scheduling", true],
+    ["Schedule Calendar", "scheduling calendar", true],
+    ["Client Portal", "clients", true],
+    ["Walkthroughs", "walkthrough", true],
+    ["Información de cliente", "informacion", true],
+    ["Time Clock", "schedule a shift", false],
+    ["App Sales", "programar turnos", false],
+    ["Schedule", "profit", false],
+    ["Schedule", "  ", false],
+  ];
+  for (const [label, query, expected] of cases) {
+    assert.equal(matches(label, query), expected, JSON.stringify([label, query]));
+  }
+});

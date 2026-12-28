@@ -129,3 +129,34 @@ test("supplies nav is reachable by members (the page still gates by tier and rol
     "supplies nav entry is member-visible"
   );
 });
+
+test("inventory DATE values preserve calendar day and become overdue only after local due day", () => {
+  const page = read(PAGE);
+  const sql = read(SQL_PATH);
+  assert.match(sql, /due_back_at date,/);
+  assert.match(sql, /needed_by date,/);
+  assert.ok(page.includes("const overdue = restockIsOverdue(r);"), "restock list uses calendar comparison");
+  const start = page.indexOf("function inventoryCalendarDate(");
+  const end = page.indexOf("function fmtWhen(");
+  assert.ok(start >= 0 && end > start);
+  const { fmtDate, restockIsOverdue } = new Function(page.slice(start, end) + "\nreturn {fmtDate,restockIsOverdue};")();
+  const priorZone = process.env.TZ;
+  try {
+    for (const zone of ["America/Chicago", "Pacific/Honolulu", "Pacific/Kiritimati", "UTC", "Europe/Madrid"]) {
+      process.env.TZ = zone;
+      const now = new Date(2026, 11, 27, 0, 5);
+      for (const date of ["2026-12-27","2027-01-01","2028-02-29","2026-03-08","2026-11-01"]) {
+        assert.equal(fmtDate(date), new Date(date).toLocaleDateString(undefined, {timeZone:"UTC"}), zone + " " + date);
+      }
+      for (const [date, expected] of [["2026-12-26",true],["2026-12-27",false],["2026-12-28",false],["2026-02-30",false],["2026-13-01",false],[null,false]]) {
+        assert.equal(restockIsOverdue({status:"open",needed_by:date},now),expected,zone + " " + date);
+      }
+      for (const status of ["handled","dismissed"]) {
+        assert.equal(restockIsOverdue({status,needed_by:"2026-12-26"},now),false,zone + " " + status);
+      }
+      assert.equal(fmtDate("2026-02-30"),"Date unavailable",zone);
+    }
+  } finally {
+    if (priorZone === undefined) delete process.env.TZ; else process.env.TZ = priorZone;
+  }
+});

@@ -1607,3 +1607,36 @@ h2 {
 /* Public preview labels; presentation only. */
 .wt2-m-site .wt2-m-tier-preview-status { padding: 12px; text-align: center; font-size: .9rem; font-weight: 700; color: inherit; }
 .wt2-m-site .wt2-m-sample-label { text-align: center; margin-top: 8px; font-size: .85rem; color: #fff; }
+
+/* Public companion links from Kelly's Dec 26 handoff. Scope only this public section. */
+.wt2-m-companions .wt2-m-companion-grid { display: grid; gap: 16px; margin-top: 30px; }
+@media (min-width: 860px) { .wt2-m-companions .wt2-m-companion-grid { grid-template-columns: repeat(2, 1fr); } }
+.wt2-m-companions .wt2-m-companion-linkrow { margin-top: 14px; }
+.wt2-m-companions .wt2-m-companion-link {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 6px 2px;
+  color: var(--b-deep); font-weight: 700; text-decoration: none;
+}
+.wt2-m-companions .wt2-m-companion-link:hover { text-decoration: underline; }
+
+
+/* Signed-out WorkTeams: distinct, clearly marked illustrative work scenes. */
+.wt2-m-site .wt2-m-work-scene {
+  margin: 22px auto 25px; overflow: hidden; min-width: 0; max-width: 720px;
+  border-radius: 18px; border: 1px solid var(--b-line);
+  background: #fff; color: var(--b-muted);
+}
+.wt2-m-site .wt2-m-work-scene img {
+  display: block; width: 100%; height: auto;
+}
+.wt2-m-site .wt2-m-work-scene figcaption {
+  padding: 7px 12px; font-size: .79rem; line-height: 1.35;
+  font-weight: 600; text-align: left;
+}
+.wt2-m-site .wt2-m-work-scene-hero {
+  margin: 18px 0 20px; max-width: 560px;
+  border-color: rgba(255,255,255,.55); background: rgba(13,71,161,.85); color: #fff;
+}
+@media (max-width: 599px) {
+  .wt2-m-site .wt2-m-work-scene { margin: 18px auto 21px; }
+}

@@ -7,6 +7,7 @@ import { useCompany } from "../../../lib/company-context";
 import { planDisplayName } from "../../../lib/tiers";
 import { roleLabel } from "../../../lib/roles";
 import { chicagoToday, formatTime12h } from "../../../lib/dates";
+import WorkTeamsUpdateScope from "../../../components/WorkTeamsUpdateScope";
 import EmergencyButton from "../../../components/EmergencyButton";
 import CompanyShiftProofSettings from "../../../components/CompanyShiftProofSettings";
 import CompanyFeatureToggles from "../../../components/CompanyFeatureToggles";
@@ -125,12 +126,15 @@ export default function CompanyDashboard() {
       let openWorkOrders = null;
       let woQ = sb
         .from("work_orders")
-        .select("id")
+        .select("id", { count: "exact", head: true })
         .eq("company_id", company.id)
         .in("status", ["open", "in_progress"]);
       if (!mgr) woQ = woQ.eq("assigned_to", member.id);
       const woResult = await woQ;
-      if (!woResult.error) openWorkOrders = (woResult.data || []).length;
+      // The row response may be capped. Only a verified exact count is a total.
+      if (!woResult.error && Number.isSafeInteger(woResult.count) && woResult.count >= 0) {
+        openWorkOrders = woResult.count;
+      }
 
       setCounts({
         shiftsToday: (shiftRows || []).length,
@@ -147,6 +151,7 @@ export default function CompanyDashboard() {
 
   return (
     <div>
+      <WorkTeamsUpdateScope userId={member?.user_id} companyId={company.id} memberId={member?.id} surface="dashboard" dashboardManager={isManager===true} />
       <div className="dashboard-header" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: 200 }}>
           <p className="eyebrow">DASHBOARD</p>
@@ -156,7 +161,7 @@ export default function CompanyDashboard() {
             {isManager && <Link href={`/app/${company.id}/plans`} style={{ color: "var(--brand-deep)", fontWeight: 700 }}>Plans →</Link>}
           </p>
         </div>
-        <EmergencyButton compact />
+        <EmergencyButton compact updateScopeLabel="dashboard-emergency" />
       </div>
 
       <section className="panel" style={{ padding: 20, marginBottom: 18 }}>
@@ -212,7 +217,7 @@ export default function CompanyDashboard() {
           <Link className="portal-card" href={`/app/${company.id}/schedule`}
                 style={{ minHeight: 86, padding: 16 }}>
             <strong>📅 Schedule</strong>
-            <p style={{ margin: "6px 0 0" }}>Monday–Sunday calendar →</p>
+            <p style={{ margin: "6px 0 0" }}>{isManager ? "Manage team shifts and recurring schedules →" : "Monday–Sunday calendar →"}</p>
           </Link>
           <Link className="portal-card" href={`/app/${company.id}/time#end-shift-proof`}
                 style={{ minHeight: 86, padding: 16 }}>
@@ -262,7 +267,7 @@ export default function CompanyDashboard() {
       </p>
 
       {isManager && <CompanyShiftProofSettings companyId={company.id} />}
-      {isManager && <CompanyFeatureToggles bookApplicable={company.industry_key === "janitorial_cleaning"} companyId={company.id} initialFlags={{ videos: company.enable_shift_videos !== false, book: company.enable_comm_book !== false }} />}
+      {isManager && <CompanyFeatureToggles bookApplicable={company.industry_key === "janitorial_cleaning"} companyId={company.id} updateBaselineKnown={typeof company.enable_shift_videos==="boolean"&&typeof company.enable_comm_book==="boolean"} initialFlags={{ videos: company.enable_shift_videos !== false, book: company.enable_comm_book !== false }} />}
     </div>
   );
 }

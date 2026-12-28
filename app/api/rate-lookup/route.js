@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../lib/rate-limit";
+import { rateLookupInput, providerReferences } from "../../../lib/rate-reference.mjs";
 
 // POST /api/rate-lookup
 // Body: { companyId, area }
@@ -17,10 +18,9 @@ export async function POST(req) {
   } catch {
     return Response.json({ ok: false, error: "bad_request" }, { status: 400 });
   }
-  const companyId = body?.companyId;
-  const area = (body?.area || "").trim();
-  const frequency = (body?.frequency || "").trim();
-  const jobType = (body?.jobType || "commercial").trim();
+  const input = rateLookupInput(body);
+  if (!input) return Response.json({ ok: false, error: "bad_request" }, { status: 400 });
+  const {companyId, area, frequency, jobType} = input;
   if (!companyId || !area) {
     return Response.json({ ok: false, error: "missing_params" }, { status: 400 });
   }
@@ -107,12 +107,7 @@ export async function POST(req) {
           });
           if (!res.ok) throw new Error(`you.com search failed: ${res.status}`);
           const json = await res.json();
-          return (json?.results?.web || []).map((r) => ({
-            title: r.title || "",
-            url: r.url || "",
-            snippet: r.description || r.snippet || "",
-            query: q,
-          }));
+          return providerReferences(json, "you", q);
         }
         const url =
           "https://api.search.brave.com/res/v1/web/search?q=" +
@@ -126,12 +121,7 @@ export async function POST(req) {
         });
         if (!res.ok) throw new Error(`brave search failed: ${res.status}`);
         const json = await res.json();
-        return (json?.web?.results || []).map((r) => ({
-          title: r.title || "",
-          url: r.url || "",
-          snippet: r.description || "",
-          query: q,
-        }));
+        return providerReferences(json, "brave", q);
       })
     );
     return Response.json({ ok: true, results: perQuery.flat().slice(0, 10) });

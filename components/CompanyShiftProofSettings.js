@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getSafetyRegistry } from "../lib/ridgefront-update-safety.mjs";
+import { makeSettingsUpdateObservation, proofSettingsEvidence, readReviewedSettingsForm } from "../lib/dashboard-update-observations.mjs";
 import { supabase } from "../lib/supabase";
 
 // Company-level proof requirements, enforced by the clock-out completion
@@ -15,6 +17,23 @@ export default function CompanyShiftProofSettings({ companyId }) {
   const [industry,setIndustry]=useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const updateForm=useRef(null), updateCurrent=useRef(null);
+  updateCurrent.current={industry,video:policy.video,book:policy.book};
+  const updateObservation=useMemo(()=>makeSettingsUpdateObservation(()=>{
+    if(typeof window!=="undefined")getSafetyRegistry().invalidate();
+  }),[companyId]);
+  useEffect(()=>{
+    const safe=()=>updateObservation.safe(updateCurrent.current,readReviewedSettingsForm(updateForm.current,
+      updateCurrent.current?.industry==="janitorial_cleaning"?["industry","video","book"]:["industry","video"]));
+    return getSafetyRegistry().registerManagedRoot(()=>updateForm.current,safe,{
+      retainOnUnmount:updateObservation.retain,label:"dashboard-proof-settings",allowsButton:el=>el.matches('button[type="submit"][data-rf-settings-save="proof"]')
+    });
+  },[updateObservation]);
+  useEffect(()=>{
+    const fields=industry==="janitorial_cleaning"?["industry","video","book"]:["industry","video"];
+    if(updateObservation.safe(updateCurrent.current,readReviewedSettingsForm(updateForm.current,fields)))
+      getSafetyRegistry().signalCheckpoint();
+  },[industry,policy,saving,loading,updateObservation]);
 
   useEffect(() => {
     let live = true;
@@ -25,6 +44,7 @@ export default function CompanyShiftProofSettings({ companyId }) {
         .eq("id", companyId)
         .single();
       if (!live) return;
+      updateObservation.load(loadError?null:proofSettingsEvidence(data));
       if (data) setIndustry(data.industry_key || "");
       if (loadError) {
         // Missing/unreadable = required (spec default ON), never a lockout.
@@ -37,10 +57,11 @@ export default function CompanyShiftProofSettings({ companyId }) {
       setLoading(false);
     })();
     return () => { live = false; };
-  }, [companyId]);
+  }, [companyId,updateObservation]);
 
   async function save(e) {
     e.preventDefault();
+    const updateTicket=updateObservation.begin({industry,video:policy.video,book:policy.book});
     setSaving(true);
     setError("");
     setMessage("");
@@ -55,6 +76,7 @@ export default function CompanyShiftProofSettings({ companyId }) {
       .eq("id", companyId)
       .select("industry_key,require_walkthrough_video,require_book_photo")
       .single();
+    updateObservation.finish(updateTicket,updateError?null:proofSettingsEvidence(data));
     if (updateError || !data) {
       setError("Could not save proof settings: " + (updateError?.message || "Access denied"));
     } else {
@@ -72,26 +94,26 @@ export default function CompanyShiftProofSettings({ companyId }) {
         Video and Communication Book requirements have separate switches. The book is available only to cleaning companies. Site settings can make either item optional at one location. Missing proof never prevents saving actual finishing time.
       </p>
       {loading ? <p>Loading requirements…</p> : (
-        <form onSubmit={save}>
-          <label>Company work type <select value={industry} onChange={event=>setIndustry(event.target.value)}><option value="">Choose work type</option><option value="janitorial_cleaning">Cleaning / Janitorial</option><option value="staffing">Other staffing</option><option value="other">Other business</option></select></label>
+        <form ref={updateForm} data-rf-managed-work="" onSubmit={save}>
+          <label>Company work type <select data-rf-update-field="industry" value={industry} onChange={event=>{updateObservation.edit();setIndustry(event.target.value)}}><option value="">Choose work type</option><option value="janitorial_cleaning">Cleaning / Janitorial</option><option value="staffing">Other staffing</option><option value="other">Other business</option></select></label>
           <label style={{ display: "flex", gap: 10, marginBottom: 14, alignItems: "center" }}>
-            <input type="checkbox" checked={policy.video}
-              onChange={(e) => setPolicy((p) => ({ ...p, video: e.target.checked }))} />
+            <input type="checkbox" data-rf-update-field="video" checked={policy.video}
+              onChange={(e) => {updateObservation.edit();setPolicy((p) => ({ ...p, video: e.target.checked }))}} />
             Require end-of-shift video
             <strong style={{ color: policy.video ? "var(--success-ink)" : "var(--danger)" }}>
               {policy.video ? "— ON (active)" : "— OFF (optional)"}
             </strong>
           </label>
           {industry === "janitorial_cleaning" && <label style={{ display: "flex", gap: 10, marginBottom: 14, alignItems: "center" }}>
-            <input type="checkbox" checked={policy.book}
-              onChange={(e) => setPolicy((p) => ({ ...p, book: e.target.checked }))} />
+            <input type="checkbox" data-rf-update-field="book" checked={policy.book}
+              onChange={(e) => {updateObservation.edit();setPolicy((p) => ({ ...p, book: e.target.checked }))}} />
             Require Communication Book photo
             <strong style={{ color: policy.book ? "var(--success-ink)" : "var(--danger)" }}>
               {policy.book ? "— ON (active)" : "— OFF (optional)"}
             </strong>
           </label>}
 
-          <button type="submit" disabled={saving} className="btn btn-primary"
+          <button type="submit" data-rf-settings-save="proof" disabled={saving} className="btn btn-primary"
             style={{ cursor: saving ? "wait" : "pointer" }}>
             {saving ? "Saving…" : "Save Requirements"}
           </button>

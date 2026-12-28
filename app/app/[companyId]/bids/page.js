@@ -9,6 +9,9 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import RateLookup from "../../../../components/RateLookup";
 import RateGuidance from "../../../../components/RateGuidance";
 import { chicagoToday } from "../../../../lib/dates";
+import { readInspectionRelatedRows as readCompleteRows } from "../../../../lib/inspection-related-read.mjs";
+import { validatedBidPricing, bidPricingPreview, validatedRateAreaRates } from "../../../../lib/bid-input-validation.mjs";
+import {draftBidFields,confirmedBidWrite} from "../../../../lib/bid-write-receipt.mjs";
 import {
   bidAgeDays,
   bidHasNoLineItems,
@@ -87,11 +90,13 @@ function CompanyBids(){
   const [newLocBusy, setNewLocBusy] = useState(false);
   const [newLocError, setNewLocError] = useState("");
   const [saving, setSaving] = useState(false);
+  const draftPending=useRef(false),ratePending=useRef(false);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("newest");
   const [rateAreas, setRateAreas] = useState([]);
   const [raForm, setRaForm] = useState({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
+  const rateNow=useRef(raForm);rateNow.current=raForm;
   const [editingRa, setEditingRa] = useState(null);
   const [raSaving, setRaSaving] = useState(false);
 
@@ -110,35 +115,24 @@ function CompanyBids(){
   }
   async function readBids(current) {
     const sb = supabase();
-    const { data,error } = await sb
+    const rows = await readCompleteRows(() => sb
       .from("bids")
-      .select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)")
+      .select("id, client_name, title, status, valid_until, created_at, pricing_mode, hours, hourly_rate, square_footage, rate_per_sqft, frequency, job_type, locations(name)", { count: "exact" })
       .eq("company_id", company.id)
-      .order("created_at", { ascending: false });
-    if(error||!Array.isArray(data))throw Error("Bids unavailable");
-    const rows=data;
-    // Totals in one batch (line-item mode only; hourly/sqft compute directly).
+      .order("created_at", { ascending: false }).order("id"));
+    // Preserve the existing price computation, but only use complete,
+    // verified history and line-item pages. A missing page is not $0.
     const lineIds = rows.filter((r) => (r.pricing_mode || "line_items") === "line_items").map((r) => r.id);
     let totals = {};
-    // Item counts come from the same batch rows: a line-item bid with
-    // no items yet is an empty draft (its derived total is honestly
-    // $0.00), which the list now says out loud instead of letting the
-    // $0.00 read as a real price.
     let itemCounts = {};
     if (lineIds.length > 0) {
-      const items=[];
-      for(let start=0;start<lineIds.length;start+=50){
-        let offset=0;
-        for(;;){
-          const part=await sb.from("bid_items").select("bid_id, quantity, unit_price")
-            .in("bid_id",lineIds.slice(start,start+50)).order("id").range(Math.max(0,offset-1),offset+499);
-          if(part.error||!Array.isArray(part.data))throw Error("Line items unavailable");
-          // Overlap one row so the final request stays inside the result range.
-          const fresh=offset?part.data.slice(1):part.data;
-          if(!fresh.length)break;
-          items.push(...fresh);
-          offset+=fresh.length;
-        }
+      const items = [];
+      for (let start = 0; start < lineIds.length; start += 50) {
+        const batch = lineIds.slice(start, start + 50);
+        const records = await readCompleteRows(() => sb.from("bid_items")
+          .select("id, bid_id, quantity, unit_price", { count: "exact" })
+          .in("bid_id", batch).order("id"), row => batch.includes(row.bid_id));
+        items.push(...records);
       }
       const stats = bidItemStats(items || []);
       for (const it of items || []) {
@@ -146,22 +140,21 @@ function CompanyBids(){
       }
       for (const id of Object.keys(stats)) itemCounts[id] = stats[id].count;
     }
-    if(current!==version.current)return;
+    const [locs, ra] = await Promise.all([
+      readCompleteRows(() => sb.from("locations").select("id, name, address, rate_area_id", { count: "exact" }).eq("company_id", company.id).order("name").order("id")),
+      readCompleteRows(() => sb.from("rate_areas").select("*", { count: "exact" }).eq("company_id", company.id).order("name").order("id")),
+    ]);
+    if (current !== version.current) return;
     setBids(rows.map((r) => ({ ...r, total: (r.pricing_mode || "line_items") === "line_items" ? (totals[r.id] || 0) : modeTotal(r), item_count: (r.pricing_mode || "line_items") === "line_items" ? (itemCounts[r.id] || 0) : null })));
-    const { data: locs,error:locationError } = await sb.from("locations").select("id, name, address, rate_area_id").eq("company_id", company.id).order("name");
-    if(current!==version.current)return;
-    if(locationError||!Array.isArray(locs))throw Error("Locations unavailable");
     setLocations(locs);
-    const { data: ra,error:areaError } = await sb.from("rate_areas").select("*").eq("company_id", company.id).order("name");
-    if(current!==version.current)return;
-    if(areaError||!Array.isArray(ra))throw Error("Rate areas unavailable");
     setRateAreas(ra);
   }
 
   useEffect(() => {
     if (!loading && company && allowed && isManager) load();
+    return ()=>{version.current++;};
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, company, allowed]);
+  }, [loading, company?.id, member?.id, allowed, isManager]);
 
   // Bid fix (Wendy, walkthrough 2026-11-19, #14): the same wall as
   // Walkthroughs — the location picker only listed locations that
@@ -194,34 +187,34 @@ function CompanyBids(){
 
   async function save(e) {
     e.preventDefault();
-    if (!form.client_name.trim() || !form.title.trim()) {
-      alert("Client name and title are required.");
-      return;
-    }
-    setSaving(true);
-    const pm = form.pricing_mode;
-    const { error } = await supabase().from("bids").insert({
+    if(draftPending.current||!isManager||!allowed||listState!=="ready"||!company?.id)return;
+    const snapshot=form,pm=snapshot.pricing_mode;
+    let fields,values;
+    try { values = validatedBidPricing({ ...form, mode: pm });fields=draftBidFields(snapshot,locations); }
+    catch (error) { alert(error.message); return; }
+    const payload={
       company_id: company.id,
-      client_name: form.client_name.trim(),
-      client_email: form.client_email.trim() || null,
-      title: form.title.trim(),
-      description: form.description.trim() || null,
-      location_id: form.location_id || null,
-      valid_until: form.valid_until || null,
+      ...fields,
       status: "draft",
       pricing_mode: pm,
-      hours: pm === "hourly" ? parseFloat(form.hours) || null : null,
-      hourly_rate: pm === "hourly" ? parseFloat(form.hourly_rate) || null : null,
-      square_footage: pm === "sqft" ? parseFloat(form.square_footage) || null : null,
-      rate_per_sqft: pm === "sqft" ? parseFloat(form.rate_per_sqft) || null : null,
-      frequency: form.frequency || null,
-      job_type: form.job_type || "commercial",
-    });
-    setSaving(false);
-    if (error) alert("Could not save bid: " + error.message);
-    else {
-      setForm(emptyForm);
-      load();
+      hours: values.hours,
+      hourly_rate: values.hourly_rate,
+      square_footage: values.square_footage,
+      rate_per_sqft: values.rate_per_sqft,
+    };
+    const generation=version.current;let reload=false;
+    draftPending.current=true;setSaving(true);
+    try{
+      const {data:saved,error}=await supabase().from("bids").insert(payload)
+        .select("id,company_id,client_name,client_email,title,description,location_id,valid_until,status,pricing_mode,hours,hourly_rate,square_footage,rate_per_sqft,frequency,job_type").single();
+      if(generation!==version.current)return;
+      if(error||!confirmedBidWrite(saved,payload)){alert("Bid save could not be confirmed. Check the saved bids before retrying.");return;}
+      setForm(current=>current===snapshot?emptyForm:current);reload=true;
+    }catch{
+      if(generation===version.current)alert("Bid save could not be confirmed. Check the saved bids before retrying.");
+    }finally{
+      draftPending.current=false;
+      setSaving(false);if(generation===version.current&&reload)load();
     }
   }
 
@@ -261,35 +254,58 @@ function CompanyBids(){
 
   async function saveRateArea(e) {
     e.preventDefault();
+    if(ratePending.current||!isManager||!allowed||listState!=="ready"||!company?.id)return;
     if (!raForm.name.trim()) {
       alert("Give the rate area a name (e.g. Riverside Heights).");
       return;
     }
-    setRaSaving(true);
-    const sb = supabase();
+    if(editingRa&&!rateAreas.some(r=>r.id===editingRa)){alert("Reload the rate areas before editing.");return;}
+    let rates;
+    try {
+      rates = validatedRateAreaRates(raForm);
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
+    const snapshot=raForm,editing=editingRa,generation=version.current;
+    let reload=false;ratePending.current=true;setRaSaving(true);
     const payload = {
       company_id: company.id,
       name: raForm.name.trim(),
-      rate_per_sqft: raForm.rate_per_sqft === "" ? null : parseFloat(raForm.rate_per_sqft),
-      rate_per_hour: raForm.rate_per_hour === "" ? null : parseFloat(raForm.rate_per_hour),
+      rate_per_sqft: rates.rate_per_sqft,
+      rate_per_hour: rates.rate_per_hour,
       notes: raForm.notes.trim() || null,
     };
-    let error;
-    if (editingRa) {
-      ({ error } = await sb.from("rate_areas").update(payload).eq("id", editingRa));
-    } else {
-      ({ error } = await sb.from("rate_areas").insert(payload));
-    }
-    setRaSaving(false);
-    if (error) alert("Could not save rate area: " + error.message);
-    else {
-      setRaForm({ name: "", rate_per_sqft: "", rate_per_hour: "", notes: "" });
-      setEditingRa(null);
-      load();
+    try {
+      const sb = supabase();
+      let result;
+      if (editingRa) {
+        result = await sb.from("rate_areas").update(payload).eq("id", editingRa).eq("company_id",company.id)
+          .select("id,company_id,name,rate_per_sqft,rate_per_hour,notes").single();
+      } else {
+        result = await sb.from("rate_areas").insert(payload)
+          .select("id,company_id,name,rate_per_sqft,rate_per_hour,notes").single();
+      }
+      if(generation!==version.current)return;
+      if (!result || result.error !== null || !confirmedBidWrite(result.data,payload,editing)) {
+        alert("Could not confirm rate area save. Check your rate areas before retrying.");
+        return;
+      }
+      if(rateNow.current===snapshot){
+        setRaForm(current=>current===snapshot?{name:"",rate_per_sqft:"",rate_per_hour:"",notes:""}:current);
+        setEditingRa(current=>current===editing?null:current);
+      }else alert("Rate area saved. Your newer edits remain in the form.");
+      reload=true;
+    } catch (error) {
+      if(generation===version.current)alert("Could not confirm rate area save. Check your rate areas before retrying.");
+    } finally {
+      ratePending.current=false;
+      setRaSaving(false);if(generation===version.current&&reload)load();
     }
   }
 
   function startEditRa(r) {
+    if(ratePending.current)return;
     setEditingRa(r.id);
     setRaForm({
       name: r.name || "",
@@ -326,6 +342,7 @@ function CompanyBids(){
   if(listState==="loading")return <p role="status">Loading bids and checking totals…</p>;
   if(listState==="failed")return <p role="alert">The bid list, prices or supporting records could not load completely. <button onClick={load}>Retry</button></p>;
   const shown = filter === "all" ? bids : bids.filter((b) => b.status === filter);
+  const previewTotal = bidPricingPreview({ ...form, mode: form.pricing_mode });
 
   // List depth (D-WT-25): everything below derives from the rows
   // load() already fetched — no new queries, no writes. The summary
@@ -537,10 +554,10 @@ function CompanyBids(){
               </div>
               <RateGuidance companyId={company.id} kind="hour" />
               <p style={{ fontWeight: 800, margin: "8px 0 0" }}>
-                Estimated per visit: ${((parseFloat(form.hours) || 0) * (parseFloat(form.hourly_rate) || 0)).toFixed(2)}
-                {form.frequency && form.frequency !== "one-time" && (
+                {previewTotal === null ? "Enter valid measurements and rate to see pricing." : `Estimated per visit: ${previewTotal.toFixed(2)}`}
+                {previewTotal !== null && form.frequency && form.frequency !== "one-time" && (
                   <span style={{ fontWeight: 400, color: "var(--muted)" }}>
-                    {" "}· ~${(((parseFloat(form.hours) || 0) * (parseFloat(form.hourly_rate) || 0)) * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
+                    {" "}· ~${(previewTotal * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
                   </span>
                 )}
               </p>
@@ -576,10 +593,10 @@ function CompanyBids(){
               </div>
               <RateGuidance companyId={company.id} kind="sqft" />
               <p style={{ fontWeight: 800, margin: "8px 0 0" }}>
-                Estimated per visit: ${((parseFloat(form.square_footage) || 0) * (parseFloat(form.rate_per_sqft) || 0)).toFixed(2)}
-                {form.frequency && form.frequency !== "one-time" && (
+                {previewTotal === null ? "Enter valid measurements and rate to see pricing." : `Estimated per visit: ${previewTotal.toFixed(2)}`}
+                {previewTotal !== null && form.frequency && form.frequency !== "one-time" && (
                   <span style={{ fontWeight: 400, color: "var(--muted)" }}>
-                    {" "}· ~${(((parseFloat(form.square_footage) || 0) * (parseFloat(form.rate_per_sqft) || 0)) * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
+                    {" "}· ~${(previewTotal * ({ weekly: 4.33, "2x-week": 8.67, "3x-week": 13, "5x-week": 21.67, biweekly: 2.17, monthly: 1 }[form.frequency] || 4.33)).toFixed(2)}/mo
                   </span>
                 )}
               </p>

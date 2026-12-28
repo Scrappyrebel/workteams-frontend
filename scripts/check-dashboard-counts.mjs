@@ -79,3 +79,36 @@ for (const kept of [
 }
 
 console.log("Dashboard operational counts guards passed.");
+
+// Execute the actual ordinary work-order count block, with a fake read-only
+// query builder. All previous dashboard and timekeeping source pins remain.
+const workOrderStart = page.indexOf("      let openWorkOrders = null;");
+const workOrderEnd = page.indexOf("\n      setCounts({", workOrderStart);
+assert.ok(workOrderStart >= 0 && workOrderEnd > workOrderStart);
+const countWorkOrders = new Function("sb", "company", "member", "mgr", `return (async () => {${page.slice(workOrderStart, workOrderEnd)}; return openWorkOrders;})()`);
+const cases = [
+  [{ count: 2501, data: null, error: null }, 2501],
+  [{ count: 0, data: null, error: null }, 0],
+  [{ count: null, data: [{id:"partial"}], error: null }, null],
+  [{ count: 1000, data: null, error: { message:"read failed" } }, null],
+  [{ count: -1, data: null, error: null }, null],
+  [{ count: 2.5, data: null, error: null }, null],
+  [{ count: "9", data: null, error: null }, null],
+  [{ data: [], error: null }, null],
+];
+const failures = [];
+for (const [response, expected] of cases) {
+  for (const manager of [true, false]) {
+    const calls = [];
+    const q = { select(...args) { calls.push(["select",...args]); return this; }, eq(...args) { calls.push(["eq",...args]); return this; }, in(...args) { calls.push(["in",...args]); return this; }, then(resolve) { resolve(response); } };
+    const sb = { from(table) { calls.push(["from",table]); return q; } };
+    const actual = await countWorkOrders(sb, {id:"fixture-company"}, {id:"fixture-member"}, manager);
+    try {
+      assert.equal(actual, expected);
+      assert.deepEqual(calls, [["from","work_orders"],["select","id",{count:"exact",head:true}],["eq","company_id","fixture-company"],["in","status",["open","in_progress"]],...(manager?[]:[["eq","assigned_to","fixture-member"]])]);
+    } catch(error) { failures.push(JSON.stringify({response,manager,actual,expected,reason:error.message})); }
+  }
+}
+assert.deepEqual(failures, [], "ordinary work-order totals must be verified and preserve existing scope");
+assert.ok(page.includes('isManager ? "Manage team shifts and recurring schedules →" : "Monday–Sunday calendar →"'), "both manager and owner get the same scheduler guidance; employee wording remains unchanged");
+console.log("16 exact work-order count and scope cases passed; scheduler guidance pinned.");

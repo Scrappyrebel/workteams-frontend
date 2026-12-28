@@ -1,4 +1,5 @@
 /** @type {import('next').NextConfig} */
+import {releaseConfig,versionHeaders} from "./lib/ridgefront-build-stamp.mjs";
 
 // Content Security Policy. Notes:
 // - 'unsafe-inline' for scripts is required by Next.js itself.
@@ -33,11 +34,15 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self)" },
 ];
 
-const nextConfig = {
+function nextConfig(phase) {
+  const release=releaseConfig(phase);
+  return {
+  ...(release?.config||{}),
   reactStrictMode: true,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [{ source: "/:path*", headers: securityHeaders },{source:"/version.json",headers:versionHeaders},{source:"/sw.js",headers:versionHeaders}];
   },
-};
+  };
+}
 
 export default nextConfig;

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { checkedRateResponse } from "../lib/rate-reference.mjs";
 
 // Bold dollar amounts (and optional /sq ft or /hr units) inside result snippets.
 function highlightMoney(text) {
@@ -21,7 +22,10 @@ function domainOf(url) {
   }
 }
 
-export default function RateLookup({ companyId, defaultArea, frequency, jobType }) {
+export default function RateLookup(props) {
+  return <ScopedRateLookup key={JSON.stringify([props.companyId,props.frequency,props.jobType])} {...props} />;
+}
+function ScopedRateLookup({ companyId, defaultArea, frequency, jobType }) {
   const [area, setArea] = useState(defaultArea || "");
   const [touched, setTouched] = useState(false);
   const [results, setResults] = useState([]);
@@ -29,18 +33,30 @@ export default function RateLookup({ companyId, defaultArea, frequency, jobType 
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState(null);
   const inputRef = useRef(null);
+  const inFlight = useRef(false);
+  const current = useRef(true);
+  const areaRef = useRef(area);
+  areaRef.current = area;
+  useEffect(() => { current.current=true; return () => { current.current=false; }; }, []);
 
   // Follow the suggested area until the user types their own.
   useEffect(() => {
-    if (!touched) setArea(defaultArea || "");
+    if (!touched && areaRef.current !== (defaultArea || "")) {
+      areaRef.current=defaultArea || "";
+      setArea(defaultArea || "");
+      setResults([]); setSearchedFor(""); setError(null);
+    }
   }, [defaultArea, touched]);
 
   async function lookup() {
     const a = area.trim();
-    if (!a || searching) return;
+    if (!a || inFlight.current) return;
+    inFlight.current=true;
     setSearching(true);
     setError(null);
     setResults([]);
+    setSearchedFor("");
+    const active=()=>current.current && areaRef.current.trim()===a;
     try {
       const {
         data: { session },
@@ -54,8 +70,10 @@ export default function RateLookup({ companyId, defaultArea, frequency, jobType 
         body: JSON.stringify({ companyId, area: a, frequency: frequency || "", jobType: jobType || "commercial" }),
       });
       const json = await res.json();
-      if (json.ok) {
-        setResults(json.results || []);
+      if (!active()) return;
+      const references=checkedRateResponse(res,json);
+      if (references!==null) {
+        setResults(references);
         setSearchedFor(a);
       } else if (json.error === "not_configured") {
         setError("not_configured");
@@ -65,9 +83,11 @@ export default function RateLookup({ companyId, defaultArea, frequency, jobType 
         setError("Could not look up rates right now. Try again.");
       }
     } catch {
-      setError("Could not look up rates right now. Try again.");
+      if(active()) setError("Could not look up rates right now. Try again.");
+    } finally {
+      inFlight.current=false;
+      if(current.current) setSearching(false);
     }
-    setSearching(false);
   }
 
   return (
@@ -86,7 +106,11 @@ export default function RateLookup({ companyId, defaultArea, frequency, jobType 
           value={area}
           onChange={(e) => {
             setTouched(true);
+            areaRef.current=e.target.value;
             setArea(e.target.value);
+            setResults([]);
+            setSearchedFor("");
+            setError(null);
           }}
           placeholder="Area (e.g. City, ST)"
           aria-label="Area to look up rates for"
