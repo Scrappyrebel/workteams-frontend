@@ -85,8 +85,9 @@ function CompanyWorkOrder({ orderId }) {
       }
       const cmts = await sb
         .from("work_order_comments")
-        .select("id, body, created_at, author_id, company_members!work_order_comments_author_id_fkey(name)")
+        .select("id, body, created_at, author_id")
         .eq("work_order_id", orderId)
+        .eq("company_id", company.id)
         .order("created_at", { ascending: true });
       if (cmts.error || !Array.isArray(cmts.data)) throw new Error("Updates unavailable");
       let name = "";
@@ -98,10 +99,10 @@ function CompanyWorkOrder({ orderId }) {
       // Keep the optional migration-backed event history fail-soft.
       const ev = await loadWorkOrderEvents(sb, orderId);
       const byId = {};
-      if (ev.ok && ev.events.length > 0) {
-        const actorIds = [...new Set(ev.events.map((e) => e.actor_id).filter(Boolean))];
+      {
+        const actorIds = [...new Set([...cmts.data.map((c) => c.author_id), ...(ev.ok ? ev.events.map((e) => e.actor_id) : [])].filter(Boolean))];
         if (actorIds.length > 0) {
-          const result = await sb.from("team_directory").select("id, display_name").in("id", actorIds);
+          const result = await sb.from("team_directory").select("id, display_name").eq("company_id", company.id).in("id", actorIds);
           if (result.error || !Array.isArray(result.data)) throw new Error("History names unavailable");
           for (const actor of result.data) byId[actor.id] = actor.display_name;
         }
@@ -365,7 +366,7 @@ function CompanyWorkOrder({ orderId }) {
           <div key={c.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
             <p style={{ margin: "0 0 4px", whiteSpace: "pre-wrap" }}>{c.body}</p>
             <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)" }}>
-              {c.company_members?.name || "Someone"} • {new Date(c.created_at).toLocaleDateString()} {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              {actorNames[c.author_id] || "Someone"} • {new Date(c.created_at).toLocaleDateString()} {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
               {isManager && (
                 <button onClick={() => deleteComment(c.id)}
                   style={{ marginLeft: 8, border: "none", background: "none", color: "#b3261e", cursor: "pointer", fontSize: "0.8rem" }}>
