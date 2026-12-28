@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {makeSafetyRegistry} from "../lib/ridgefront-update-safety.mjs";
 import {proofSettingsEvidence,featureSettingsEvidence,makeSettingsUpdateObservation,readReviewedSettingsForm,makeEmergencyUpdateObservation,verifiedEmergencyReceipt} from "../lib/dashboard-update-observations.mjs";
 let pass=0;const done=s=>{pass++;console.log("PASS",s)};
@@ -127,4 +128,61 @@ const emSend=new Function("s","with(s){"+emFn+"return send}")(emScope);const emP
 assert.equal(emObs.safe(),false);assert.deepEqual(emCalls[1],["/api/emergency/send",{companyId:"fictional-company",audience:"owner",category:"emergency",message:"fictional draft"},"POST"]);
 resolveResponse({ok:true,json:async()=>({ok:true,alertId:"0bed937a-273f-4b5d-9e31-766000000001",pushed:0,pushReady:false})});await emPending;
 assert.equal(emObs.safe(),true);assert.deepEqual(emCalls.at(-1),["sending",false]);done("Actual original emergency handler receives fictional explicit save receipt; no alert transmitted");
+
+// Exact review pins: new writes/forms/read helpers require revisiting
+// the explicit display-only checkpoint, rather than opting in implicitly.
+const readPins={
+ 'app/app/[companyId]/connections/page.js':"57668329a2a3c27341365403bdb6bc33f84e82294c729a8c27e652d02ea22a22",
+ 'app/app/[companyId]/sales/page.js':"fe01346f29216fd7685b65ff7ba3599639bccaf13f8b4a15b4eb79ed25446c97",
+ 'app/app/[companyId]/layout.js':"30f0026b1463e7c50a7c7ba63d6b3d92e4c4d614f8307752595a8f03c090344f",
+ 'app/api/admin/sales/route.js':"28a2c408ea15e610b85e35fdcd5303cfa0478b611405d173f52291b2347ea272",
+ 'app/api/admin/tier-prices/route.js':"d16b4cb6b044eb2ed7cec9e373107b1e4562d3b8060901539b8d0a8e056d73e7",
+ 'lib/product.js':"e7bfc43d0caaad98563d23e47d3efce20405f65e4a6f002b1ef5afc3ee6521da",
+ 'lib/company-context.js':"5362e963fbb4ebd73a233bcee4e86635f86cf7700019412ddd7fe06601f32e95",
+ 'lib/tiers.js':"bad4db3eab7f4373df79df1a4e531f2559886ba8118090bcf6b555ce5ca3023d",
+ 'lib/rate-limit.js':"b1f045c3f276aedb22b0f8b42c7df9f4f7174205b6ebfc45b36e3b60477cc08e",
+ 'components/AppShell.js':"16c6bb9957e56463bf5c0103a4cde709644200e7ad26a17dd9fed6ccfe799f34"
+};
+for(const [file,hash] of Object.entries(readPins))
+ assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"),hash,"Re-review auto-update scope after changing "+file);
+const conn=source("app/app/[companyId]/connections/page.js");
+const sales=source("app/app/[companyId]/sales/page.js");
+for(const page of [conn,sales]) assert.doesNotMatch(page,/<(?:form|input|textarea|select|button)\b|\b(?:onSubmit|onChange|onClick)\s*=/);
+assert.match(conn,/surface="connections"/);
+assert.match(sales,/company\?\.id && data && !error && <WorkTeamsUpdateScope [^>]*surface="sales"/);
+assert.ok(sales.indexOf("if (owner === false) return")<sales.indexOf('surface="sales"'));
+const salesApi=source("app/api/admin/sales/route.js");
+assert.match(salesApi,/export async function GET/);
+assert.doesNotMatch(salesApi,/export async function (?:POST|PUT|PATCH|DELETE)|\.(?:insert|update|upsert|delete|create)\(/);
+assert.match(salesApi,/stripe\.subscriptions\.list/);assert.match(salesApi,/stripe\.invoices\.list/);
+const tierGet=source("app/api/admin/tier-prices/route.js").split("// POST")[0];
+assert.doesNotMatch(tierGet,/\.(?:insert|update|upsert|delete|create)\(/);
+done("Two exact read-only surfaces and their original authenticated read dependencies pinned; no Stripe request executed");
+const scopeFn=scope.slice(scope.indexOf("export default function")).replace("export default ","");
+let calls,deviceSafe,clockSafe,scopes;
+function activate(surface,identity={}){
+ calls=[];scopes=[];deviceSafe=true;clockSafe=true;
+ const fn=new Function("useEffect","supabase","getSafetyRegistry","probeDeviceQueues","probeWorkTeamsClock","window",
+   scopeFn+";return WorkTeamsUpdateScope")(
+   cb=>cb(),()=>({mock:true}),()=>({registerScope:s=>{scopes.push(s);return ()=>{}}}),
+   async(app,w)=>{calls.push(["queue",app,w.fixture]);return deviceSafe},
+   async(db,user,member)=>{calls.push(["clock",db.mock,user,member]);return clockSafe},
+   {fixture:true});
+ fn({surface,userId:"fictional-user",companyId:"fictional-company",memberId:"fictional-member",...identity});
+}
+for(const surface of ["connections","sales"]){
+ activate(surface);assert.equal(scopes.length,1);assert.equal(scopes[0].path,"/app/fictional-company/"+surface);
+ assert.equal(scopes[0].kind,"protected");assert.deepEqual(scopes[0].requiredGuards,["shell-push-initial"]);
+ assert.equal(await scopes[0].probe(),true);assert.deepEqual(calls,[["queue","workteams",true],["clock",true,"fictional-user","fictional-member"]]);
+ deviceSafe=false;calls=[];assert.equal(await scopes[0].probe(),false);assert.equal(calls.length,1);
+ deviceSafe=true;clockSafe=false;assert.equal(await scopes[0].probe(),false);
+ f=fixture();f.win.location.pathname=scopes[0].path;clockSafe=true;
+ f.r.registerScope(scopes[0]);assert.equal(await f.r.prepareReload(),false);
+ const remove=f.r.registerGuard(()=>true,{label:"shell-push-initial"});assert.equal(await f.r.prepareReload(),true);
+ clockSafe=false;assert.equal(await f.r.prepareReload(),false);remove();
+ activate(surface,{memberId:null});assert.equal(scopes.length,0);
+}
+activate("unknown");assert.equal(scopes.length,0);
+done("Actual scope function holds missing identity, missing shell, active clock or device queue; exact paths only");
+
 console.log(pass+" dashboard update-safety groups passed. No actual alert, settings write or account.");

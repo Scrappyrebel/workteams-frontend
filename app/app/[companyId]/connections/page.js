@@ -1,5 +1,7 @@
 "use client";
 
+import WorkTeamsUpdateScope from "../../../../components/WorkTeamsUpdateScope";
+
 import Link from "next/link";
 import { useCompany } from "../../../../lib/company-context";
 
@@ -38,6 +40,7 @@ export default function ConnectionsPage() {
 
   return (
     <div>
+      <WorkTeamsUpdateScope userId={member?.user_id} companyId={company.id} memberId={member?.id} surface="connections" />
       <p className="eyebrow">CONNECTIONS</p>
       <h2 style={{ fontSize: "1.8rem" }}>Accounting, Office & payroll links</h2>
       <p style={{ color: "var(--muted)" }}>
