@@ -13,7 +13,13 @@ import CompanyFeatureToggles from "../../../components/CompanyFeatureToggles";
 
 export default function CompanyDashboard() {
   const { company, member, loading } = useCompany();
-  const [alerts, setAlerts] = useState([]);
+  if (loading) return <p>Loading…</p>;
+  if (!company?.id || !member?.id) return <p role="alert">Company or team membership could not be verified.</p>;
+  return <DashboardReadScope key={JSON.stringify([company.id, member.id, member.role, company.timezone])} company={company} member={member} />;
+}
+
+function DashboardReadScope({company, member}) {
+  const [alerts, setAlerts] = useState(null);
   const [alertsLoading, setAlertsLoading] = useState(true);
   const [counts, setCounts] = useState(null);
   const [countsLoading, setCountsLoading] = useState(true);
@@ -21,24 +27,30 @@ export default function CompanyDashboard() {
   const isManager = member && (member.role === "owner" || member.role === "admin");
 
   useEffect(() => {
-    if (loading || !company) return;
+    if (!company || !member) return;
+    let alive = true;
+    setAlerts(null); setAlertsLoading(true);
     (async () => {
+      try {
       const sb = supabase();
       const today = chicagoToday(company?.timezone);
       // Employees only see alerts about their own shifts; managers see all.
       const mineOnly = !(member && (member.role === "owner" || member.role === "admin"));
       let shiftQ = sb
         .from("shifts")
-        .select("id, shift_date, start_time, member_id, company_members(display_name), locations(name)")
+        .select("id, shift_date, start_time, member_id, company_members(display_name), locations(name)", {count:"exact"})
         .eq("company_id", company.id)
         .eq("shift_date", today);
       if (mineOnly) shiftQ = shiftQ.eq("member_id", member.id);
-      const { data: shifts } = await shiftQ;
-      const { data: entries } = await sb
+      const { data: shifts, count: shiftCount, error: shiftError } = await shiftQ;
+      let alertEntryQ = sb
         .from("time_entries")
-        .select("member_id, clock_in")
+        .select("id, member_id, clock_in", {count:"exact"})
         .eq("company_id", company.id)
         .gte("clock_in", today + "T00:00:00");
+      if (mineOnly) alertEntryQ = alertEntryQ.eq("member_id", member.id);
+      const { data: entries, count: entryCount, error: entryError } = await alertEntryQ;
+      if (shiftError || entryError || !Array.isArray(shifts) || !Array.isArray(entries) || shiftCount !== shifts.length || entryCount !== entries.length || new Set(shifts.map(s=>s.id)).size !== shifts.length || shifts.some(s=>!s.id || !s.member_id || s.shift_date !== today || !Number.isFinite(Date.parse(`${s.shift_date}T${s.start_time}`)) || (mineOnly && s.member_id !== member.id)) || new Set(entries.map(e=>e.id)).size !== entries.length || entries.some(e=>!e.id || !e.member_id || !Number.isFinite(Date.parse(e.clock_in)) || (mineOnly && e.member_id !== member.id))) throw new Error("Alerts unavailable");
       const clockedIn = new Set((entries || []).map((e) => e.member_id));
       const now = new Date();
       const found = [];
@@ -53,10 +65,11 @@ export default function CompanyDashboard() {
           found.push({ kind: "soon", text: `${name} — shift starting soon (${formatTime12h(s.start_time)}) at ${loc}` });
         }
       }
-      setAlerts(found);
-      setAlertsLoading(false);
+      if(alive) setAlerts(found);
+      } catch { if(alive) setAlerts(null); } finally { if(alive) setAlertsLoading(false); }
     })();
-  }, [loading, company]);
+    return () => {alive=false;};
+  }, [company, member]);
 
   // Today's operational counts (display only — no pay is ever computed
   // here). Every figure comes straight from stored records:
@@ -74,76 +87,77 @@ export default function CompanyDashboard() {
   // work-order reads are tolerant: if a read fails, that card shows
   // "—" rather than a made-up zero.
   useEffect(() => {
-    if (loading || !company || !member) return;
+    if (!company || !member) return;
+    let alive=true;
+    setCounts(null); setCountsLoading(true);
     (async () => {
+      try {
       const sb = supabase();
       const today = chicagoToday(company?.timezone);
       const mgr = member.role === "owner" || member.role === "admin";
 
       let shiftQ = sb
         .from("shifts")
-        .select("id")
+        .select("id", {count:"exact",head:true})
         .eq("company_id", company.id)
         .eq("shift_date", today);
       if (!mgr) shiftQ = shiftQ.eq("member_id", member.id);
-      const { data: shiftRows } = await shiftQ;
+      const shiftResult = await shiftQ;
 
       let entryQ = sb
         .from("time_entries")
-        .select("member_id, clock_in, clock_out")
+        .select("id, member_id, clock_in, clock_out", {count:"exact"})
         .eq("company_id", company.id)
         .gte("clock_in", today + "T00:00:00");
       if (!mgr) entryQ = entryQ.eq("member_id", member.id);
-      const { data: entryRows } = await entryQ;
-      let completedHours = 0;
-      for (const e of entryRows || []) {
-        if (e.clock_out) {
-          completedHours += (new Date(e.clock_out) - new Date(e.clock_in)) / 3600000;
-        }
+      const entryResult = await entryQ;
+      const entryRows=entryResult.data;
+      let completedHours = null;
+      if (!entryResult.error && Array.isArray(entryRows) && entryResult.count===entryRows.length && new Set(entryRows.map(e=>e.id)).size===entryRows.length && entryRows.every(e=>e.id && e.member_id && (mgr || e.member_id===member.id) && Number.isFinite(Date.parse(e.clock_in)) && (e.clock_out===null || (Number.isFinite(Date.parse(e.clock_out)) && Date.parse(e.clock_out)>=Date.parse(e.clock_in))))) {
+        completedHours=entryRows.reduce((n,e)=>n+(e.clock_out?(Date.parse(e.clock_out)-Date.parse(e.clock_in))/3600000:0),0);
       }
 
-      let clockedInNow = 0;
+      let clockedInNow = null;
       if (mgr) {
-        const { data: openRows } = await sb
+        const { data: openRows,count:openCount,error:openError } = await sb
           .from("time_entries")
-          .select("member_id")
+          .select("id,member_id",{count:"exact"})
           .eq("company_id", company.id)
           .is("clock_out", null);
-        clockedInNow = new Set((openRows || []).map((e) => e.member_id)).size;
+        if(!openError && Array.isArray(openRows)&&openRows.length===openCount&&openRows.every(e=>e.id&&e.member_id)&&new Set(openRows.map(e=>e.id)).size===openRows.length) clockedInNow = new Set(openRows.map(e=>e.member_id)).size;
       }
 
       let pendingRequests = null;
       let reqQ = sb
         .from("schedule_requests")
-        .select("id")
+        .select("id", {count:"exact",head:true})
         .eq("company_id", company.id)
         .eq("status", "pending");
       if (!mgr) reqQ = reqQ.eq("member_id", member.id);
       const reqResult = await reqQ;
-      if (!reqResult.error) pendingRequests = (reqResult.data || []).length;
+      if (!reqResult.error && Number.isSafeInteger(reqResult.count) && reqResult.count>=0) pendingRequests = reqResult.count;
 
       let openWorkOrders = null;
       let woQ = sb
         .from("work_orders")
-        .select("id")
+        .select("id", {count:"exact",head:true})
         .eq("company_id", company.id)
         .in("status", ["open", "in_progress"]);
       if (!mgr) woQ = woQ.eq("assigned_to", member.id);
       const woResult = await woQ;
-      if (!woResult.error) openWorkOrders = (woResult.data || []).length;
+      if (!woResult.error && Number.isSafeInteger(woResult.count) && woResult.count>=0) openWorkOrders = woResult.count;
 
-      setCounts({
-        shiftsToday: (shiftRows || []).length,
+      if(alive) setCounts({
+        shiftsToday: !shiftResult.error&&Number.isSafeInteger(shiftResult.count)&&shiftResult.count>=0 ? shiftResult.count : null,
         clockedInNow,
         completedHours,
         pendingRequests,
         openWorkOrders,
       });
-      setCountsLoading(false);
+      } catch {if(alive)setCounts({shiftsToday:null,clockedInNow:null,completedHours:null,pendingRequests:null,openWorkOrders:null});} finally {if(alive)setCountsLoading(false);}
     })();
-  }, [loading, company, member]);
-
-  if (loading || !company) return <p>Loading…</p>;
+    return()=>{alive=false;};
+  }, [company, member]);
 
   return (
     <div>
@@ -168,19 +182,19 @@ export default function CompanyDashboard() {
             <div className="portal-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
               <Link className="portal-card" href={`/app/${company.id}/schedule`}
                     style={{ minHeight: 86, padding: 16 }}>
-                <strong style={{ fontSize: "1.6rem" }}>{counts.shiftsToday}</strong>
+                <strong style={{ fontSize: "1.6rem" }}>{counts.shiftsToday ?? "—"}</strong>
                 <p style={{ margin: "6px 0 0" }}>{isManager ? "Shifts today" : "My shifts today"} →</p>
               </Link>
               {isManager && (
                 <Link className="portal-card" href={`/app/${company.id}/time`}
                       style={{ minHeight: 86, padding: 16 }}>
-                  <strong style={{ fontSize: "1.6rem" }}>{counts.clockedInNow}</strong>
+                  <strong style={{ fontSize: "1.6rem" }}>{counts.clockedInNow ?? "—"}</strong>
                   <p style={{ margin: "6px 0 0" }}>Clocked in now →</p>
                 </Link>
               )}
               <Link className="portal-card" href={`/app/${company.id}/payroll`}
                     style={{ minHeight: 86, padding: 16 }}>
-                <strong style={{ fontSize: "1.6rem" }}>{counts.completedHours.toFixed(2)}</strong>
+                <strong style={{ fontSize: "1.6rem" }}>{counts.completedHours == null ? "—" : counts.completedHours.toFixed(2)}</strong>
                 <p style={{ margin: "6px 0 0" }}>{isManager ? "Hours completed today" : "My hours completed today"} →</p>
               </Link>
               <Link className="portal-card" href={`/app/${company.id}/schedule`}
@@ -195,7 +209,7 @@ export default function CompanyDashboard() {
               </Link>
             </div>
             <p style={{ color: "var(--muted)", fontSize: "0.86rem", marginBottom: 0 }}>
-              Hours completed counts clocked-out shifts that started today — the same entries the Hour report sums. Shifts still on the clock are not counted in hours until they clock out.
+              A dash means the number could not be verified. Hours completed counts clocked-out shifts that started today — the same entries the Hour report sums. Shifts still on the clock are not counted in hours until they clock out.
             </p>
           </>
         )}
@@ -231,10 +245,11 @@ export default function CompanyDashboard() {
       </section>
 
       <section className="panel" style={{ padding: 22, marginBottom: 22 }}>
-        <p className="eyebrow">TODAY'S ALERTS</p>        {alertsLoading ? (
+        <p className="eyebrow">TODAY'S ALERTS</p>
+        {alertsLoading ? (
           <p>Checking shifts…</p>
-        ) : alerts.length === 0 ? (
-          <p style={{ color: "var(--success-ink)", fontWeight: 700 }}>✅ All clear — no late or missing clock-ins right now.</p>
+        ) : alerts === null ? (<p role="alert">Alerts unavailable. Open Schedule and Time Clock to verify.</p>) : alerts.length === 0 ? (
+          <p style={{ color: "var(--muted)" }}>No alerts returned by the current check. Verify individual shifts in Schedule and Time Clock.</p>
         ) : (
           <div style={{ display: "grid", gap: 8 }}>
             {alerts.map((a, i) => (
