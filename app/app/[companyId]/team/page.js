@@ -1,6 +1,7 @@
 "use client";
 
 import FieldPractice from "../../../../components/FieldPractice";
+import HourlyLaborPlanner from "../../../../components/HourlyLaborPlanner";
 import { useEffect, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
@@ -329,6 +330,7 @@ export default function TeamPage() {
       <p className="eyebrow">TEAM</p>
       <h2 style={{ fontSize: "1.8rem" }}>Team members</h2>
       <FieldPractice initial="training" />
+      {isOwner && <HourlyLaborPlanner key={company.id+":"+member.id} companyId={company.id} />}
       {members.length > 0 && (
         <p style={{ color: "var(--muted)", fontSize: "0.9rem", margin: "6px 0 0" }}>
           {members.length} team member{members.length === 1 ? "" : "s"}
