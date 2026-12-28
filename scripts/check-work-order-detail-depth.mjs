@@ -52,7 +52,7 @@ test("protected gates and existing behaviour are byte-preserved", () => {
     'body: JSON.stringify({ work_order_id: orderId, event: "assigned" }),',
     'Authorization: `Bearer ${session.access_token}`',
     'placeholder="Add an update — e.g. lobby done, moving to restrooms…"',
-    '{c.company_members?.name || "Someone"}',
+    '{actorNames[c.author_id] || "Someone"}',
     '{isManager&&<WorkOrderCustomerPublication',
     "orderId={order.id} companyId={company.id} canManage={isManager}/>",
     "if (!isManager && data.assigned_to !== member.id) {",
@@ -153,4 +153,48 @@ test("migration 085 is additive-only and append-only", () => {
   assert.ok(sql.includes('"work_order_events select if member"'), "select policy mirrors 037");
   assert.ok(sql.includes('"work_order_events insert if member"'), "insert policy mirrors 037");
   assert.ok(!sql.includes("for update") && !sql.includes("for delete"), "no update/delete policies — the record cannot be rewritten from the app");
+});
+
+test("comment author lookup is company-scoped and preserves honest errors", async () => {
+  const page = read(PAGE);
+  assert.ok(!page.includes('company_members!work_order_comments_author_id_fkey(name)'), "do not query a nonexistent member name or staff-restricted member join");
+  const start = page.indexOf("  async function load() {");
+  const end = page.indexOf("  useEffect(() => {", start);
+  assert.ok(start >= 0 && end > start);
+  const loader = page.slice(start, end);
+  async function run({ deny = false, missing = false } = {}) {
+    const out = { state: "", reads: [], actorNames: null, comments: null };
+    const sb = { from(table) {
+      let cols = "", filter = {};
+      const q = {
+        select(c) { cols = c; return q; },
+        eq(k,v) { filter[k] = v; return q; },
+        in(k,v) { filter[k] = v; return q; },
+        order() { return q; },
+        maybeSingle: async () => ({data:{id:"o", assigned_to:"e"}}),
+        then(resolve, reject) {
+          out.reads.push({table, cols, filter});
+          let result;
+          if (table === "work_order_comments") result = {data:[{id:"comment",author_id:"owner",body:"Done"}]};
+          else if (table === "team_directory") result = deny && Array.isArray(filter.id) ? {error:{message:"denied"}} :
+            {data:filter.id === "e" ? [{id:"e",display_name:"Employee"}] : missing ? [] : [{id:"owner",display_name:"Manager"}]};
+          else throw Error("unexpected table " + table);
+          return Promise.resolve(result).then(resolve,reject);
+        }
+      }; return q;
+    }};
+    const args = {request:{current:0},setReadState:v=>out.state=v,supabase:()=>sb,company:{id:"c"},member:{id:"e"},isManager:false,orderId:"o",router:{replace(){}},loadWorkOrderEvents:async()=>({ok:false,events:[]}),setOrder(){},setComments:v=>out.comments=v,setAssigneeName(){},setEvents(){},setEventsOk(){},setActorNames:v=>out.actorNames=v,setMembers(){}};
+    const Async = Object.getPrototypeOf(async function(){}).constructor;
+    await new Async(...Object.keys(args), loader+"\nawait load();")(...Object.values(args));
+    return out;
+  }
+  const good = await run();
+  assert.equal(good.state,"ready");
+  assert.equal(good.actorNames.owner,"Manager");
+  assert.equal(good.reads.find(x=>x.table==="work_order_comments").filter.company_id,"c");
+  assert.deepEqual(good.reads.find(x=>Array.isArray(x.filter.id)).filter,{company_id:"c",id:["owner"]});
+  assert.equal((await run({deny:true})).state,"failed");
+  const unknown = await run({missing:true});
+  assert.equal(unknown.state,"ready");
+  assert.equal(unknown.actorNames.owner || "Someone","Someone");
 });
