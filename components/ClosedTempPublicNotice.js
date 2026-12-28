@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PublicUpdateScope } from "./RidgefrontUpdate";
 import { LangSwitch, PublicLangProvider, usePublicLang } from "./PublicLang";
 import { publicBrochureHref } from "../lib/public-i18n.mjs";
 
@@ -9,6 +10,7 @@ function ClosedNotice() {
   const n = t.tempNotice;
   return (
     <main lang={lang} className="site-shell" style={{ maxWidth: 680 }}>
+      <PublicUpdateScope appId="workteams" />
       <div className="wt2-lang-bar"><LangSwitch /></div>
       <section role="status" aria-label={n.aria} style={{background:"#fff4d6",border:"3px solid #b76b00",borderRadius:12,color:"#3c2809",padding:"16px 20px",margin:"16px auto 24px",textAlign:"center"}}>
         <h1 style={{fontSize:"clamp(1.15rem,3vw,1.6rem)",letterSpacing:".025em"}}>{n.tag}</h1>

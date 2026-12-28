@@ -1,7 +1,7 @@
 "use client";
 import {useEffect} from "react";
 import {installAutomaticUpdates} from "../lib/ridgefront-update-controller.mjs";
-import {getSafetyRegistry,probeDeviceQueues} from "../lib/ridgefront-update-safety.mjs";
+import {getSafetyRegistry,probeDeviceQueues,probeDeviceFallback} from "../lib/ridgefront-update-safety.mjs";
 export function RidgefrontUpdate({appId,build}){
   useEffect(()=>{
     if(!build)return;
@@ -14,9 +14,11 @@ export function RidgefrontUpdate({appId,build}){
 }
 export function PublicUpdateScope({appId}){
   useEffect(()=>{
-    // This component is only mounted in the actual signed-out marketing
-    // page, never inferred from a path that could also show company records.
-    return getSafetyRegistry().registerScope({path:window.location.pathname,kind:"public",probe:()=>probeDeviceQueues(appId,window)});
+    // Explicit brochure-only pages: no operational clock/proof editor.
+    // The original form/interaction and device-queue fences still apply.
+    // Recheck fallback synchronously at the final navigation checkpoint.
+    return getSafetyRegistry().registerScope({path:window.location.pathname,kind:"public",
+      probe:()=>probeDeviceQueues(appId,window),finalCheck:()=>probeDeviceFallback(appId,window)});
   },[appId]);
   return null;
 }
