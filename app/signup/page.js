@@ -1,4 +1,5 @@
 "use client";
+import { PublicUpdateScope } from "../../components/RidgefrontUpdate";
 
 import Link from "next/link";
 import { PublicLangProvider, LangSwitch, usePublicLang } from "../../components/PublicLang";
@@ -175,6 +176,7 @@ function PreviewNotice() {
   const { t } = usePublicLang();
   return (
     <main className="wt2-m-site" style={{ minHeight: "100vh", padding: 24 }}>
+      <PublicUpdateScope appId="workteams" />
       <div style={{ maxWidth: 520, margin: "32px auto" }}>
         <LangSwitch className="wt2-m-nav-lang" />
         <section className="wt2-m-tier" style={{ marginTop: 20 }}>

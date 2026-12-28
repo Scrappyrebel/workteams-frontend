@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { makeSafetyRegistry, probeDeviceQueues, probeDeviceFallback, DEVICE_QUEUES } from "../lib/ridgefront-update-safety.mjs";
 const read=p=>readFileSync(p,"utf8");
 const componentSource=read("components/RidgefrontUpdate.js");
@@ -35,6 +36,9 @@ function fixture(app,pathname){
 }
 
 for (const [pathname,component] of [
+  ["/signup","app/signup/page.js"],
+  ["/terms","app/terms/page.js"],
+  ["/privacy","app/privacy/page.js"],
   ["/preview","components/LandingContent.js"],
   ["/temp","components/ClosedTempPublicNotice.js"],
   ["/temp/book","components/ClosedTempPublicNotice.js"],
@@ -70,4 +74,23 @@ test("closed public scope never opts in original application, booking or data ac
   assert.doesNotMatch(source,/<form|<input|<textarea|fetch\(|supabase\(|action=\{|\/temp\/(book|apply)/);
   const layout=read("app/temp/layout.js");
   assert.match(layout,/if \(!TEMP_AGENCY_OPEN\) \{[\s\S]*?return <ClosedTempPublicNotice \/>;[\s\S]*?return children/);
+});
+
+test("held registration and original legal words remain byte-identical except the public-scope marker",()=>{
+  const files={
+    "app/signup/page.js":"2cac2b1fbce2876827e62595a557df349e12e79d05d8b8cf0be39f4243d73da9",
+    "app/terms/page.js":"7a1e05d15e5dd484d262813e643fd7433b5395ade818e3676e52083418aae6c9",
+    "app/privacy/page.js":"8985c867966e133cce65316681fa69d359ea5d0414e470a2c5654b334251c505",
+  };
+  for(const [p,hash] of Object.entries(files)){
+    const content=read(p);
+    const restored=content.replace('import { PublicUpdateScope } from "../../components/RidgefrontUpdate";\n','').replace(/^ +<PublicUpdateScope appId="workteams" \/>\n/m,'');
+    assert.equal(createHash("sha256").update(restored).digest("hex"),hash,p);
+    if(!p.includes("signup"))assert.doesNotMatch(content,/<form|<input|<textarea|action=\{/);
+  }
+  const signup=read("app/signup/page.js");
+  const closed=signup.slice(signup.indexOf("function PreviewNotice()"),signup.indexOf("export default function SignupPage()"));
+  assert.match(signup,/if \(WORKTEAMS_PUBLIC_REGISTRATION_OPEN\) return <EnrollmentSignupPage \/>;/);
+  assert.match(closed,/<PublicUpdateScope appId="workteams" \/>/);
+  assert.doesNotMatch(closed,/<form|<input|supabase\(|fetch\(/);
 });
