@@ -7,7 +7,7 @@ import { ensurePush, enablePush, disablePush } from "../../../../lib/push-client
 import EmergencyButton from "../../../../components/EmergencyButton";
 import WorkTeamsUpdateScope from "../../../../components/WorkTeamsUpdateScope";
 import { getSafetyRegistry } from "../../../../lib/ridgefront-update-safety.mjs";
-import { makeNotificationObservation, notificationWriteReceipt, readNotificationControls } from "../../../../lib/notification-update-observation.mjs";
+import { makeNotificationObservation, notificationWriteObservation, readNotificationControls } from "../../../../lib/notification-update-observation.mjs";
 
 // Per-category phone-notification choices (migration 068). A member with
 // no saved row has every category ON. Until the migration runs, the panel
@@ -73,14 +73,17 @@ export default function NotificationSettingsPage() {
   function signalUpdateIfSafe(){try{if(updateSafe())getSafetyRegistry().signalCheckpoint()}catch{}}
   useEffect(signalUpdateIfSafe,[status,prefs,quiet,prefsReady,quietReady,savingKey,savingQuiet,updateObservation]);
   function observeSaved(ticket,error,stamp){
-    if(error!==null){updateObservation.finishWrite(ticket,null,updateCurrent.current);return}
+    // Original write has settled, separate from its still-pending read.
+    // Another original action may now occur; only the exact final full
+    // row of an all-acknowledged sequence can certify safe replacement.
+    if(!updateObservation.acknowledgeWrite(ticket,error,updateCurrent.current))return;
     const currentScope={companyId:company.id,memberId:member.id,userId:member.user_id};
     try{
-      void notificationWriteReceipt(supabase(),currentScope,stamp).then(receipt=>{
+      void notificationWriteObservation(supabase(),currentScope,stamp).then(receipt=>{
         updateObservation.finishWrite(ticket,receipt,updateCurrent.current);
         signalUpdateIfSafe();
       });
-    }catch{updateObservation.finishWrite(ticket,null,updateCurrent.current)}
+    }catch{updateObservation.finishWrite(ticket,{state:"failed"},updateCurrent.current)}
   }
   function observedQuiet(next){updateObservation.editQuiet(next);setQuiet(next)}
 
