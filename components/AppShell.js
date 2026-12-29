@@ -27,6 +27,10 @@ const NAV = [
   { key: "emergency", label: "🚨 Emergency Alerts", href: (c) => `/app/${c}/emergency`, minRole: null },
   { key: "payroll", label: "My Hours / Payroll", href: (c) => `/app/${c}/payroll`, minRole: null },
   { key: "locations", label: "Locations", href: (c) => `/app/${c}/locations`, minRole: "supervisor" },
+  // Customers (CRM v1, Wendy, 2026-12-29): the company's own customer
+  // book — contacts, their sites, notes and follow-ups. Sits with
+  // Locations, its sibling; supervisor and up, same as Locations.
+  { key: "customers", label: "Customers", href: (c) => `/app/${c}/customers`, minRole: "supervisor" },
   { key: "team", label: "Team", href: (c) => `/app/${c}/team`, minRole: null },
   { key: "inspections", label: "Inspections", href: (c) => `/app/${c}/inspections`, minRole: "supervisor" },
   { key: "shiftvideos", label: "🎬 Shift Videos", href: (c) => `/app/${c}/shift-videos`, minRole: "manager", featureFlag: "enable_shift_videos" },
