@@ -43,6 +43,7 @@ function CompanyCustomers() {
   const [customers, setCustomers] = useState([]);
   const [siteCounts, setSiteCounts] = useState({});
   const [openFollowups, setOpenFollowups] = useState({});
+  const [countsError, setCountsError] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -69,8 +70,9 @@ function CompanyCustomers() {
       if (error) throw error;
       if (current !== request.current) return;
       setCustomers(rows || []);
-      // Site counts and open follow-ups ride along fail-soft: if either
-      // read fails, the list still stands and the counts read as none.
+      // Site counts and open follow-ups ride along. If either read
+      // fails, the list still stands — but the page SAYS the counts
+      // did not load instead of quietly showing zeros that look real.
       const [links, followups] = await Promise.all([
         sb.from("customer_locations").select("customer_id").eq("company_id", company.id),
         sb.from("customer_followups")
@@ -79,6 +81,7 @@ function CompanyCustomers() {
           .is("done_at", null),
       ]);
       if (current !== request.current) return;
+      setCountsError(Boolean(links.error || followups.error));
       const counts = {};
       for (const link of links.data || []) counts[link.customer_id] = (counts[link.customer_id] || 0) + 1;
       setSiteCounts(counts);
@@ -121,14 +124,24 @@ function CompanyCustomers() {
         updated_at: new Date().toISOString(),
       };
       if (editing) {
-        const { error } = await sb.from("customers").update(payload).eq("id", editing).eq("company_id", company.id);
-        if (error) throw error;
+        // The form clears only when the saved row is read back from
+        // the write itself — an answer with no row in it is not a save.
+        const { data: saved, error } = await sb
+          .from("customers")
+          .update(payload)
+          .eq("id", editing)
+          .eq("company_id", company.id)
+          .select("id")
+          .single();
+        if (error || !saved || saved.id !== editing) throw error || new Error("save not confirmed");
       } else {
         const { data: { user } } = await sb.auth.getUser();
-        const { error } = await sb
+        const { data: saved, error } = await sb
           .from("customers")
-          .insert({ ...payload, company_id: company.id, created_by: user?.id || null });
-        if (error) throw error;
+          .insert({ ...payload, company_id: company.id, created_by: user?.id || null })
+          .select("id")
+          .single();
+        if (error || !saved || !saved.id) throw error || new Error("save not confirmed");
       }
       setForm(emptyForm);
       setEditing(null);
@@ -142,8 +155,13 @@ function CompanyCustomers() {
 
   async function remove(id) {
     try {
-      const { error } = await supabase().from("customers").delete().eq("id", id).eq("company_id", company.id);
-      if (error) throw error;
+      const { data: gone, error } = await supabase()
+        .from("customers")
+        .delete()
+        .eq("id", id)
+        .eq("company_id", company.id)
+        .select("id");
+      if (error || !gone || gone.length === 0) throw error || new Error("delete not confirmed");
       setConfirmDelete(null);
       await load();
     } catch (e) {
@@ -232,6 +250,12 @@ function CompanyCustomers() {
           <button type="button" onClick={load}>Try again</button>
         </div>
       )}
+      {readState === "ready" && countsError && (
+        <p role="alert">
+          The site and follow-up counts did not load, so they are not shown — a count that failed is never shown as zero.{" "}
+          <button type="button" onClick={load}>Try again</button>
+        </p>
+      )}
       {readState === "ready" && shown.length === 0 && (
         <p>{q ? "No customer matches that search." : "No customers yet. " + (canWrite ? "Add the first one above." : "A manager adds them here.")}</p>
       )}
@@ -248,10 +272,16 @@ function CompanyCustomers() {
               {c.email && <p>Email: {c.email}</p>}
               {c.address && <p>{c.address}</p>}
               <p>
-                {siteCounts[c.id] || 0} site{(siteCounts[c.id] || 0) === 1 ? "" : "s"}
-                {open
-                  ? ` · ${open.count} follow-up${open.count === 1 ? "" : "s"} open${open.overdue ? ` (${open.overdue} overdue)` : ""}`
-                  : " · no follow-ups open"}
+                {countsError ? (
+                  "Site and follow-up counts unavailable right now."
+                ) : (
+                  <>
+                    {siteCounts[c.id] || 0} site{(siteCounts[c.id] || 0) === 1 ? "" : "s"}
+                    {open
+                      ? ` · ${open.count} follow-up${open.count === 1 ? "" : "s"} open${open.overdue ? ` (${open.overdue} overdue)` : ""}`
+                      : " · no follow-ups open"}
+                  </>
+                )}
               </p>
               <p>
                 <Link href={`/app/${company.id}/customers/${c.id}`}>Open customer</Link>

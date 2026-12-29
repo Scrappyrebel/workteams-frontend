@@ -35,6 +35,12 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // The build this bundle was made from, baked in so the app's
+  // foreground build checker (components/BuildChecker.js) can tell
+  // when the server has moved on to a newer build and reload once.
+  env: {
+    NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_GIT_COMMIT_SHA || "unknown",
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

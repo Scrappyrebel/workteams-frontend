@@ -52,7 +52,11 @@ function CompanyCustomer({ customerId }) {
   const [orders, setOrders] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [notes, setNotes] = useState([]);
+  const [notesError, setNotesError] = useState(false);
   const [followups, setFollowups] = useState([]);
+  const [followupsError, setFollowupsError] = useState(false);
+  const [ordersError, setOrdersError] = useState(false);
+  const [invoicesError, setInvoicesError] = useState(false);
   const [linkPick, setLinkPick] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [fuTitle, setFuTitle] = useState("");
@@ -84,10 +88,11 @@ function CompanyCustomer({ customerId }) {
         return;
       }
       setCustomer(row);
-      // Everything below is fail-soft: a failed side read leaves its
-      // section empty instead of taking the customer's page down.
+      // The link rows are the attribution basis for everything below:
+      // if they fail to load, the page says so and stops rather than
+      // showing a customer with no history that only LOOKS empty.
       const [links, notesRes, fuRes, sitesRes] = await Promise.all([
-        sb.from("customer_locations").select("location_id").eq("company_id", company.id).eq("customer_id", customerId),
+        sb.from("customer_locations").select("location_id, created_at").eq("company_id", company.id).eq("customer_id", customerId),
         sb.from("customer_notes")
           .select("id, body, author_name, created_at")
           .eq("company_id", company.id)
@@ -101,38 +106,65 @@ function CompanyCustomer({ customerId }) {
         sb.from("locations").select("id, name, address").eq("company_id", company.id).order("name"),
       ]);
       if (current !== request.current) return;
-      const locationIds = (links.data || []).map((l) => l.location_id);
-      const siteRows = (sitesRes.data || []).filter((s) => locationIds.includes(s.id));
+      if (links.error || sitesRes.error) throw links.error || sitesRes.error;
+      const linkedSince = new Map((links.data || []).map((l) => [l.location_id, l.created_at]));
+      const locationIds = [...linkedSince.keys()];
+      const siteRows = (sitesRes.data || []).filter((s) => linkedSince.has(s.id));
       setSites(siteRows);
       setAllSites(sitesRes.data || []);
       setNotes(notesRes.data || []);
+      setNotesError(Boolean(notesRes.error));
       setFollowups(fuRes.data || []);
+      setFollowupsError(Boolean(fuRes.error));
       if (locationIds.length > 0) {
-        const reads = [
+        // History is attributed from the day each site was LINKED to
+        // this customer. Work and invoices from before the link stay
+        // with the site's own history — so unlinking a site from one
+        // customer and linking it to another can never pull the first
+        // customer's old bills onto the second customer's page.
+        const orderReads = locationIds.map((locId) =>
           sb.from("work_orders")
             .select("id, title, status, due_date, created_at")
             .eq("company_id", company.id)
-            .in("location_id", locationIds)
+            .eq("location_id", locId)
+            .gte("created_at", linkedSince.get(locId))
             .order("created_at", { ascending: false })
-            .limit(8),
-        ];
-        if (canWrite) {
-          reads.push(
-            sb.from("invoices")
-              .select("id, invoice_number, status, total, amount_paid, issue_date")
-              .eq("company_id", company.id)
-              .in("location_id", locationIds)
-              .order("issue_date", { ascending: false })
-              .limit(8)
-          );
-        }
-        const results = await Promise.all(reads);
+            .limit(8)
+        );
+        const invoiceReads = canWrite
+          ? locationIds.map((locId) =>
+              sb.from("invoices")
+                .select("id, invoice_number, status, total, amount_paid, issue_date")
+                .eq("company_id", company.id)
+                .eq("location_id", locId)
+                .gte("issue_date", String(linkedSince.get(locId)).slice(0, 10))
+                .order("issue_date", { ascending: false })
+                .limit(8)
+            )
+          : [];
+        const results = await Promise.all([...orderReads, ...invoiceReads]);
         if (current !== request.current) return;
-        setOrders(results[0].data || []);
-        setInvoices(canWrite ? results[1].data || [] : []);
+        const orderResults = results.slice(0, orderReads.length);
+        const invoiceResults = results.slice(orderReads.length);
+        setOrdersError(orderResults.some((r) => r.error));
+        setOrders(
+          orderResults
+            .flatMap((r) => r.data || [])
+            .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+            .slice(0, 8)
+        );
+        setInvoicesError(invoiceResults.some((r) => r.error));
+        setInvoices(
+          invoiceResults
+            .flatMap((r) => r.data || [])
+            .sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)))
+            .slice(0, 8)
+        );
       } else {
         setOrders([]);
         setInvoices([]);
+        setOrdersError(false);
+        setInvoicesError(false);
       }
       setReadState("ready");
     } catch (e) {
@@ -151,10 +183,12 @@ function CompanyCustomer({ customerId }) {
     setBusy(true);
     setMsg("");
     try {
-      const { error } = await supabase()
+      const { data: saved, error } = await supabase()
         .from("customer_locations")
-        .insert({ company_id: company.id, customer_id: customerId, location_id: linkPick });
-      if (error) throw error;
+        .insert({ company_id: company.id, customer_id: customerId, location_id: linkPick })
+        .select("location_id")
+        .single();
+      if (error || !saved || saved.location_id !== linkPick) throw error || new Error("link not confirmed");
       setLinkPick("");
       await load();
     } catch (e) {
@@ -168,13 +202,14 @@ function CompanyCustomer({ customerId }) {
     setBusy(true);
     setMsg("");
     try {
-      const { error } = await supabase()
+      const { data: gone, error } = await supabase()
         .from("customer_locations")
         .delete()
         .eq("company_id", company.id)
         .eq("customer_id", customerId)
-        .eq("location_id", locationId);
-      if (error) throw error;
+        .eq("location_id", locationId)
+        .select("location_id");
+      if (error || !gone || gone.length === 0) throw error || new Error("unlink not confirmed");
       await load();
     } catch (e) {
       setMsg("That site did not unlink. Try again.");
@@ -190,14 +225,14 @@ function CompanyCustomer({ customerId }) {
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
-      const { error } = await sb.from("customer_notes").insert({
+      const { data: saved, error } = await sb.from("customer_notes").insert({
         company_id: company.id,
         customer_id: customerId,
         author_user_id: user?.id || null,
         author_name: member?.display_name || null,
         body: noteBody.trim(),
-      });
-      if (error) throw error;
+      }).select("id").single();
+      if (error || !saved || !saved.id) throw error || new Error("note not confirmed");
       setNoteBody("");
       await load();
     } catch (e) {
@@ -217,14 +252,14 @@ function CompanyCustomer({ customerId }) {
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
-      const { error } = await sb.from("customer_followups").insert({
+      const { data: saved, error } = await sb.from("customer_followups").insert({
         company_id: company.id,
         customer_id: customerId,
         title: fuTitle.trim(),
         due_date: fuDue,
         created_by: user?.id || null,
-      });
-      if (error) throw error;
+      }).select("id").single();
+      if (error || !saved || !saved.id) throw error || new Error("follow-up not confirmed");
       setFuTitle("");
       setFuDue("");
       await load();
@@ -238,12 +273,13 @@ function CompanyCustomer({ customerId }) {
   async function markDone(id) {
     setBusy(true);
     try {
-      const { error } = await supabase()
+      const { data: done, error } = await supabase()
         .from("customer_followups")
         .update({ done_at: new Date().toISOString() })
         .eq("id", id)
-        .eq("company_id", company.id);
-      if (error) throw error;
+        .eq("company_id", company.id)
+        .select("id");
+      if (error || !done || done.length === 0) throw error || new Error("done not confirmed");
       await load();
     } catch (e) {
       setMsg("That did not mark done. Try again.");
@@ -326,7 +362,9 @@ function CompanyCustomer({ customerId }) {
       )}
 
       <h2>Recent work</h2>
-      {orders.length === 0 && <p>No work orders on their sites yet.</p>}
+      <p>Work and invoices count from the day each site was linked to this customer. Anything earlier stays with the site's own history, so moving a site between customers never moves old bills with it.</p>
+      {ordersError && <p role="alert">Recent work did not load. <button type="button" onClick={load}>Try again</button></p>}
+      {!ordersError && orders.length === 0 && <p>No work orders on their sites since they were linked.</p>}
       {orders.map((o) => (
         <div className="card" key={o.id}>
           <p>
@@ -339,7 +377,8 @@ function CompanyCustomer({ customerId }) {
       {canWrite && (
         <>
           <h2>Recent invoices</h2>
-          {invoices.length === 0 && <p>No invoices on their sites yet.</p>}
+          {invoicesError && <p role="alert">Recent invoices did not load. <button type="button" onClick={load}>Try again</button></p>}
+          {!invoicesError && invoices.length === 0 && <p>No invoices on their sites since they were linked.</p>}
           {invoices.map((inv) => (
             <div className="card" key={inv.id}>
               <p>
@@ -351,7 +390,8 @@ function CompanyCustomer({ customerId }) {
       )}
 
       <h2>Follow-ups</h2>
-      {openFollowups.length === 0 && <p>Nothing open. </p>}
+      {followupsError && <p role="alert">Follow-ups did not load. <button type="button" onClick={load}>Try again</button></p>}
+      {!followupsError && openFollowups.length === 0 && <p>Nothing open. </p>}
       {openFollowups.map((f) => (
         <div className="card" key={f.id}>
           <p>
@@ -377,7 +417,8 @@ function CompanyCustomer({ customerId }) {
       </div>
 
       <h2>Notes</h2>
-      {notes.length === 0 && <p>No notes yet.</p>}
+      {notesError && <p role="alert">Notes did not load. <button type="button" onClick={load}>Try again</button></p>}
+      {!notesError && notes.length === 0 && <p>No notes yet.</p>}
       {notes.map((n) => (
         <div className="card" key={n.id}>
           <p>{n.body}</p>

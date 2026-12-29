@@ -62,8 +62,49 @@ test("detail page reads existing records and keeps money manager-only", () => {
   assert.ok(page.includes('.from("work_orders")'), "recent work comes from work orders");
   assert.ok(page.includes('.from("customer_notes")'), "notes timeline is read");
   assert.ok(page.includes('.from("customer_followups")'), "follow-ups are read");
-  assert.ok(page.includes("if (canWrite)"), "invoices are queried only for managers");
+  assert.ok(page.includes("invoiceReads = canWrite"), "invoices are queried only for managers");
   assert.ok(!page.includes('.from("time_entries")'), "no time entries are read");
   assert.ok(!page.includes('.from("comm_book")'), "no Communication Book table is read");
   assert.ok(page.includes("toFixed(2)"), "money always shows two decimals, never blank");
+});
+
+const INTEGRITY_SQL = "supabase/migrations/20261229120000_customers_crm_integrity.sql";
+
+test("same-company relationships are enforced in the database (review correction)", () => {
+  const sql = read(INTEGRITY_SQL);
+  assert.ok(sql.includes("enforce_customer_company"), "child rows check their customer's company");
+  assert.ok(sql.includes("enforce_customer_location_company"), "link rows check BOTH sides' companies");
+  assert.ok(sql.includes("customer_locations_company_guard"), "the link guard trigger exists");
+  assert.ok(sql.includes("belongs to a different company"), "a mismatch raises and rolls back");
+  assert.ok(!/drop table|drop column/i.test(sql), "the integrity migration drops nothing");
+});
+
+test("forms clear only on a confirmed saved row (review correction)", () => {
+  const list = read(LIST);
+  const detail = read(DETAIL);
+  assert.ok(list.includes('.select("id")') && list.includes("save not confirmed"), "list saves confirm the row");
+  assert.ok(list.includes("delete not confirmed"), "list deletes confirm the row went");
+  assert.ok(detail.includes("link not confirmed"), "site links confirm the row");
+  assert.ok(detail.includes("note not confirmed"), "notes confirm the row");
+  assert.ok(detail.includes("follow-up not confirmed"), "follow-ups confirm the row");
+  assert.ok(detail.includes("done not confirmed"), "marking done confirms the row");
+});
+
+test("failed counts and sections show errors, never fake zeros (review correction)", () => {
+  const list = read(LIST);
+  const detail = read(DETAIL);
+  assert.ok(list.includes("countsError"), "the list tracks count failures");
+  assert.ok(list.includes("never shown as zero"), "the list says a failed count is not shown");
+  for (const flag of ["ordersError", "invoicesError", "notesError", "followupsError"]) {
+    assert.ok(detail.includes(flag), `the detail page tracks ${flag}`);
+  }
+  assert.ok(detail.includes("did not load"), "failed sections say they did not load");
+});
+
+test("history is attributed from the link date, so relinking moves no old bills (review correction)", () => {
+  const detail = read(DETAIL);
+  assert.ok(detail.includes("linkedSince"), "the page tracks when each site was linked");
+  assert.ok(detail.includes('.gte("created_at", linkedSince.get(locId))'), "work orders start at the link");
+  assert.ok(detail.includes('.gte("issue_date"'), "invoices start at the link date");
+  assert.ok(detail.includes("never moves old bills with it"), "the page explains the rule to the reader");
 });
