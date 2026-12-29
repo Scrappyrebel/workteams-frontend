@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import BuildChecker from "./BuildChecker";
 import SectionPhotoBand from "./SectionPhotoBand";
 import CompanionAppsStrip from "./CompanionAppsStrip";
 import { proofFeatureEnabled } from "../lib/proof-policy";
@@ -335,7 +334,6 @@ export default function AppShell({ company, member, children }) {
 
   return (
     <div>
-      <BuildChecker />
       <header
         style={{
           position: "sticky",

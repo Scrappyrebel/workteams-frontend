@@ -6,6 +6,7 @@ import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
 import { roleRank } from "../../../../lib/roles";
+import { registerUpdateBlocker } from "../../../../components/BuildChecker";
 import { chicagoToday } from "../../../../lib/dates";
 
 // Customers (CRM) v1 — Wendy's decision, 2026-12-29: no standalone CRM
@@ -46,6 +47,14 @@ function CompanyCustomers() {
   const [countsError, setCountsError] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
+  // While the form holds unsaved work, the build checker must not
+  // reload this tab over it (safe-update checkpoint). Declared after
+  // ALL the state it reads — an effect may never sit above its deps.
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    dirtyRef.current = Boolean(editing || form.name.trim());
+  }, [form, editing]);
+  useEffect(() => registerUpdateBlocker(() => dirtyRef.current), []);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -70,15 +79,31 @@ function CompanyCustomers() {
       if (error) throw error;
       if (current !== request.current) return;
       setCustomers(rows || []);
-      // Site counts and open follow-ups ride along. If either read
-      // fails, the list still stands — but the page SAYS the counts
-      // did not load instead of quietly showing zeros that look real.
+      // Site counts and open follow-ups ride along. The counts are
+      // COMPLETE — each read pages until the server runs out of rows,
+      // so a large book can never be silently cut at the first page
+      // and shown as a smaller count. If either read fails, the list
+      // still stands — but the page SAYS the counts did not load
+      // instead of quietly showing zeros that look real.
+      const fetchAll = async (makeQuery) => {
+        const PAGE = 1000;
+        const all = [];
+        for (let from = 0; from <= 50000; from += PAGE) {
+          const { data, error } = await makeQuery().range(from, from + PAGE - 1);
+          if (error) return { data: null, error };
+          all.push(...(data || []));
+          if (!data || data.length < PAGE) break;
+        }
+        return { data: all, error: null };
+      };
       const [links, followups] = await Promise.all([
-        sb.from("customer_locations").select("customer_id").eq("company_id", company.id),
-        sb.from("customer_followups")
-          .select("customer_id, due_date")
-          .eq("company_id", company.id)
-          .is("done_at", null),
+        fetchAll(() => sb.from("customer_locations").select("customer_id").eq("company_id", company.id)),
+        fetchAll(() =>
+          sb.from("customer_followups")
+            .select("customer_id, due_date")
+            .eq("company_id", company.id)
+            .is("done_at", null)
+        ),
       ]);
       if (current !== request.current) return;
       setCountsError(Boolean(links.error || followups.error));

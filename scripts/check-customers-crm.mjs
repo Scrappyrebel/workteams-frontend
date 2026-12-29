@@ -101,10 +101,29 @@ test("failed counts and sections show errors, never fake zeros (review correctio
   assert.ok(detail.includes("did not load"), "failed sections say they did not load");
 });
 
-test("history is attributed from the link date, so relinking moves no old bills (review correction)", () => {
+test("history is attributed only when verified; the rest is labeled unresolved (review correction)", () => {
   const detail = read(DETAIL);
   assert.ok(detail.includes("linkedSince"), "the page tracks when each site was linked");
-  assert.ok(detail.includes('.gte("created_at", linkedSince.get(locId))'), "work orders start at the link");
-  assert.ok(detail.includes('.gte("issue_date"'), "invoices start at the link date");
-  assert.ok(detail.includes("never moves old bills with it"), "the page explains the rule to the reader");
+  assert.ok(detail.includes('.gte("created_at", linkedSince.get(locId))'), "work orders are read from the link onward");
+  assert.ok(detail.includes('.gte("issue_date"'), "invoices are read from the link onward");
+  assert.ok(detail.includes("sharedLocs"), "sites shared with another customer are detected");
+  assert.ok(detail.includes("day > linkDay"), "only items after the link day can be attributed");
+  assert.ok(detail.includes("unresolved"), "unverifiable history is kept apart");
+  assert.ok(detail.includes("can't be tied to this customer for certain"), "unresolved history is labeled, never guessed");
+  assert.ok(detail.includes("NOT counted as this customer's"), "unresolved history is excluded from the customer's record");
+});
+
+test("the company invariant also holds when a parent row moves companies (review correction)", () => {
+  const sql = read(INTEGRITY_SQL);
+  assert.ok(sql.includes("enforce_customer_company_stable"), "customer company moves are guarded");
+  assert.ok(sql.includes("enforce_location_company_stable"), "location company moves are guarded");
+  assert.ok(sql.includes("customers_company_move_guard"), "the customer move trigger exists");
+  assert.ok(sql.includes("locations_company_move_guard"), "the location move trigger exists");
+  assert.ok(sql.includes("before update of company_id"), "the guards fire on company moves only");
+});
+
+test("list counts are complete, paged to the end (review correction)", () => {
+  const list = read(LIST);
+  assert.ok(list.includes("fetchAll"), "count reads page until the rows run out");
+  assert.ok(list.includes("COMPLETE"), "the page's own note states counts are complete");
 });

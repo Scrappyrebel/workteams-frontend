@@ -82,3 +82,59 @@ create trigger customer_followups_company_guard
 create trigger customer_locations_company_guard
   before insert or update on public.customer_locations
   for each row execute function public.enforce_customer_location_company();
+
+-- The invariant must also hold when the PARENT side moves. The child
+-- guards above fire on writes to the child rows; they cannot see a
+-- customer or a location being moved to another company afterwards,
+-- which would strand saved relationships pointing across companies.
+-- These guards refuse such a move while relationships exist that the
+-- move would make inconsistent. They change no data and no behavior
+-- beyond refusing the inconsistent move itself.
+create or replace function public.enforce_customer_company_stable()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.company_id is distinct from old.company_id and (
+    exists (select 1 from public.customer_locations l
+            where l.customer_id = old.id and l.company_id <> new.company_id)
+    or exists (select 1 from public.customer_notes n
+               where n.customer_id = old.id and n.company_id <> new.company_id)
+    or exists (select 1 from public.customer_followups f
+               where f.customer_id = old.id and f.company_id <> new.company_id)
+  ) then
+    raise exception 'customer % has saved relationships that a company move would strand across companies', old.id;
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.enforce_location_company_stable()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.company_id is distinct from old.company_id and exists (
+    select 1 from public.customer_locations l
+    where l.location_id = old.id and l.company_id <> new.company_id
+  ) then
+    raise exception 'location % is linked to a customer in another company; unlink it before moving it', old.id;
+  end if;
+  return new;
+end;
+$$;
+
+grant execute on function public.enforce_customer_company_stable() to authenticated, service_role;
+grant execute on function public.enforce_location_company_stable() to authenticated, service_role;
+
+create trigger customers_company_move_guard
+  before update of company_id on public.customers
+  for each row execute function public.enforce_customer_company_stable();
+
+create trigger locations_company_move_guard
+  before update of company_id on public.locations
+  for each row execute function public.enforce_location_company_stable();

@@ -57,12 +57,22 @@ function CompanyCustomer({ customerId }) {
   const [followupsError, setFollowupsError] = useState(false);
   const [ordersError, setOrdersError] = useState(false);
   const [invoicesError, setInvoicesError] = useState(false);
+  const [unresolved, setUnresolved] = useState([]);
   const [linkPick, setLinkPick] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [fuTitle, setFuTitle] = useState("");
   const [fuDue, setFuDue] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  // While a note or follow-up draft holds unsaved text, the build
+  // checker must not reload this tab over it (safe-update checkpoint).
+  // Declared after ALL the state it reads — an effect may never sit
+  // above its deps.
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    dirtyRef.current = Boolean(noteBody.trim() || fuTitle.trim());
+  }, [noteBody, fuTitle]);
+  useEffect(() => registerUpdateBlocker(() => dirtyRef.current), []);
 
   const rank = roleRank(member?.role) || 0;
   const allowed = rank >= 1 && canUseWithRole(company?.effectiveTier || company?.tier, "customers", member?.role);
@@ -117,14 +127,28 @@ function CompanyCustomer({ customerId }) {
       setFollowups(fuRes.data || []);
       setFollowupsError(Boolean(fuRes.error));
       if (locationIds.length > 0) {
-        // History is attributed from the day each site was LINKED to
-        // this customer. Work and invoices from before the link stay
-        // with the site's own history — so unlinking a site from one
-        // customer and linking it to another can never pull the first
-        // customer's old bills onto the second customer's page.
+        // Attribution must be VERIFIED, never guessed from a date
+        // alone. An item counts as this customer's only when the site
+        // was linked to this customer BEFORE the item's day AND the
+        // site is not shared with another customer. Anything else —
+        // an item dated the very day the site was linked, or any item
+        // on a shared site — is shown separately as unresolved
+        // history, labeled as not tied to this customer, and never
+        // counted as theirs. Work and invoices from before the link
+        // stay with the site's own earlier history and are not read.
+        const { data: allLinks } = await sb
+          .from("customer_locations")
+          .select("customer_id, location_id")
+          .eq("company_id", company.id)
+          .in("location_id", locationIds);
+        if (current !== request.current) return;
+        const sharedLocs = new Set();
+        for (const l of allLinks || []) {
+          if (l.customer_id !== customerId) sharedLocs.add(l.location_id);
+        }
         const orderReads = locationIds.map((locId) =>
           sb.from("work_orders")
-            .select("id, title, status, due_date, created_at")
+            .select("id, title, status, due_date, created_at, location_id")
             .eq("company_id", company.id)
             .eq("location_id", locId)
             .gte("created_at", linkedSince.get(locId))
@@ -134,7 +158,7 @@ function CompanyCustomer({ customerId }) {
         const invoiceReads = canWrite
           ? locationIds.map((locId) =>
               sb.from("invoices")
-                .select("id, invoice_number, status, total, amount_paid, issue_date")
+                .select("id, invoice_number, status, total, amount_paid, issue_date, location_id")
                 .eq("company_id", company.id)
                 .eq("location_id", locId)
                 .gte("issue_date", String(linkedSince.get(locId)).slice(0, 10))
@@ -147,22 +171,34 @@ function CompanyCustomer({ customerId }) {
         const orderResults = results.slice(0, orderReads.length);
         const invoiceResults = results.slice(orderReads.length);
         setOrdersError(orderResults.some((r) => r.error));
-        setOrders(
-          orderResults
-            .flatMap((r) => r.data || [])
-            .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-            .slice(0, 8)
-        );
         setInvoicesError(invoiceResults.some((r) => r.error));
-        setInvoices(
-          invoiceResults
-            .flatMap((r) => r.data || [])
-            .sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)))
-            .slice(0, 8)
-        );
+        const mine = [];
+        const invMine = [];
+        const unres = [];
+        for (const r of orderResults) {
+          for (const o of r.data || []) {
+            const linkDay = String(linkedSince.get(o.location_id)).slice(0, 10);
+            const day = String(o.created_at).slice(0, 10);
+            if (!sharedLocs.has(o.location_id) && day > linkDay) mine.push(o);
+            else unres.push({ kind: "Work order", label: o.title, day, reason: sharedLocs.has(o.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+          }
+        }
+        for (const r of invoiceResults) {
+          for (const inv of r.data || []) {
+            const linkDay = String(linkedSince.get(inv.location_id)).slice(0, 10);
+            if (!sharedLocs.has(inv.location_id) && inv.issue_date > linkDay) invMine.push(inv);
+            else unres.push({ kind: "Invoice", label: inv.invoice_number, day: inv.issue_date, reason: sharedLocs.has(inv.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+          }
+        }
+        mine.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+        invMine.sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)));
+        setOrders(mine.slice(0, 8));
+        setInvoices(invMine.slice(0, 8));
+        setUnresolved(unres);
       } else {
         setOrders([]);
         setInvoices([]);
+        setUnresolved([]);
         setOrdersError(false);
         setInvoicesError(false);
       }
@@ -362,9 +398,9 @@ function CompanyCustomer({ customerId }) {
       )}
 
       <h2>Recent work</h2>
-      <p>Work and invoices count from the day each site was linked to this customer. Anything earlier stays with the site's own history, so moving a site between customers never moves old bills with it.</p>
+      <p>Work counts as this customer's only when it is verified as theirs: the site was linked to them before the work's day, and the site is not shared with another customer. Anything that cannot be verified is listed separately below as unresolved — it is never counted as this customer's.</p>
       {ordersError && <p role="alert">Recent work did not load. <button type="button" onClick={load}>Try again</button></p>}
-      {!ordersError && orders.length === 0 && <p>No work orders on their sites since they were linked.</p>}
+      {!ordersError && orders.length === 0 && <p>No verified work orders on their sites yet.</p>}
       {orders.map((o) => (
         <div className="card" key={o.id}>
           <p>
@@ -378,12 +414,24 @@ function CompanyCustomer({ customerId }) {
         <>
           <h2>Recent invoices</h2>
           {invoicesError && <p role="alert">Recent invoices did not load. <button type="button" onClick={load}>Try again</button></p>}
-          {!invoicesError && invoices.length === 0 && <p>No invoices on their sites since they were linked.</p>}
+          {!invoicesError && invoices.length === 0 && <p>No verified invoices on their sites yet.</p>}
           {invoices.map((inv) => (
             <div className="card" key={inv.id}>
               <p>
                 <strong>#{inv.invoice_number}</strong> — {inv.status} · total {money(inv.total)} · paid {money(inv.amount_paid)} · balance {money((Number(inv.total) || 0) - (Number(inv.amount_paid) || 0))}
               </p>
+            </div>
+          ))}
+        </>
+      )}
+
+      {unresolved.length > 0 && (
+        <>
+          <h2>History that can't be tied to this customer for certain</h2>
+          <p>These are shown so nothing is hidden, but they are NOT counted as this customer's — the record cannot prove they belong here.</p>
+          {unresolved.map((u, i) => (
+            <div className="card" key={i}>
+              <p><strong>{u.kind}</strong> {u.label} — {u.day} · {u.reason}</p>
             </div>
           ))}
         </>
