@@ -27,7 +27,16 @@ as $$
 declare
   owner_company uuid;
 begin
-  select company_id into owner_company from public.customers where id = new.customer_id;
+  -- Lock the parent row first: a concurrent company move of this
+  -- customer must wait for this write (and this write re-reads the
+  -- newest company once it holds the lock), so the two can never
+  -- slip past each other and strand the relationship. (Proven by the
+  -- concurrency demonstration in the review package: without the
+  -- lock, a racing move and insert both commit and disagree.)
+  select company_id into owner_company
+    from public.customers
+    where id = new.customer_id
+    for update;
   if owner_company is null then
     raise exception 'customer % does not exist', new.customer_id;
   end if;
@@ -48,14 +57,23 @@ declare
   customer_company uuid;
   location_company uuid;
 begin
-  select company_id into customer_company from public.customers where id = new.customer_id;
+  -- Lock both parents, always in the same order (customer, then
+  -- location) so concurrent writes and company moves serialize
+  -- instead of slipping past each other.
+  select company_id into customer_company
+    from public.customers
+    where id = new.customer_id
+    for update;
   if customer_company is null then
     raise exception 'customer % does not exist', new.customer_id;
   end if;
   if customer_company <> new.company_id then
     raise exception 'customer % belongs to a different company', new.customer_id;
   end if;
-  select company_id into location_company from public.locations where id = new.location_id;
+  select company_id into location_company
+    from public.locations
+    where id = new.location_id
+    for update;
   if location_company is null then
     raise exception 'location % does not exist', new.location_id;
   end if;
@@ -111,30 +129,14 @@ begin
 end;
 $$;
 
-create or replace function public.enforce_location_company_stable()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  if new.company_id is distinct from old.company_id and exists (
-    select 1 from public.customer_locations l
-    where l.location_id = old.id and l.company_id <> new.company_id
-  ) then
-    raise exception 'location % is linked to a customer in another company; unlink it before moving it', old.id;
-  end if;
-  return new;
-end;
-$$;
-
 grant execute on function public.enforce_customer_company_stable() to authenticated, service_role;
-grant execute on function public.enforce_location_company_stable() to authenticated, service_role;
 
 create trigger customers_company_move_guard
   before update of company_id on public.customers
   for each row execute function public.enforce_customer_company_stable();
 
-create trigger locations_company_move_guard
-  before update of company_id on public.locations
-  for each row execute function public.enforce_location_company_stable();
+-- NOTE: the matching guard for LOCATIONS (a location moving companies
+-- while linked to a customer elsewhere) is NOT in this migration. It
+-- touches a protected table's update path, so it is held separately
+-- in 20261229131000_location_company_move_guard.sql and needs its own
+-- approval before it is applied.

@@ -335,7 +335,7 @@ export default function AppShell({ company, member, children }) {
 
   return (
     <div>
-      <BuildChecker />
+      <BuildChecker companyId={company?.id || null} />
       <header
         style={{
           position: "sticky",

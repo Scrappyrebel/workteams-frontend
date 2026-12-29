@@ -51,11 +51,31 @@ test("exact two-build decisions: a newer build reloads only at a safe foreground
 test("the checker consults the checkpoint and the foreground before deciding", () => {
   const checker = read("components/BuildChecker.js");
   assert.ok(checker.includes("registerUpdateBlocker"), "work can register an update block");
-  assert.ok(checker.includes("checkpointClear()"), "the checkpoint is consulted at decision time");
+  assert.ok(checker.includes("checkpointClear(companyId)"), "the checkpoint is consulted at decision time");
   assert.ok(checker.includes('document.visibilityState === "visible"'), "hidden tabs are excluded");
-  assert.ok(checker.includes('fetch("/api/version", { cache: "no-store" })'), "the version document is fetched uncached");
+  assert.ok(checker.includes('fetch("/version.json", { cache: "no-store" })'), "the version document is fetched uncached");
   assert.ok(checker.includes("decideBuildUpdate"), "the pure decision function decides");
   assert.ok(checker.includes("sessionStorage.setItem(mark, \"1\")"), "the reload is marked before it happens");
+});
+
+test("the checkpoint probes the app's real unconfirmed-work signals and fails closed", () => {
+  const checker = read("components/BuildChecker.js");
+  assert.ok(checker.includes("workteams-punch-outbox-v1"), "the punch outbox fallback is probed");
+  assert.ok(checker.includes('"workteams-punch-outbox"'), "the punch outbox database is probed");
+  assert.ok(checker.includes('.from("time_entries")'), "the active shift is probed");
+  assert.ok(checker.includes('.is("clock_out", null)'), "an open time entry counts as busy");
+  assert.ok(checker.includes("inflightStorageRequests"), "in-flight storage uploads are probed");
+  assert.ok(checker.includes("/storage/v1/"), "storage traffic is what the upload probe watches");
+  assert.ok(checker.includes("counts as busy"), "probe failures fail closed");
+});
+
+test("a matching root version.json serves the same stamp as the version endpoint", () => {
+  const doc = read("app/version.json/route.js");
+  assert.ok(doc.includes("VERCEL_GIT_COMMIT_SHA"), "version.json names the live commit");
+  assert.ok(doc.includes("VERCEL_DEPLOYMENT_ID"), "version.json names the live deployment");
+  assert.ok(doc.includes("no-store"), "version.json is never cached");
+  const route = read("app/api/version/route.js");
+  assert.ok(route.includes("VERCEL_GIT_COMMIT_SHA") && route.includes("VERCEL_DEPLOYMENT_ID"), "both documents read the same deployment values");
 });
 
 test("the customers pages register their unsaved drafts as update blocks", () => {
@@ -68,7 +88,7 @@ test("the customers pages register their unsaved drafts as update blocks", () =>
 test("the checker is mounted in the signed-in shell", () => {
   const shell = read("components/AppShell.js");
   assert.ok(shell.includes('import BuildChecker from "./BuildChecker"'), "the shell imports the checker");
-  assert.ok(shell.includes("<BuildChecker />"), "the shell mounts the checker");
+  assert.ok(shell.includes("<BuildChecker companyId="), "the shell mounts the checker with its company");
 });
 
 test("the version endpoint stays no-store and names the live build", () => {
@@ -76,4 +96,9 @@ test("the version endpoint stays no-store and names the live build", () => {
   assert.ok(route.includes("VERCEL_GIT_COMMIT_SHA"), "the endpoint names the live commit");
   assert.ok(route.includes("VERCEL_DEPLOYMENT_ID"), "the endpoint names the live deployment");
   assert.ok(route.includes("no-store"), "the endpoint is never cached");
+});
+
+test("the shell passes its company to the checker for the shift probe", () => {
+  const shell = read("components/AppShell.js");
+  assert.ok(shell.includes("<BuildChecker companyId={company?.id || null} />"), "the checker receives the company");
 });

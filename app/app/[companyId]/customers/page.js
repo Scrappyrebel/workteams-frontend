@@ -80,29 +80,36 @@ function CompanyCustomers() {
       if (current !== request.current) return;
       setCustomers(rows || []);
       // Site counts and open follow-ups ride along. The counts are
-      // COMPLETE — each read pages until the server runs out of rows,
-      // so a large book can never be silently cut at the first page
-      // and shown as a smaller count. If either read fails, the list
-      // still stands — but the page SAYS the counts did not load
-      // instead of quietly showing zeros that look real.
-      const fetchAll = async (makeQuery) => {
+      // COMPLETE — each read pages, in a stable order, until the
+      // server runs out of rows, so a large book can never be
+      // silently cut and shown as a smaller count. If a read fails,
+      // or the safety ceiling is reached with rows still coming
+      // (which would mean the count cannot be proven complete), the
+      // page SAYS the counts did not load instead of printing
+      // numbers that only look exact.
+      const fetchAll = async (makeQuery, orderCols) => {
         const PAGE = 1000;
+        const CEILING = 50000;
         const all = [];
-        for (let from = 0; from <= 50000; from += PAGE) {
-          const { data, error } = await makeQuery().range(from, from + PAGE - 1);
+        for (let from = 0; ; from += PAGE) {
+          let q = makeQuery();
+          for (const col of orderCols) q = q.order(col);
+          const { data, error } = await q.range(from, from + PAGE - 1);
           if (error) return { data: null, error };
           all.push(...(data || []));
-          if (!data || data.length < PAGE) break;
+          if (!data || data.length < PAGE) return { data: all, error: null };
+          if (all.length >= CEILING) return { data: null, error: new Error("count incomplete") };
         }
-        return { data: all, error: null };
       };
       const [links, followups] = await Promise.all([
-        fetchAll(() => sb.from("customer_locations").select("customer_id").eq("company_id", company.id)),
-        fetchAll(() =>
-          sb.from("customer_followups")
-            .select("customer_id, due_date")
-            .eq("company_id", company.id)
-            .is("done_at", null)
+        fetchAll(() => sb.from("customer_locations").select("customer_id").eq("company_id", company.id), ["customer_id", "location_id"]),
+        fetchAll(
+          () =>
+            sb.from("customer_followups")
+              .select("customer_id, due_date")
+              .eq("company_id", company.id)
+              .is("done_at", null),
+          ["id"]
         ),
       ]);
       if (current !== request.current) return;

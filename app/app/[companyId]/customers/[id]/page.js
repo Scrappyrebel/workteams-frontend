@@ -136,15 +136,21 @@ function CompanyCustomer({ customerId }) {
         // history, labeled as not tied to this customer, and never
         // counted as theirs. Work and invoices from before the link
         // stay with the site's own earlier history and are not read.
-        const { data: allLinks } = await sb
+        const { data: allLinks, error: shareError } = await sb
           .from("customer_locations")
           .select("customer_id, location_id")
           .eq("company_id", company.id)
           .in("location_id", locationIds);
         if (current !== request.current) return;
+        // FAIL CLOSED: if the sharing lookup itself failed or came
+        // back unreadable, ownership cannot be verified for ANY of
+        // this history — every item is unresolved, none attributed.
+        const sharingKnown = !shareError && Array.isArray(allLinks);
         const sharedLocs = new Set();
-        for (const l of allLinks || []) {
-          if (l.customer_id !== customerId) sharedLocs.add(l.location_id);
+        if (sharingKnown) {
+          for (const l of allLinks) {
+            if (l.customer_id !== customerId) sharedLocs.add(l.location_id);
+          }
         }
         const orderReads = locationIds.map((locId) =>
           sb.from("work_orders")
@@ -179,15 +185,15 @@ function CompanyCustomer({ customerId }) {
           for (const o of r.data || []) {
             const linkDay = String(linkedSince.get(o.location_id)).slice(0, 10);
             const day = String(o.created_at).slice(0, 10);
-            if (!sharedLocs.has(o.location_id) && day > linkDay) mine.push(o);
-            else unres.push({ kind: "Work order", label: o.title, day, reason: sharedLocs.has(o.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+            if (sharingKnown && !sharedLocs.has(o.location_id) && day > linkDay) mine.push(o);
+            else unres.push({ kind: "Work order", label: o.title, day, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(o.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
           }
         }
         for (const r of invoiceResults) {
           for (const inv of r.data || []) {
             const linkDay = String(linkedSince.get(inv.location_id)).slice(0, 10);
-            if (!sharedLocs.has(inv.location_id) && inv.issue_date > linkDay) invMine.push(inv);
-            else unres.push({ kind: "Invoice", label: inv.invoice_number, day: inv.issue_date, reason: sharedLocs.has(inv.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+            if (sharingKnown && !sharedLocs.has(inv.location_id) && inv.issue_date > linkDay) invMine.push(inv);
+            else unres.push({ kind: "Invoice", label: inv.invoice_number, day: inv.issue_date, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(inv.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
           }
         }
         mine.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -272,6 +278,27 @@ function CompanyCustomer({ customerId }) {
       setNoteBody("");
       await load();
     } catch (e) {
+      // Reconcile an uncertain write before calling it failed: the
+      // request may have landed even though its answer never came
+      // back. If the note is on the server, it saved — say so and
+      // move on, so a retry never doubles it.
+      try {
+        const sb = supabase();
+        const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+        const { data: found } = await sb
+          .from("customer_notes")
+          .select("id")
+          .eq("company_id", company.id)
+          .eq("customer_id", customerId)
+          .eq("body", noteBody.trim())
+          .gte("created_at", since)
+          .limit(1);
+        if (found && found.length > 0) {
+          setNoteBody("");
+          await load();
+          return;
+        }
+      } catch (e2) { /* the reconcile read failed too — report the failure */ }
       setMsg("That note did not save. Try again.");
     } finally {
       setBusy(false);
@@ -300,6 +327,27 @@ function CompanyCustomer({ customerId }) {
       setFuDue("");
       await load();
     } catch (e) {
+      // Same reconciliation as notes: an uncertain write is checked
+      // against the server before it is called failed.
+      try {
+        const sb = supabase();
+        const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+        const { data: found } = await sb
+          .from("customer_followups")
+          .select("id")
+          .eq("company_id", company.id)
+          .eq("customer_id", customerId)
+          .eq("title", fuTitle.trim())
+          .eq("due_date", fuDue)
+          .gte("created_at", since)
+          .limit(1);
+        if (found && found.length > 0) {
+          setFuTitle("");
+          setFuDue("");
+          await load();
+          return;
+        }
+      } catch (e2) { /* the reconcile read failed too — report the failure */ }
       setMsg("That follow-up did not save. Try again.");
     } finally {
       setBusy(false);

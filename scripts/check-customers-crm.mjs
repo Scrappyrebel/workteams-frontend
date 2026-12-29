@@ -116,14 +116,30 @@ test("history is attributed only when verified; the rest is labeled unresolved (
 test("the company invariant also holds when a parent row moves companies (review correction)", () => {
   const sql = read(INTEGRITY_SQL);
   assert.ok(sql.includes("enforce_customer_company_stable"), "customer company moves are guarded");
-  assert.ok(sql.includes("enforce_location_company_stable"), "location company moves are guarded");
   assert.ok(sql.includes("customers_company_move_guard"), "the customer move trigger exists");
-  assert.ok(sql.includes("locations_company_move_guard"), "the location move trigger exists");
-  assert.ok(sql.includes("before update of company_id"), "the guards fire on company moves only");
+  assert.ok(sql.includes("before update of company_id"), "the guard fires on company moves only");
+  assert.ok(!sql.includes("locations_company_move_guard"), "the location guard is NOT in this migration — it is held separately");
+  const loc = read("supabase/migrations/20261229131000_location_company_move_guard.sql");
+  assert.ok(loc.includes("enforce_location_company_stable"), "the location guard lives in its own held migration");
+  assert.ok(loc.includes("SEPARATE APPROVAL REQUIRED"), "the location guard is marked as needing its own approval");
 });
 
-test("list counts are complete, paged to the end (review correction)", () => {
+test("a failed sharing lookup attributes NOTHING (review correction)", () => {
+  const detail = read(DETAIL);
+  assert.ok(detail.includes("sharingKnown"), "the page tracks whether sharing could be verified");
+  assert.ok(detail.includes("ownership could not be verified"), "unverifiable ownership is labeled");
+  assert.ok(detail.includes("sharingKnown && !sharedLocs.has"), "attribution requires a known sharing state");
+});
+
+test("uncertain writes are reconciled against the server (review correction)", () => {
+  const detail = read(DETAIL);
+  assert.ok(detail.includes("Reconcile an uncertain write"), "notes reconcile before failing");
+  assert.ok(detail.includes("Same reconciliation as notes"), "follow-ups reconcile before failing");
+});
+
+test("list counts are complete, deterministically ordered, and fail visibly at the ceiling (review correction)", () => {
   const list = read(LIST);
   assert.ok(list.includes("fetchAll"), "count reads page until the rows run out");
-  assert.ok(list.includes("COMPLETE"), "the page's own note states counts are complete");
+  assert.ok(list.includes("count incomplete"), "an unprovable count fails instead of printing");
+  assert.ok(list.includes('["customer_id", "location_id"]'), "link counts page in a stable order");
 });
