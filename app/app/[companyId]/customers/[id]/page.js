@@ -69,6 +69,8 @@ function CompanyCustomer({ customerId }) {
   // Declared after ALL the state it reads — an effect may never sit
   // above its deps.
   const dirtyRef = useRef(false);
+  const noteTokenRef = useRef(null);
+  const fuTokenRef = useRef(null);
   useEffect(() => {
     dirtyRef.current = Boolean(noteBody.trim() || fuTitle.trim());
   }, [noteBody, fuTitle]);
@@ -265,12 +267,18 @@ function CompanyCustomer({ customerId }) {
     if (!noteBody.trim()) return;
     setBusy(true);
     setMsg("");
-    // A stable unique identity for THIS write, generated before the
-    // attempt: if the answer never comes back, the write is found
-    // again by its token — never by matching text, which an older
-    // identical note would also match.
-    const token = crypto.randomUUID();
+    // A stable unique identity for THIS DRAFT, kept across retries:
+    // the token is minted for the draft's content and reused by
+    // every save attempt of that same draft, so a retry after a lost
+    // response carries the SAME identity — the database's unique
+    // index then refuses a duplicate, and reconciliation finds the
+    // one true row. Only a confirmed save, or different content,
+    // mints a new token.
     const body = noteBody.trim();
+    if (!noteTokenRef.current || noteTokenRef.current.body !== body) {
+      noteTokenRef.current = { body, token: crypto.randomUUID() };
+    }
+    const token = noteTokenRef.current.token;
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
@@ -283,6 +291,7 @@ function CompanyCustomer({ customerId }) {
         write_token: token,
       }).select("id, body").single();
       if (error || !saved || !saved.id || saved.body !== body) throw error || new Error("note not confirmed");
+      noteTokenRef.current = null;
       setNoteBody("");
       await load();
     } catch (e) {
@@ -296,6 +305,7 @@ function CompanyCustomer({ customerId }) {
           .eq("write_token", token)
           .limit(1);
         if (found && found.length > 0 && found[0].body === noteBody.trim()) {
+          noteTokenRef.current = null;
           setNoteBody("");
           await load();
           return;
@@ -314,9 +324,12 @@ function CompanyCustomer({ customerId }) {
     }
     setBusy(true);
     setMsg("");
-    const token = crypto.randomUUID();
     const title = fuTitle.trim();
     const due = fuDue;
+    if (!fuTokenRef.current || fuTokenRef.current.key !== title + "|" + due) {
+      fuTokenRef.current = { key: title + "|" + due, token: crypto.randomUUID() };
+    }
+    const token = fuTokenRef.current.token;
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
@@ -329,6 +342,7 @@ function CompanyCustomer({ customerId }) {
         write_token: token,
       }).select("id, title, due_date").single();
       if (error || !saved || !saved.id || saved.title !== title || saved.due_date !== due) throw error || new Error("follow-up not confirmed");
+      fuTokenRef.current = null;
       setFuTitle("");
       setFuDue("");
       await load();
@@ -343,6 +357,7 @@ function CompanyCustomer({ customerId }) {
           .eq("write_token", token)
           .limit(1);
         if (found && found.length > 0 && found[0].title === title && found[0].due_date === due) {
+          fuTokenRef.current = null;
           setFuTitle("");
           setFuDue("");
           await load();

@@ -69,12 +69,17 @@ test("the checkpoint probes the app's real unconfirmed-work signals and fails cl
   assert.ok(checker.includes("counts as busy"), "probe failures fail closed");
 });
 
-test("the checkpoint also covers punch receipts and unsaved drafts on any page (round 4)", () => {
+test("receipts are history, not pending work; drafts survive submit; checks never overlap (round 5)", () => {
   const checker = read("components/BuildChecker.js");
-  assert.ok(checker.includes("workteams-punch-outbox-v1:receipts"), "the receipts fallback is probed");
-  assert.ok(checker.includes('"receipts"'), "the receipts store is probed");
-  assert.ok(checker.includes("installDraftGuard"), "a generic draft guard is installed");
-  assert.ok(checker.includes("draftsBusy()"), "unsaved drafts block the reload");
+  assert.ok(checker.includes("ONLY the queue counts"), "only the punch queue blocks — receipts are confirmed history");
+  assert.ok(!checker.includes("workteams-punch-outbox-v1:receipts"), "the receipts fallback is NOT probed as pending");
+  assert.ok(checker.includes("/rest/v1/time_entries"), "an in-flight punch submission counts as unconfirmed work");
+  assert.ok(checker.includes("SUBMITTING A FORM"), "the draft guard states that submit is not confirmation");
+  assert.ok(!checker.includes('addEventListener("submit"'), "no submit listener clears drafts");
+  assert.ok(checker.includes("Checks never overlap"), "reload checks are latched against overlap");
+  assert.ok(checker.includes("if (!syncClear()) return;"), "the gate ends on a synchronous re-sample");
+  const tail = checker.slice(checker.indexOf("if (!syncClear()) return;"), checker.indexOf("window.location.reload()"));
+  assert.ok(!tail.includes("await"), "no await stands between the final sample and the reload");
 });
 
 test("the final gate rechecks everything immediately before reload (round 4)", () => {

@@ -130,9 +130,11 @@ test("a failed sharing lookup attributes NOTHING (review correction)", () => {
   assert.ok(detail.includes("ownership could not be verified"), "unverifiable ownership is labeled");
 });
 
-test("uncertain writes reconcile by a stable unique write token (review correction, round 4)", () => {
+test("uncertain writes reconcile by a stable unique write token, kept across retries (review correction, rounds 4–5)", () => {
   const detail = read(DETAIL);
-  assert.ok(detail.includes("crypto.randomUUID()"), "each save attempt generates its own token");
+  assert.ok(detail.includes("crypto.randomUUID()"), "tokens are generated per draft");
+  assert.ok(detail.includes("kept across retries"), "the token is bound to the draft, not the click");
+  assert.ok(detail.includes("noteTokenRef") && detail.includes("fuTokenRef"), "both forms hold their draft token");
   assert.ok(detail.includes("write_token: token"), "the token is sent with the write");
   assert.ok(detail.includes('.eq("write_token", token)'), "reconciliation looks the token up exactly");
   assert.ok(detail.includes("saved.body !== body"), "the confirmed row's values are checked exactly (note)");

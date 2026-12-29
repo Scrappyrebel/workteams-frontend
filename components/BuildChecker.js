@@ -50,7 +50,7 @@ let networkProbeInstalled = false;
 function installNetworkProbe() {
   if (networkProbeInstalled || typeof window === "undefined") return;
   networkProbeInstalled = true;
-  const isStorage = (url) => typeof url === "string" && (url.includes("/storage/v1/") || url.includes("tus"));
+  const isStorage = (url) => typeof url === "string" && (url.includes("/storage/v1/") || url.includes("tus") || url.includes("/rest/v1/time_entries"));
   const origFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const url = typeof args[0] === "string" ? args[0] : args[0] && args[0].url;
@@ -78,18 +78,16 @@ function installNetworkProbe() {
 }
 
 async function punchOutboxBusy() {
-  // Both halves of the punch record count as unconfirmed work: the
-  // queue itself (punches waiting to send) and the receipts (punches
-  // sent whose server read-back confirmation is still being tracked —
-  // the direct-punch confirmation path keeps its pending state there,
-  // so the legacy queue alone is not the whole picture).
+  // ONLY the queue counts. The receipts store is history — confirmed
+  // punches kept for the record — and must never block an update;
+  // treating receipts as pending would wedge updates forever. The
+  // direct-punch flow's genuinely unconfirmed work is covered by the
+  // in-flight request probe (its POST) and the active-shift read.
   try {
-    for (const key of ["workteams-punch-outbox-v1", "workteams-punch-outbox-v1:receipts"]) {
-      const raw = window.localStorage.getItem(key);
-      if (raw) {
-        const rows = JSON.parse(raw);
-        if (Array.isArray(rows) && rows.length > 0) return true;
-      }
+    const raw = window.localStorage.getItem("workteams-punch-outbox-v1");
+    if (raw) {
+      const rows = JSON.parse(raw);
+      if (Array.isArray(rows) && rows.length > 0) return true;
     }
   } catch (e) {
     return true; // unreadable storage is not clearance
@@ -100,15 +98,10 @@ async function punchOutboxBusy() {
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
-        const stores = ["punches", "receipts"].filter((s) => db.objectStoreNames.contains(s));
-        if (stores.length === 0) { resolve(0); return; }
-        let total = 0;
-        let left = stores.length;
-        for (const s of stores) {
-          const req = db.transaction(s, "readonly").objectStore(s).count();
-          req.onerror = () => reject(req.error);
-          req.onsuccess = () => { total += req.result; left -= 1; if (left === 0) resolve(total); };
-        }
+        if (!db.objectStoreNames.contains("punches")) { resolve(0); return; }
+        const req = db.transaction("punches", "readonly").objectStore("punches").count();
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result);
       };
     });
     return count > 0;
@@ -121,8 +114,12 @@ async function punchOutboxBusy() {
 // field and not yet saved blocks the reload — on every page, not just
 // the ones that register a blocker. A field counts from the moment
 // its value differs from what it held when focused until it is
-// restored, submitted, or removed. Search boxes never count (nobody
-// saves a search). Pages can also mark a field data-update-safe.
+// restored to that value or removed from the page. SUBMITTING A FORM
+// DOES NOT CLEAR A FIELD: a submit only starts the save, and the
+// draft is not safe until the save is confirmed — the app confirms
+// by navigating, re-rendering the field away, or restoring it.
+// Search boxes never count (nobody saves a search). Pages can also
+// mark a field data-update-safe.
 const dirtyFields = new Set();
 let draftGuardInstalled = false;
 
@@ -142,11 +139,7 @@ function installDraftGuard() {
     if (e.target.value !== e.target.__wtInitial) dirtyFields.add(e.target);
     else dirtyFields.delete(e.target);
   }, true);
-  document.addEventListener("submit", (e) => {
-    for (const el of [...dirtyFields]) {
-      if (e.target && e.target.contains && e.target.contains(el)) dirtyFields.delete(el);
-    }
-  }, true);
+  // No submit listener: submitting is not confirmation (see above).
 }
 
 function draftsBusy() {
@@ -204,8 +197,30 @@ export default function BuildChecker({ companyId = null }) {
     installDraftGuard();
     let stop = false;
     let wentHidden = false;
+    let checking = false;
+
+    // The synchronous half of the checkpoint — everything that can
+    // be sampled without waiting. The final gate ends on this, with
+    // NO await between it and the reload call, so nothing can change
+    // in between.
+    function syncClear() {
+      for (const fn of blockers) {
+        try {
+          if (fn()) return false;
+        } catch (e) {
+          return false;
+        }
+      }
+      if (draftsBusy()) return false;
+      if (inflightStorageRequests > 0) return false;
+      return true;
+    }
 
     async function check() {
+      // Checks never overlap: a second trigger while one is running
+      // is covered by the running check.
+      if (checking || stop) return;
+      checking = true;
       try {
         wentHidden = false;
         const res = await fetch("/version.json", { cache: "no-store" });
@@ -226,20 +241,24 @@ export default function BuildChecker({ companyId = null }) {
         if (stop || action !== "reload") return;
         // FINAL GATE — the decision above is already old news. Work
         // can start, and the tab can go to the background, in the
-        // time the probes took. Immediately before reloading, sample
-        // EVERYTHING again: the tab must still be in front, it must
-        // not have gone to the background at any point during this
-        // check, and the whole checkpoint must still be clear. If
-        // anything changed, the update simply waits for the next
+        // time the probes took. Immediately before reloading: the
+        // tab must still be in front, it must not have gone to the
+        // background at any point during this check, and the whole
+        // checkpoint must still be clear — ending on the synchronous
+        // half with no await between the last sample and the reload.
+        // If anything changed, the update simply waits for the next
         // foreground return — nothing is lost by waiting.
         if (wentHidden || document.visibilityState !== "visible") return;
         if (!(await checkpointClear(companyId))) return;
         if (stop || wentHidden || document.visibilityState !== "visible") return;
+        if (!syncClear()) return;
         sessionStorage.setItem(mark, "1");
         window.location.reload();
       } catch (e) {
         // A failed check says nothing about the build — stay put and
         // let the next foreground return try again.
+      } finally {
+        checking = false;
       }
     }
 
