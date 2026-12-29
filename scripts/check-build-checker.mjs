@@ -69,6 +69,24 @@ test("the checkpoint probes the app's real unconfirmed-work signals and fails cl
   assert.ok(checker.includes("counts as busy"), "probe failures fail closed");
 });
 
+test("the checkpoint also covers punch receipts and unsaved drafts on any page (round 4)", () => {
+  const checker = read("components/BuildChecker.js");
+  assert.ok(checker.includes("workteams-punch-outbox-v1:receipts"), "the receipts fallback is probed");
+  assert.ok(checker.includes('"receipts"'), "the receipts store is probed");
+  assert.ok(checker.includes("installDraftGuard"), "a generic draft guard is installed");
+  assert.ok(checker.includes("draftsBusy()"), "unsaved drafts block the reload");
+});
+
+test("the final gate rechecks everything immediately before reload (round 4)", () => {
+  const checker = read("components/BuildChecker.js");
+  assert.ok(checker.includes("FINAL GATE"), "the final gate exists");
+  assert.ok(checker.includes("wentHidden"), "going to the background mid-check aborts the reload");
+  const gateAt = checker.indexOf("FINAL GATE");
+  const reloadAt = checker.indexOf("window.location.reload()");
+  assert.ok(gateAt > -1 && reloadAt > gateAt, "the gate stands between the decision and the reload");
+  assert.ok(checker.slice(gateAt, reloadAt).includes("await checkpointClear(companyId)"), "the gate re-runs the whole checkpoint");
+});
+
 test("a matching root version.json serves the same stamp as the version endpoint", () => {
   const doc = read("app/version.json/route.js");
   assert.ok(doc.includes("VERCEL_GIT_COMMIT_SHA"), "version.json names the live commit");

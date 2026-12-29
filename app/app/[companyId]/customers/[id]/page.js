@@ -178,28 +178,29 @@ function CompanyCustomer({ customerId }) {
         const invoiceResults = results.slice(orderReads.length);
         setOrdersError(orderResults.some((r) => r.error));
         setInvoicesError(invoiceResults.some((r) => r.error));
-        const mine = [];
-        const invMine = [];
+        // NOTHING here is attributed. A site link and a date cannot
+        // prove a work order or an invoice belongs to this customer —
+        // the record carries no verified customer identity for them —
+        // so every item is unresolved, labeled with what is actually
+        // known. (Review correction, round 4: inferred history is
+        // never called verified.)
         const unres = [];
         for (const r of orderResults) {
           for (const o of r.data || []) {
             const linkDay = String(linkedSince.get(o.location_id)).slice(0, 10);
             const day = String(o.created_at).slice(0, 10);
-            if (sharingKnown && !sharedLocs.has(o.location_id) && day > linkDay) mine.push(o);
-            else unres.push({ kind: "Work order", label: o.title, day, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(o.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+            unres.push({ kind: "Work order", label: o.title, day, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(o.location_id) ? "site shared with another customer" : day <= linkDay ? "dated the day the site was linked" : "tied to the site, not proven to be this customer's" });
           }
         }
         for (const r of invoiceResults) {
           for (const inv of r.data || []) {
             const linkDay = String(linkedSince.get(inv.location_id)).slice(0, 10);
-            if (sharingKnown && !sharedLocs.has(inv.location_id) && inv.issue_date > linkDay) invMine.push(inv);
-            else unres.push({ kind: "Invoice", label: inv.invoice_number, day: inv.issue_date, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(inv.location_id) ? "site shared with another customer" : "dated the day the site was linked" });
+            unres.push({ kind: "Invoice", label: "#" + inv.invoice_number + " — " + inv.status + " · total " + money(inv.total) + " · paid " + money(inv.amount_paid), day: inv.issue_date, reason: !sharingKnown ? "ownership could not be verified" : sharedLocs.has(inv.location_id) ? "site shared with another customer" : inv.issue_date <= linkDay ? "dated the day the site was linked" : "tied to the site, not proven to be this customer's" });
           }
         }
-        mine.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-        invMine.sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)));
-        setOrders(mine.slice(0, 8));
-        setInvoices(invMine.slice(0, 8));
+        unres.sort((a, b) => String(b.day).localeCompare(String(a.day)));
+        setOrders([]);
+        setInvoices([]);
         setUnresolved(unres);
       } else {
         setOrders([]);
@@ -264,6 +265,12 @@ function CompanyCustomer({ customerId }) {
     if (!noteBody.trim()) return;
     setBusy(true);
     setMsg("");
+    // A stable unique identity for THIS write, generated before the
+    // attempt: if the answer never comes back, the write is found
+    // again by its token — never by matching text, which an older
+    // identical note would also match.
+    const token = crypto.randomUUID();
+    const body = noteBody.trim();
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
@@ -272,28 +279,23 @@ function CompanyCustomer({ customerId }) {
         customer_id: customerId,
         author_user_id: user?.id || null,
         author_name: member?.display_name || null,
-        body: noteBody.trim(),
-      }).select("id").single();
-      if (error || !saved || !saved.id) throw error || new Error("note not confirmed");
+        body,
+        write_token: token,
+      }).select("id, body").single();
+      if (error || !saved || !saved.id || saved.body !== body) throw error || new Error("note not confirmed");
       setNoteBody("");
       await load();
     } catch (e) {
-      // Reconcile an uncertain write before calling it failed: the
-      // request may have landed even though its answer never came
-      // back. If the note is on the server, it saved — say so and
-      // move on, so a retry never doubles it.
+      // Reconcile by the write's own token, and only accept the row
+      // if its saved values are exactly what was sent.
       try {
         const sb = supabase();
-        const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
         const { data: found } = await sb
           .from("customer_notes")
-          .select("id")
-          .eq("company_id", company.id)
-          .eq("customer_id", customerId)
-          .eq("body", noteBody.trim())
-          .gte("created_at", since)
+          .select("id, body")
+          .eq("write_token", token)
           .limit(1);
-        if (found && found.length > 0) {
+        if (found && found.length > 0 && found[0].body === noteBody.trim()) {
           setNoteBody("");
           await load();
           return;
@@ -312,36 +314,35 @@ function CompanyCustomer({ customerId }) {
     }
     setBusy(true);
     setMsg("");
+    const token = crypto.randomUUID();
+    const title = fuTitle.trim();
+    const due = fuDue;
     try {
       const sb = supabase();
       const { data: { user } } = await sb.auth.getUser();
       const { data: saved, error } = await sb.from("customer_followups").insert({
         company_id: company.id,
         customer_id: customerId,
-        title: fuTitle.trim(),
-        due_date: fuDue,
+        title,
+        due_date: due,
         created_by: user?.id || null,
-      }).select("id").single();
-      if (error || !saved || !saved.id) throw error || new Error("follow-up not confirmed");
+        write_token: token,
+      }).select("id, title, due_date").single();
+      if (error || !saved || !saved.id || saved.title !== title || saved.due_date !== due) throw error || new Error("follow-up not confirmed");
       setFuTitle("");
       setFuDue("");
       await load();
     } catch (e) {
-      // Same reconciliation as notes: an uncertain write is checked
-      // against the server before it is called failed.
+      // Same reconciliation as notes, by the write's own token, with
+      // the saved values checked exactly.
       try {
         const sb = supabase();
-        const since = new Date(Date.now() - 3 * 60 * 1000).toISOString();
         const { data: found } = await sb
           .from("customer_followups")
-          .select("id")
-          .eq("company_id", company.id)
-          .eq("customer_id", customerId)
-          .eq("title", fuTitle.trim())
-          .eq("due_date", fuDue)
-          .gte("created_at", since)
+          .select("id, title, due_date")
+          .eq("write_token", token)
           .limit(1);
-        if (found && found.length > 0) {
+        if (found && found.length > 0 && found[0].title === title && found[0].due_date === due) {
           setFuTitle("");
           setFuDue("");
           await load();
@@ -445,45 +446,16 @@ function CompanyCustomer({ customerId }) {
         </div>
       )}
 
-      <h2>Recent work</h2>
-      <p>Work counts as this customer's only when it is verified as theirs: the site was linked to them before the work's day, and the site is not shared with another customer. Anything that cannot be verified is listed separately below as unresolved — it is never counted as this customer's.</p>
-      {ordersError && <p role="alert">Recent work did not load. <button type="button" onClick={load}>Try again</button></p>}
-      {!ordersError && orders.length === 0 && <p>No verified work orders on their sites yet.</p>}
-      {orders.map((o) => (
-        <div className="card" key={o.id}>
-          <p>
-            <strong>{o.title}</strong> — {WO_STATUS[o.status] || o.status}
-            {o.due_date ? ` · due ${o.due_date}` : ""}
-          </p>
+      <h2>Work and invoices from their sites</h2>
+      <p>A site link and a date cannot prove a work order or an invoice belongs to this customer — the record carries no verified customer identity for them — so everything below is shown as site history, never counted as this customer's. Only the notes and follow-ups on this page are recorded against the customer directly.</p>
+      {ordersError && <p role="alert">Work history did not load. <button type="button" onClick={load}>Try again</button></p>}
+      {canWrite && invoicesError && <p role="alert">Invoice history did not load. <button type="button" onClick={load}>Try again</button></p>}
+      {!ordersError && unresolved.length === 0 && <p>No work or invoices on their sites since they were linked.</p>}
+      {unresolved.map((u, i) => (
+        <div className="card" key={i}>
+          <p><strong>{u.kind}</strong> {u.label} — {u.day} · {u.reason}</p>
         </div>
       ))}
-
-      {canWrite && (
-        <>
-          <h2>Recent invoices</h2>
-          {invoicesError && <p role="alert">Recent invoices did not load. <button type="button" onClick={load}>Try again</button></p>}
-          {!invoicesError && invoices.length === 0 && <p>No verified invoices on their sites yet.</p>}
-          {invoices.map((inv) => (
-            <div className="card" key={inv.id}>
-              <p>
-                <strong>#{inv.invoice_number}</strong> — {inv.status} · total {money(inv.total)} · paid {money(inv.amount_paid)} · balance {money((Number(inv.total) || 0) - (Number(inv.amount_paid) || 0))}
-              </p>
-            </div>
-          ))}
-        </>
-      )}
-
-      {unresolved.length > 0 && (
-        <>
-          <h2>History that can't be tied to this customer for certain</h2>
-          <p>These are shown so nothing is hidden, but they are NOT counted as this customer's — the record cannot prove they belong here.</p>
-          {unresolved.map((u, i) => (
-            <div className="card" key={i}>
-              <p><strong>{u.kind}</strong> {u.label} — {u.day} · {u.reason}</p>
-            </div>
-          ))}
-        </>
-      )}
 
       <h2>Follow-ups</h2>
       {followupsError && <p role="alert">Follow-ups did not load. <button type="button" onClick={load}>Try again</button></p>}

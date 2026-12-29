@@ -101,16 +101,16 @@ test("failed counts and sections show errors, never fake zeros (review correctio
   assert.ok(detail.includes("did not load"), "failed sections say they did not load");
 });
 
-test("history is attributed only when verified; the rest is labeled unresolved (review correction)", () => {
+test("site history is NEVER attributed to the customer (review correction, round 4)", () => {
   const detail = read(DETAIL);
   assert.ok(detail.includes("linkedSince"), "the page tracks when each site was linked");
   assert.ok(detail.includes('.gte("created_at", linkedSince.get(locId))'), "work orders are read from the link onward");
   assert.ok(detail.includes('.gte("issue_date"'), "invoices are read from the link onward");
   assert.ok(detail.includes("sharedLocs"), "sites shared with another customer are detected");
-  assert.ok(detail.includes("day > linkDay"), "only items after the link day can be attributed");
-  assert.ok(detail.includes("unresolved"), "unverifiable history is kept apart");
-  assert.ok(detail.includes("can't be tied to this customer for certain"), "unresolved history is labeled, never guessed");
-  assert.ok(detail.includes("NOT counted as this customer's"), "unresolved history is excluded from the customer's record");
+  assert.ok(detail.includes("NOTHING here is attributed"), "the page states plainly that no site history is attributed");
+  assert.ok(detail.includes("tied to the site, not proven to be this customer's"), "inferred history is labeled as inference");
+  assert.ok(detail.includes("never counted as this customer's"), "site history is excluded from the customer's record");
+  assert.ok(!detail.includes("mine.push") && !detail.includes("invMine.push"), "no code path attributes an item to the customer");
 });
 
 test("the company invariant also holds when a parent row moves companies (review correction)", () => {
@@ -128,13 +128,18 @@ test("a failed sharing lookup attributes NOTHING (review correction)", () => {
   const detail = read(DETAIL);
   assert.ok(detail.includes("sharingKnown"), "the page tracks whether sharing could be verified");
   assert.ok(detail.includes("ownership could not be verified"), "unverifiable ownership is labeled");
-  assert.ok(detail.includes("sharingKnown && !sharedLocs.has"), "attribution requires a known sharing state");
 });
 
-test("uncertain writes are reconciled against the server (review correction)", () => {
+test("uncertain writes reconcile by a stable unique write token (review correction, round 4)", () => {
   const detail = read(DETAIL);
-  assert.ok(detail.includes("Reconcile an uncertain write"), "notes reconcile before failing");
-  assert.ok(detail.includes("Same reconciliation as notes"), "follow-ups reconcile before failing");
+  assert.ok(detail.includes("crypto.randomUUID()"), "each save attempt generates its own token");
+  assert.ok(detail.includes("write_token: token"), "the token is sent with the write");
+  assert.ok(detail.includes('.eq("write_token", token)'), "reconciliation looks the token up exactly");
+  assert.ok(detail.includes("saved.body !== body"), "the confirmed row's values are checked exactly (note)");
+  assert.ok(detail.includes("saved.title !== title"), "the confirmed row's values are checked exactly (follow-up)");
+  const mig = read("supabase/migrations/20261229132000_write_tokens.sql");
+  assert.ok(mig.includes("write_token uuid"), "the held migration adds the token columns");
+  assert.ok(mig.includes("create unique index"), "the database itself forbids a doubled token write");
 });
 
 test("list counts are complete, deterministically ordered, and fail visibly at the ceiling (review correction)", () => {
