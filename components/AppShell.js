@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import SectionPhotoBand from "./SectionPhotoBand";
+import CompanionAppsStrip from "./CompanionAppsStrip";
 import { proofFeatureEnabled } from "../lib/proof-policy";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -663,7 +665,11 @@ export default function AppShell({ company, member, children }) {
           🚨 {unacked} emergency alert{unacked === 1 ? "" : "s"} need{unacked === 1 ? "s" : ""} a response — tap to view
         </Link>
       )}
-      <main className="site-shell">{children}</main>
+      <main className="site-shell">
+        <SectionPhotoBand companyId={companyId} />
+        <CompanionAppsStrip companyId={companyId} />
+        {children}
+      </main>
       {showTempWarning && (
         <div
           role="alertdialog"

@@ -165,6 +165,17 @@ const I = {
       <path d="M10 17.5 14.8 12 10 6.5M14.8 12H3" />
     </Svg>
   ),
+  book: (
+    <Svg>
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+    </Svg>
+  ),
+  folder: (
+    <Svg>
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </Svg>
+  ),
   pen: (
     <Svg>
       <path d="M12 20h8.5" />
@@ -223,6 +234,7 @@ function LandingBody({ homeHref }) {
       <Staffing />
       {/* Testimonials section goes here once real, approved quotes exist. */}
       <Assurance />
+      <Companions />
       <Pricing tierKeys={tierKeys} prices={prices} />
       <Faq />
       <FinalCta />
@@ -313,6 +325,15 @@ function Hero() {
   const h = t.hero;
   return (
     <section className="wt2-m-hero">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        className="wt2-m-hero-photo"
+        src="/images/landing/crew-office-night.jpg"
+        alt={t.images.hero}
+        width={1200}
+        height={675}
+        fetchPriority="high"
+      />
       <div className="wt2-m-hero-inner">
         <div className="wt2-m-hero-copy">
           <p className="wt2-m-eyebrow-hero">{h.eyebrow}</p>
@@ -332,6 +353,13 @@ function Hero() {
           <p className="wt2-m-sample-label">{h.sample}</p>
         </div>
         <HeroPhones />
+        <div className="wt2-m-hero-collage">
+          {/* eslint-disable @next/next/no-img-element */}
+          <img src="/images/landing/glass-wipe.jpg" alt={t.images.glassWipe} width={1000} height={722} loading="lazy" />
+          <img src="/images/landing/glass-squeegee.jpg" alt={t.images.glassSqueegee} width={1000} height={667} loading="lazy" />
+          <img src="/images/landing/cafe-mop.jpg" alt={t.images.cafeMop} width={1000} height={676} loading="lazy" />
+          {/* eslint-enable @next/next/no-img-element */}
+        </div>
       </div>
     </section>
   );
@@ -384,6 +412,15 @@ function FounderStrip() {
           <h2>{t.founder.title}</h2>
           <p>{t.founder.body}</p>
         </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          className="wt2-m-founder-photo"
+          src="/images/landing/window-pole.jpg"
+          alt={t.images.windowPole}
+          width={800}
+          height={1200}
+          loading="lazy"
+        />
       </div>
     </section>
   );
@@ -391,6 +428,14 @@ function FounderStrip() {
 
 // Icons line up with the feature list in lib/public-i18n.mjs, in order.
 const FEATURE_ICONS = [I.calendar, I.clockPin, I.camera, I.chat, I.target, I.bell, I.fileSign, I.ruler, I.report, I.box, I.portal, I.chart];
+
+// The first three feature cards lead with a photograph (picture-card
+// treatment, like the Suite's photo cards); the rest keep their icon chip.
+const FEATURE_PHOTOS = [
+  { src: "/images/landing/cafe-mop.jpg", altKey: "cafeMop", width: 1000, height: 676 },
+  { src: "/images/landing/crew-office-night.jpg", altKey: "hero", width: 1200, height: 675 },
+  { src: "/images/landing/glass-wipe.jpg", altKey: "glassWipe", width: 1000, height: 722 },
+];
 
 function Features() {
   const { t } = usePublicLang();
@@ -401,6 +446,17 @@ function Features() {
       <div className="wt2-m-feat-grid">
         {t.features.items.map(([title, desc], i) => (
           <article key={title} className="wt2-m-feat-card">
+            {FEATURE_PHOTOS[i] && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                className="wt2-m-feat-photo"
+                src={FEATURE_PHOTOS[i].src}
+                alt={t.images[FEATURE_PHOTOS[i].altKey]}
+                width={FEATURE_PHOTOS[i].width}
+                height={FEATURE_PHOTOS[i].height}
+                loading="lazy"
+              />
+            )}
             <span className="wt2-m-feat-ic">{FEATURE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
@@ -412,6 +468,14 @@ function Features() {
 }
 
 const STEP_ICONS = [I.door, I.ruler, I.tag, I.pen];
+
+// Photos that run alongside the four steps, in step order.
+const STEP_PHOTOS = [
+  { src: "/images/landing/window-pole.jpg", altKey: "windowPole", width: 800, height: 1200 },
+  { src: "/images/landing/crew-tools.jpg", altKey: "crewTools", width: 1000, height: 620 },
+  { src: "/images/landing/cafe-mop.jpg", altKey: "cafeMop", width: 1000, height: 676 },
+  { src: "/images/landing/glass-squeegee.jpg", altKey: "glassSqueegee", width: 1000, height: 667 },
+];
 
 function HowItWorks() {
   const { t } = usePublicLang();
@@ -427,6 +491,15 @@ function HowItWorks() {
                 <span className="wt2-m-step-ic">{STEP_ICONS[i]}</span>
                 <span className="wt2-m-step-num" aria-hidden="true">{i + 1}</span>
               </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className="wt2-m-step-photo"
+                src={STEP_PHOTOS[i].src}
+                alt={t.images[STEP_PHOTOS[i].altKey]}
+                width={STEP_PHOTOS[i].width}
+                height={STEP_PHOTOS[i].height}
+                loading="lazy"
+              />
               <strong>{title}</strong>
               <p>{desc}</p>
             </li>
@@ -479,6 +552,15 @@ function Staffing() {
             {s.cardButton} {I.arrow}
           </Link>
         </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          className="wt2-m-staffing-photo"
+          src="/images/landing/team-pair.jpg"
+          alt={t.images.teamPair}
+          width={800}
+          height={1200}
+          loading="lazy"
+        />
       </div>
     </section>
   );
@@ -498,6 +580,44 @@ function Assurance() {
             <span className="wt2-m-assure-ic">{ASSURANCE_ICONS[i]}</span>
             <strong>{title}</strong>
             <p>{desc}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* Companion apps (Dec 26, 2026, Sammy's direction via Wendy): Ridgefront
+   Accounting and Ridgefront Office are separate Ridgefront apps made to
+   sit alongside WorkTeams. This section only encourages adding them and
+   links out to their own sites — informational links only: no prices, no
+   bundle numbers, no sign-up or purchase happens here, and nothing here
+   claims the apps exchange data. Wording lives in lib/public-i18n.mjs
+   (English + Spanish), like every other string on this page. */
+const COMPANION_CARDS = [
+  { key: "accounting", icon: I.book, href: "https://ridgefrontaccounting.com" },
+  { key: "office", icon: I.folder, href: "https://ridgefrontoffice.com" },
+];
+
+function Companions() {
+  const { t } = usePublicLang();
+  const c = t.companions;
+  return (
+    <section className="wt2-m-section wt2-m-companions">
+      <p className="wt2-m-eyebrow">{c.eyebrow}</p>
+      <h2 className="wt2-m-h2">{c.title}</h2>
+      <p className="wt2-m-section-sub">{c.body}</p>
+      <div className="wt2-m-companion-grid">
+        {COMPANION_CARDS.map(({ key, icon, href }) => (
+          <article key={key} className="wt2-m-assure-card">
+            <span className="wt2-m-assure-ic">{icon}</span>
+            <strong>{c[`${key}Title`]}</strong>
+            <p>{c[`${key}Body`]}</p>
+            <p className="wt2-m-companion-linkrow">
+              <a href={href} target="_blank" rel="noopener noreferrer" className="wt2-m-companion-link">
+                {c[`${key}Link`]} {I.arrow}
+              </a>
+            </p>
           </article>
         ))}
       </div>
@@ -568,6 +688,16 @@ function FinalCta() {
   const { t } = usePublicLang();
   return (
     <section className="wt2-m-final">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        className="wt2-m-final-photo"
+        src="/images/landing/crew-office-night.jpg"
+        alt=""
+        aria-hidden="true"
+        width={1200}
+        height={675}
+        loading="lazy"
+      />
       <h2>{t.final.title}</h2>
       <p>{t.final.body}</p>
       <a href="#pricing" className="wt2-m-btn wt2-m-btn-white wt2-m-btn-lg">

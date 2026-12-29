@@ -7,7 +7,13 @@ export const metadata = {
   manifest: "/manifest.json",
   themeColor: "#2563eb",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "WorkTeams" },
-  icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
 };
 
 export default function RootLayout({ children }) {

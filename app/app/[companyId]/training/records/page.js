@@ -478,7 +478,7 @@ function ScopedTrainingRecords() {
                 style={{
                   width: 34, height: 34, borderRadius: "50%",
                   display: "inline-flex", alignItems: "center", justifyContent: "center",
-                  background: "#2563eb",
+                  background: "#2196f3",
                   color: "#fff", fontWeight: 800,
                 }}
               >
