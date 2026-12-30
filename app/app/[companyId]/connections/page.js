@@ -116,7 +116,7 @@ export default function ConnectionsPage() {
           New to Ridgefront Accounting? It is a separate monthly subscription from
           WorkTeams. Sign up on its own site:
         </p>
-        <a href="https://ridgefront-accounting.pages.dev" target="_blank" rel="noopener noreferrer" style={primaryLink}>
+        <a href="https://ridgefrontaccounting.com" target="_blank" rel="noopener noreferrer" style={primaryLink}>
           Open Ridgefront Accounting ↗
         </a>
       </section>

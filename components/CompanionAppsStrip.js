@@ -41,8 +41,8 @@ const HUB_SUFFIXES = [
 ];
 
 const COMPANION_LINKS = [
-  { name: "Ridgefront Accounting", href: "https://ridgefront-accounting.pages.dev" },
-  { name: "Ridgefront Office", href: "https://ridgefront-office.pages.dev" },
+  { name: "Ridgefront Accounting", href: "https://ridgefrontaccounting.com" },
+  { name: "Ridgefront Office", href: "https://ridgefrontoffice.com" },
 ];
 
 export default function CompanionAppsStrip({ companyId }) {
