@@ -365,6 +365,40 @@ export default function PlansPage() {
           );
         })}
       </div>
+
+      <section className="panel" style={{ padding: 20, marginTop: 20 }}>
+        <span className="card-kicker">COMPANION APPS</span>
+        <h3 style={{ margin: "8px 0" }}>Add Accounting or Office — save 10% on each</h3>
+        <p style={{ color: "var(--muted)", margin: "6px 0 14px" }}>
+          While your WorkTeams subscription is active, add Ridgefront Accounting,
+          Ridgefront Office, or both, and save 10% on each companion for as long as
+          you keep both. Your WorkTeams price never changes. Each companion is its
+          own subscription, billed inside that app — and if your WorkTeams
+          subscription ends, the companion returns to its regular price.
+        </p>
+        <div style={{ display: "grid", gap: 12 }}>
+          <div style={{ border: "1px solid var(--border, #ddd)", borderRadius: 8, padding: "12px 14px" }}>
+            <strong>Ridgefront Accounting</strong>
+            <p style={{ margin: "6px 0", color: "var(--muted)" }}>
+              Your books, invoices and taxes in one place. Plans run $25–$125/mo —
+              <strong> $22.50–$112.50/mo</strong> with the companion saving.
+            </p>
+            <a href="https://ridgefrontaccounting.com" target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700 }}>
+              Open Ridgefront Accounting
+            </a>
+          </div>
+          <div style={{ border: "1px solid var(--border, #ddd)", borderRadius: 8, padding: "12px 14px" }}>
+            <strong>Ridgefront Office</strong>
+            <p style={{ margin: "6px 0", color: "var(--muted)" }}>
+              Documents, spreadsheets and business email for your company. Plans run
+              $4.99–$9.99/mo — <strong>from $4.49/mo</strong> with the companion saving.
+            </p>
+            <a href="https://ridgefrontoffice.com" target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700 }}>
+              Open Ridgefront Office
+            </a>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
