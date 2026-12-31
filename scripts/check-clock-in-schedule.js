@@ -27,12 +27,12 @@ const checks = [
   [server.includes("if (shiftError)") && server.includes("status: 503"),
    "Clock-in fails closed when schedule authorization is unavailable."],
   [page.includes('.eq("member_id", member.id)') &&
-   page.includes('setMyShifts(valid)') &&
+   page.includes('setMyShifts(relevant)') &&
    page.includes('locations.filter((l) => myShifts.some') &&
    page.includes("No shift assigned to your account today"),
    "Phone offers only the signed-in member's own scheduled locations."],
   [page.includes("disabled={busy || shiftLoading || !!shiftError || !locationId") &&
-   page.includes('!myShifts.some((s) => s.location_id === locationId)'),
+   page.includes('!clockableAtLocation') && page.includes('setMyShifts(relevant)'),
    "Phone prevents unscheduled or uncertain clock-ins."],
   [manager.includes("await authedUser(req)") &&
    manager.includes('.eq("user_id", user.id)') &&
