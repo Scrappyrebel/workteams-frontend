@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { entitledTier, canUse } from "../../../../lib/tiers";
-import { chooseAssignedShift } from "../../../../lib/attendance-shifts.mjs";
+import { chooseAssignedShift, isPastClockInWindow } from "../../../../lib/attendance-shifts.mjs";
 
 const MOBILE_APP_CHANNEL = "mobile_app";
 const DESKTOP_WEB_CHANNEL = "desktop_web";
@@ -174,10 +174,11 @@ export async function POST(req) {
     // 6 PM), causing false missing-clock-in alerts for the later shift.
     const shift = chooseAssignedShift(memberShifts, now, new Set(), company?.timezone || "America/Chicago");
     if (!shift) {
-      const todayAssignments = (memberShifts || []).filter((s) => s.shift_date === todayStr);
+      const todayAssignments = (memberShifts || []).filter((s) => s.shift_date === todayStr ||
+        (s.shift_date === yesterdayStr && s.start_time > s.end_time && isPastClockInWindow(s, now, company?.timezone || "America/Chicago")));
       return NextResponse.json(
         { error: todayAssignments.length
-          ? "Your shift is over 30 minutes past its scheduled start. A verified manager must authorize clock-in."
+          ? "Your shift is over an hour past its scheduled start. A verified manager must authorize clock-in."
           : "You have no shift assigned to YOUR account at this location today. Ask management to check your schedule." },
         { status: 403 }
       );

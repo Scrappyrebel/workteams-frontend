@@ -7,7 +7,7 @@ import { canUseWithRole } from "../../../../lib/tiers";
 import { isManagerRole, isSupervisorRole } from "../../../../lib/roles";
 import EmergencyButton from "../../../../components/EmergencyButton";
 import EndShiftProof from "../../../../components/EndShiftProof";
-import { chooseAssignedShift, shiftBounds } from "../../../../lib/attendance-shifts.mjs";
+import { chooseAssignedShift, shiftBounds, isPastClockInWindow } from "../../../../lib/attendance-shifts.mjs";
 import { dateInTz } from "../../../../lib/dates";
 import { proofRequired, proofFeatureEnabled } from "../../../../lib/proof-policy";
 import { boundedPunchWait, submitConfirmedPunch, UnconfirmedPunchError } from "../../../../lib/direct-punch.mjs";
@@ -112,7 +112,17 @@ export default function TimeClockPage() {
   const [myShifts, setMyShifts] = useState([]);
   const [shiftLoading, setShiftLoading] = useState(true);
   const [shiftError, setShiftError] = useState("");
-  const [shiftNotice, setShiftNotice] = useState("");
+  const [clockWindowNow, setClockWindowNow] = useState(null);
+  const [lateNoticeByShift, setLateNoticeByShift] = useState({});
+  const lateNotifyBusy = useRef(new Set());
+  useEffect(() => {
+    if (serverOpen) return;
+    const tick = () => setClockWindowNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [serverOpen?.id]);
+  useEffect(() => { setLateNoticeByShift({}); }, [company?.id, member?.id]);
   const [locationId, setLocationId] = useState("");
   const [filter, setFilter] = useState("everyone");
   const [openEntryDays, setOpenEntryDays] = useState(() => new Set());
@@ -300,8 +310,10 @@ export default function TimeClockPage() {
     // cannot use Kristin's schedule for another person.
     setShiftLoading(true);
     const now = new Date();
-    const today = chicagoDate(now);
-    const yesterday = chicagoDate(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+    const tz = company.timezone || "America/Chicago";
+    const today = dateInTz(now, tz);
+    const [y, m, d] = today.split("-").map(Number);
+    const yesterday = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
     const { data: assigned, error: scheduleError } = await sb.from("shifts")
       .select("id,location_id,shift_date,start_time,end_time")
       .eq("company_id", company.id)
@@ -309,11 +321,9 @@ export default function TimeClockPage() {
       .in("shift_date", [yesterday, today]);
     if (scheduleError) {
       setShiftError("Could not check your assigned shifts. Tap Refresh my shifts.");
-      setShiftNotice("");
       setMyShifts([]);
       setLocationId("");
     } else {
-      const tz = company.timezone || "America/Chicago";
       const relevant = (assigned || []).filter((shift) =>
         shift.shift_date === today ||
         (shift.shift_date === yesterday && shift.start_time > shift.end_time)
@@ -322,17 +332,16 @@ export default function TimeClockPage() {
         !!chooseAssignedShift([shift], now, new Set(), tz)
       );
       setShiftError("");
-      setShiftNotice(relevant.length > 0 && valid.length === 0
-        ? "Your scheduled shift's 30-minute clock-in window has passed. Ask management to authorize clock-in."
-        : "");
-      setMyShifts(valid);
+      // Display is independent of clock eligibility: a past-window shift
+      // remains visible, and its own card offers the management request.
+      setMyShifts(relevant);
       // Wendy's rule (walkthrough, 2026-11-19): when the person's valid
       // shifts point at exactly one location, that scheduled location is
       // simply there, ready — no hunting through the picker. A current
       // pick that is still valid is kept; several locations still ask.
       setLocationId((id) => {
-        if (valid.some((shift) => shift.location_id === id)) return id;
-        const distinct = [...new Set(valid.map((shift) => shift.location_id).filter(Boolean))];
+        if (relevant.some((shift) => shift.location_id === id)) return id;
+        const distinct = [...new Set((valid.length ? valid : relevant).map((shift) => shift.location_id).filter(Boolean))];
         return distinct.length === 1 ? distinct[0] : "";
       });
     }
@@ -606,6 +615,24 @@ export default function TimeClockPage() {
     return () => clearTimeout(t);
   }, [busy]);
 
+  const clockTz = company?.timezone || "America/Chicago";
+  const shownAt = clockWindowNow ?? Date.now();
+  const clockableAtLocation = myShifts.some((shift) => shift.location_id === locationId && !!chooseAssignedShift([shift], shownAt, new Set(), clockTz));
+
+  async function notifyLateManager(shift) {
+    const key = `${company.id}:${member.id}:${shift.id}`;
+    if (lateNotifyBusy.current.has(key)) return;
+    lateNotifyBusy.current.add(key);
+    setLateNoticeByShift((v) => ({ ...v, [key]: "Sending…" }));
+    try {
+      const receipt = await api("/api/time/late-clock-in-alert", { companyId: company.id, shiftId: shift.id });
+      if (!receipt?.ok || !receipt.alertId) throw new Error("The alert was not confirmed.");
+      setLateNoticeByShift((v) => ({ ...v, [key]: receipt.pushed > 0 ? "Manager alert saved and sent." : "Manager alert saved in the app. Phone notification not confirmed." }));
+    } catch (err) {
+      setLateNoticeByShift((v) => ({ ...v, [key]: `Not confirmed: ${err.message}. Try again.` }));
+    } finally { lateNotifyBusy.current.delete(key); }
+  }
+
   async function clockIn(original = null) {
     if (punchAttemptRef.current) return;
     if (shiftLoading || shiftError || !myShifts.some((s) => s.location_id === locationId)) {
@@ -616,7 +643,15 @@ export default function TimeClockPage() {
       alert("Pick the location you're working at first.");
       return;
     }
-    const tap = original || (failedTap?.type === "in" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), locationId };
+    const priorTap = original || (failedTap?.type === "in" ? failedTap : null);
+    // Preserve an existing original tap for exact read-back/retry even if
+    // the window has closed since that tap. Only new taps are gated here.
+    if (!priorTap && !myShifts.some((shift) => shift.location_id === locationId && !!chooseAssignedShift([shift], Date.now(), new Set(), clockTz))) {
+      setClockWindowNow(Date.now());
+      alert("Your shift needs manager approval. Use Notify my manager on your scheduled shift.");
+      return;
+    }
+    const tap = priorTap || { id: crypto.randomUUID(), at: new Date().toISOString(), locationId };
     if (tap.locationId !== locationId) { setFailedTap({type:"in", ...tap, message:"The original location changed; contact management."}); return; }
     const attempt = new AbortController();
     punchAttemptRef.current = attempt;
@@ -991,8 +1026,28 @@ export default function TimeClockPage() {
             {shiftError && <p role="alert" style={{ color: "var(--danger)" }}>{shiftError}</p>}
             {!shiftLoading && !shiftError && myShifts.length === 0 && (
               <p role="status" style={{ fontWeight: 700 }}>
-                {shiftNotice || "No shift assigned to your account today. Clock-in is unavailable. Another employee's shifts do not count."}
+                No shift assigned to your account today. Clock-in is unavailable. Another employee&apos;s shifts do not count.
               </p>
+            )}
+            {!shiftLoading && !shiftError && myShifts.length > 0 && (
+              <div style={{ textAlign: "left", margin: "12px auto", maxWidth: 520 }}>
+                {myShifts.map((shift) => {
+                  const site = locations.find((l) => l.id === shift.location_id);
+                  const completed = entries.some((e) => e.member_id === member.id && e.company_id === company.id && e.shift_id === shift.id && !!e.clock_out);
+                  const past = isPastClockInWindow(shift, shownAt, clockTz);
+                  const key = `${company.id}:${member.id}:${shift.id}`;
+                  const status = lateNoticeByShift[key];
+                  return <div key={shift.id} style={{ border: "1px solid var(--line, #ddd)", borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                    <strong>{site?.name || "Assigned location"}</strong>
+                    <div>{shift.shift_date} · {String(shift.start_time || "").slice(0,5)}–{String(shift.end_time || "").slice(0,5)}</div>
+                    {completed ? <div>Completed</div> : past ? <>
+                      <p style={{ fontWeight: 700 }}>Past the one-hour clock-in window. Manager approval required.</p>
+                      <button type="button" disabled={status === "Sending…" || !!status?.startsWith("Manager alert saved")} onClick={() => void notifyLateManager(shift)}>Notify my manager</button>
+                      {status && <p role="status">{status}</p>}
+                    </> : <div>Scheduled shift</div>}
+                  </div>;
+                })}
+              </div>
             )}
             <button type="button" onClick={() => void load()} disabled={busy || shiftLoading}
               style={{ marginBottom: 12 }}>↻ Refresh my shifts</button>
@@ -1029,7 +1084,7 @@ export default function TimeClockPage() {
                 </div>
               </div>
             )}
-            <button onClick={() => clockIn()} disabled={busy || shiftLoading || !!shiftError || !locationId || !myShifts.some((s) => s.location_id === locationId)} style={bigButton}>
+            <button onClick={() => clockIn()} disabled={busy || shiftLoading || !!shiftError || !locationId || !clockableAtLocation} style={bigButton}>
               {busy ? "Working…" : "Clock in"}
             </button>
             <p style={{ color: "var(--muted)", fontSize: "0.88rem", marginTop: 10 }}>
