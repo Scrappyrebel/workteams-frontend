@@ -209,7 +209,7 @@ export default function LandingContent({ homeHref = "/" } = {}) {
 }
 
 function LandingBody({ homeHref }) {
-  const { t } = usePublicLang();
+  const { lang, t } = usePublicLang();
   const tierKeys = ["starter", "plus", "pro"];
   const [prices, setPrices] = useState(null);
 
@@ -226,6 +226,11 @@ function LandingBody({ homeHref }) {
       </div>
       <SiteNav homeHref={homeHref} />
       <Hero />
+      <section aria-labelledby="wt-demo-heading" style={{maxWidth: 960, margin: "2.5rem auto", padding: "0 1rem", textAlign: "center", boxSizing: "border-box"}}>
+        <h2 id="wt-demo-heading">{lang === "es" ? "Vea WorkTeams en acción" : "Watch WorkTeams in action"}</h2>
+        <p>{lang === "es" ? "Un recorrido de cuatro minutos y medio con una empresa de ejemplo: una orden de trabajo creada y localizada de nuevo, una inspección calificada, un mensaje a la cuadrilla y el cálculo de ganancias al final. Narración en inglés." : "A four-and-a-half-minute walk through WorkTeams with a sample company — a work order created and found again, an inspection scored, a crew message sent, and the profit figured at the end."}</p>
+        <video controls preload="none" playsInline aria-labelledby="wt-demo-heading" poster="/demo-workteams-poster.jpg?v=4a54521df90d" src="/demo-workteams.mp4?v=193865e37d61" style={{width: "100%", height: "auto", aspectRatio: "8 / 5", borderRadius: 12, background: "#000"}} />
+      </section>
       <CrewSignInStrip />
       <BadgeStrip />
       <FounderStrip />
