@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
@@ -13,6 +13,8 @@ import { proofRequired, proofFeatureEnabled } from "../../../../lib/proof-policy
 import { boundedPunchWait, submitConfirmedPunch, UnconfirmedPunchError } from "../../../../lib/direct-punch.mjs";
 import { inspectLegacyPunches, drainLegacyPunches } from "../../../../lib/legacy-punch-drain.mjs";
 import { vaultCountFor } from "../../../../lib/media-vault.mjs";
+import { registerUpdateBlocker } from "../../../../lib/update-checkpoint.mjs";
+import { lateReasonForClockOut } from "../../../../lib/late-clock-reason.mjs";
 import { DESKTOP_WEB_CHANNEL, MOBILE_APP_CHANNEL } from "../../../../lib/punch-channel.mjs";
 
 function getPosition() {
@@ -114,6 +116,8 @@ export default function TimeClockPage() {
   const [shiftError, setShiftError] = useState("");
   const [shiftNotice, setShiftNotice] = useState("");
   const [locationId, setLocationId] = useState("");
+  const assignmentReadRef = useRef(0);
+  const [lateReasonDraft, setLateReasonDraft] = useState({ entryId: null, value: "" });
   const [filter, setFilter] = useState("everyone");
   const [openEntryDays, setOpenEntryDays] = useState(() => new Set());
   const [onClock, setOnClock] = useState([]);
@@ -126,6 +130,9 @@ export default function TimeClockPage() {
   const [hats, setHats] = useState([]);
   const [clockInHat, setClockInHat] = useState("");
   const proofRef = useRef(null);
+  const entryProofRefs = useRef(new Map());
+  const confirmedClosedProofRef = useRef(new Set());
+  const completedProofRef = useRef(new Set());
   const clockedOutEntryIdRef = useRef(null);
   // Direct clocking uses a bounded POST, with one automatic retry for a
   // small server-time difference, settled ONLY by read-back confirmation
@@ -146,7 +153,16 @@ export default function TimeClockPage() {
   // No-connection notice only: clocking itself needs the server again.
   const [offlineMode, setOfflineMode] = useState(false);
   const [lastShiftLength, setLastShiftLength] = useState(null);
-  const [proofEntry, setProofEntry] = useState(null);
+  const [proofEntries, setProofEntries] = useState([]);
+  // An older closed job may still have a video uploading when the next
+  // assigned job starts. Never unmount or re-key its proof component
+  // solely because another actual clock-in is now open.
+  function setProofEntry(entry, clearEntryId) {
+    if (!entry && clearEntryId) completedProofRef.current.add(clearEntryId);
+    setProofEntries(previous => entry
+      ? [...previous.filter(e => e.id !== entry.id), entry]
+      : previous.filter(e => e.id !== clearEntryId));
+  }
   const [proofNotice, setProofNotice] = useState("");
   // Employee proof overrides by time entry id (shift_proof_overrides,
   // migration 052) — shown on each entry card so an override is never
@@ -184,8 +200,27 @@ export default function TimeClockPage() {
     window.addEventListener("online", recount);
     return () => { cancelled = true; window.removeEventListener("online", recount); };
   }, [company?.id, member?.id, open?.id]);
-  const evidenceEntry = open || proofEntry || entries.find(e => e.member_id === member?.id && e.company_id === company?.id && e.clock_out && e.upload_pending);
-  const evidenceLocation = locations.find(site => site.id === evidenceEntry?.location_id);
+  const evidenceById = new Map();
+  for (const candidate of [...proofEntries, ...entries.filter(e => e.clock_out && e.upload_pending), open]) {
+    if (candidate && candidate.company_id === company?.id && candidate.member_id === member?.id &&
+        (!completedProofRef.current.has(candidate.id) || candidate.id === open?.id)) {
+      evidenceById.set(candidate.id, candidate);
+    }
+  }
+  const evidenceEntries = [...evidenceById.values()];
+  const lateReasonValue = lateReasonDraft.entryId === open?.id ? lateReasonDraft.value : "";
+  // Actual clock/receipt state, including synchronous attempt refs,
+  // unconfirmed finishing taps and per-entry proof capture. The checker
+  // must never assume a missing DOM alert means the punch is settled.
+  useLayoutEffect(() => registerUpdateBlocker("time-page", () => Boolean(
+    loading || !company?.id || !member?.id || open || failedTap || waitingForServerClock ||
+    busy || shiftLoading || punchAttemptRef.current || legacyDrainRef.current ||
+    legacyPending.length || lateReasonValue.trim() ||
+    Object.values(manualForm).some(value => typeof value === "string" && value.trim()) ||
+    [...entryProofRefs.current.values()].some(proof => proof?.hasPendingUploads() || proof?.hasUnsavedRecording?.())
+  )), [loading, company?.id, member?.id, open, failedTap, waitingForServerClock, busy,
+    shiftLoading, legacyPending, lateReasonValue, manualForm]);
+
   const [elapsedNow,setElapsedNow] = useState(null);
   useEffect(() => {
     if (!open) return;
@@ -203,6 +238,8 @@ export default function TimeClockPage() {
   }, [loading, member, canViewTeam]);
 
   async function load() {
+    const assignmentRead = ++assignmentReadRef.current;
+    setShiftLoading(true);
     const sb = supabase();
     // Which hats can this member clock in as? (titles only, never pay rates)
     let got = [];
@@ -228,6 +265,7 @@ export default function TimeClockPage() {
       .is("clock_out", null)
       .order("clock_in", { ascending: false })
       .limit(1);
+    if (assignmentRead !== assignmentReadRef.current) return;
     if (openRows && !openError) {
       setOpen(openRows[0] ? openRows[0] : null);
     } else if (openError) {
@@ -245,6 +283,7 @@ export default function TimeClockPage() {
       .limit(30);
     if (!canViewTeam || filter === "mine") q = q.eq("member_id", member.id);
     const { data } = await q;
+    if (assignmentRead !== assignmentReadRef.current) return;
     setEntries(data || []);
     setTimestampReviews([]);
     setTimestampReviewReady(false);
@@ -438,7 +477,7 @@ export default function TimeClockPage() {
     const goOffline = () => setOfflineMode(true);
     const goOnline = () => {
       setOfflineMode(false);
-      if (company && member) { void load(); void runLegacyDrain(); }
+      if (company && member && !punchAttemptRef.current) { void load(); void runLegacyDrain(); }
     };
     if (typeof navigator !== "undefined" && navigator.onLine === false) setOfflineMode(true);
     window.addEventListener("offline", goOffline);
@@ -454,14 +493,14 @@ export default function TimeClockPage() {
   // Once uploads finish, hasPendingUploads() is false and no warning shows.
   useEffect(() => {
     const handler = (e) => {
-      if (proofRef.current?.hasPendingUploads() || proofRef.current?.hasUnsavedRecording?.()) {
+      if (failedTap || (open?.late_reason_required && lateReasonValue.trim()) || [...entryProofRefs.current.values()].some(ref => ref?.hasPendingUploads() || ref?.hasUnsavedRecording?.())) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, []);
+  }, [failedTap, open?.id, open?.late_reason_required, lateReasonValue]);
 
   async function api(path, body) {
     const { data: { session } } = await supabase().auth.getSession();
@@ -495,6 +534,7 @@ export default function TimeClockPage() {
     if (!res.ok) {
       const err = new Error(json.error || "Request failed");
       err.status = res.status;
+      err.code = json.code || err.code;
       err.timestampReview = json.timestampReview ? { ...json.timestampReview, code: json.code } : null;
       throw err;
     }
@@ -514,6 +554,7 @@ export default function TimeClockPage() {
         entryId: punch.entryId,
         lat: punch.lat,
         lng: punch.lng,
+        ...(punch.lateReason !== undefined ? { lateReason: punch.lateReason } : {}),
         ...(punch.id ? { punchId: punch.id, tappedAt: punch.tappedAt, offlineAtTap: punch.offlineAtTap === true } : {}),
       });
       return res1?.entry || null;
@@ -533,7 +574,7 @@ export default function TimeClockPage() {
   // Read-back: the server's own stored row is the only confirmation.
   async function confirmPunchDirect(punch, _postedEntry, { requireRead = false, detectConflict = false } = {}) {
     const sb = supabase();
-    const cols = "id,company_id,member_id,clock_in,clock_out,location_id,punch_revision,locations(name)";
+    const cols = "id,company_id,member_id,clock_in,clock_out,location_id,shift_id,punch_revision,late_reason_required,late_reason,scheduled_start_snapshot,punch_channel,clock_in_role,locations(name)";
     const id = punch.type === "out" ? punch.entryId : punch.id;
     if (!id || !punch.tappedAt) return null;
     const { data, error } = await sb.from("time_entries").select(cols)
@@ -542,13 +583,17 @@ export default function TimeClockPage() {
     const saved = punch.type === "out" ? data?.clock_out : data?.clock_in;
     const matchesLocation = !punch.locationId || data?.location_id === punch.locationId;
     const matchesTime = saved != null && Date.parse(saved) === Date.parse(punch.tappedAt);
+    const matchesAssignment = punch.type !== "in" || !punch.shiftId || data?.shift_id === punch.shiftId;
+    const matchesReason = punch.type !== "out" || !data?.late_reason_required ||
+      punch.lateReason === undefined || data.late_reason === punch.lateReason;
+    const matchesDetails = matchesLocation && matchesAssignment && matchesReason;
     if (!error && data && (requireRead || detectConflict) &&
-      (!matchesLocation || (saved != null && !matchesTime))) {
+      (!matchesDetails || (saved != null && !matchesTime))) {
       const conflict = new Error("The server has a record that does not match this punch. No automatic resend was made. Ask management to review the original time.");
       conflict.code = "punch_conflict";
       throw conflict;
     }
-    return !error && data && matchesTime && matchesLocation ? data : null;
+    return !error && data && matchesTime && matchesDetails ? data : null;
   }
 
   // ---- Legacy drain (deliver-on-upgrade) -----------------------------------
@@ -557,21 +602,24 @@ export default function TimeClockPage() {
   // times intact — through the same routes, removing each only after
   // read-back confirmation. The tap path above never touches these
   // stores; nothing here deletes a store or an unconfirmed record.
-  async function runLegacyDrain() {
+  async function runLegacyDrain(reasonOverride = null) {
+    const scopedPunch = (punch) => reasonOverride && punch.type === "out" &&
+      punch.entryId === reasonOverride.entryId && punch.companyId === company?.id && punch.memberId === member?.id
+      ? { ...punch, lateReason: reasonOverride.reason } : punch;
     if (!company?.id || !member?.id || legacyDrainRef.current) return;
     legacyDrainRef.current = true;
     try {
       const { delivered, pending } = await drainLegacyPunches({
         send: async (punch) => {
           try {
-            return await sendPunchDirect(punch);
+            return await sendPunchDirect(scopedPunch(punch));
           } catch (e) {
             if (e?.status === 400 || e?.status === 403 || e?.status === 404) e.permanent = true;
             if (e?.status === 409) e.blockedIfUnconfirmed = true;
             throw e;
           }
         },
-        confirm: (punch) => confirmPunchDirect(punch, null),
+        confirm: (punch) => confirmPunchDirect(scopedPunch(punch), null),
         canDeliver: (r) => r.companyId === company.id && r.memberId === member.id,
       });
       setLegacyPending(pending);
@@ -591,7 +639,7 @@ export default function TimeClockPage() {
     if (loading || !company || !member) return;
     void runLegacyDrain();
     const onVisible = () => {
-      if (document.visibilityState === "visible") void runLegacyDrain();
+      if (document.visibilityState === "visible" && !punchAttemptRef.current) { void runLegacyDrain(); void load(); }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -669,13 +717,56 @@ export default function TimeClockPage() {
     if (punchAttemptRef.current || !open) return;
     const tap = original || (failedTap?.type === "out" ? failedTap : null) || { id: crypto.randomUUID(), at: new Date().toISOString(), entryId: open.id };
     if (tap.entryId !== open.id) { setFailedTap({type:"out", ...tap, message:"The original shift changed; contact management."}); return; }
+    const reasonCheck = lateReasonForClockOut(open, tap.lateReason ?? lateReasonValue);
+    const reason = open.late_reason_required && reasonCheck.ok ? reasonCheck.reason : undefined;
+    const legacyOut = legacyPending.find(p => p.type === "out" && p.entryId === open.id &&
+      p.companyId === company.id && p.memberId === member.id);
+    if (!reasonCheck.ok) {
+      // Preserve the first attempted finishing timestamp while the worker
+      // provides a reason; never replace their actual time on retry.
+      if (!legacyOut) {
+        // This tap was the employee's actual finish. Capture its own GPS
+        // observation now as well, and reuse both on every reason retry.
+        const capture = new AbortController();
+        punchAttemptRef.current = capture;
+        setBusy(true);
+        try {
+          if (!tap.outPositionCaptured) {
+            const pos = await getPosition().catch(() => null);
+            tap.outPositionCaptured = true;
+            tap.outLat = pos?.lat ?? null;
+            tap.outLng = pos?.lng ?? null;
+          }
+          if (!capture.signal.aborted) setFailedTap({ type:"out", ...tap, message:reasonCheck.error });
+        } finally {
+          if (punchAttemptRef.current === capture) {
+            punchAttemptRef.current = null;
+            setBusy(false);
+          }
+        }
+      }
+      return;
+    }
+    if (legacyOut) {
+      // The old queue already contains the real finishing timestamp.
+      // Deliver THAT record with the reason, not a new timestamp.
+      await runLegacyDrain(reason === undefined ? null : { entryId: open.id, reason });
+      return;
+    }
+    if (reason !== undefined) tap.lateReason = reason;
     const attempt = new AbortController();
+    assignmentReadRef.current++;
     punchAttemptRef.current = attempt;
     setBusy(true);
     setLastShiftLength(null);
     setFailedTap(null);
     try {
-      const pos = await getPosition();
+      if (!tap.outPositionCaptured) {
+        const pos = await getPosition();
+        tap.outPositionCaptured = true;
+        tap.outLat = pos?.lat ?? null;
+        tap.outLng = pos?.lng ?? null;
+      }
       // STAMP FIRST (restored baseline ordering): the clock-out
       // timestamp is saved and read-back confirmed BEFORE any proof
       // step. Proof is never a gate on the punch — the Dec 2, 2026
@@ -684,7 +775,8 @@ export default function TimeClockPage() {
       // afterward through /api/time/clock-out/complete.
       const punch = {
         type: "out", id: tap.id, tappedAt: tap.at, companyId: company.id, memberId: member.id, entryId: open.id,
-        locationId: open.location_id, lat: pos?.lat ?? null, lng: pos?.lng ?? null,
+        locationId: open.location_id, lat: tap.outLat, lng: tap.outLng,
+        ...(reason !== undefined ? { lateReason: reason } : {}),
       };
       const entry = await submitConfirmedPunch({
         send: () => sendPunchDirect(punch),
@@ -694,6 +786,8 @@ export default function TimeClockPage() {
       });
       setWaitingForServerClock(false);
       clockedOutEntryIdRef.current = open.id;
+      confirmedClosedProofRef.current.add(open.id);
+      const entryProof = entryProofRefs.current.get(open.id) || proofRef.current;
       setOpen(null);
       if (entry?.clock_in && entry?.clock_out) {
         const ms = new Date(entry.clock_out).getTime() - new Date(entry.clock_in).getTime();
@@ -707,8 +801,8 @@ export default function TimeClockPage() {
       // finish clock-out. Keep the proof component mounted when there
       // is an in-flight upload or failed local recording, so the
       // employee can retry it.
-      const awaitingProof = proofRef.current?.hasPendingUploads() ||
-        proofRef.current?.hasUnsavedRecording?.();
+      const awaitingProof = entryProof?.hasPendingUploads() ||
+        entryProof?.hasUnsavedRecording?.();
       setProofEntry(open);
       if (awaitingProof) {
         setProofNotice("Finishing time saved — confirmed, and it cannot be lost. ⚠ Your clock-out is NOT complete yet: the walkthrough is still uploading or needs Retry. Keep this screen open until it says uploaded.");
@@ -719,8 +813,8 @@ export default function TimeClockPage() {
             companyId: company.id,
             entryId: open.id,
           });
-          const confirmed = proofRef.current?.hasVerifiedVideo?.();
-          setProofEntry(null);
+          const confirmed = entryProof?.hasVerifiedVideo?.();
+          setProofEntry(null, open.id);
           setProofNotice(confirmed
             ? "Clock-out saved. Walkthrough video uploaded and verified."
             : "Clock-out saved. No walkthrough video was saved for this shift.");
@@ -737,6 +831,7 @@ export default function TimeClockPage() {
       if (punchAttemptRef.current === attempt) {
         punchAttemptRef.current = null;
         setWaitingForServerClock(false);
+        setShiftLoading(false);
         setBusy(false);
       }
     }
@@ -754,10 +849,12 @@ export default function TimeClockPage() {
   async function finalizeProofUpload(entryId) {
     // A video may upload before the worker clocks out. Do not mark the
     // timesheet finished just because one proof file was saved.
-    if (clockedOutEntryIdRef.current !== entryId) return;
+    if (clockedOutEntryIdRef.current !== entryId && !confirmedClosedProofRef.current.has(entryId) &&
+        !entries.some(e => e.id === entryId && e.clock_out && e.company_id === company.id && e.member_id === member.id)) return;
+    const entryProof = entryProofRefs.current.get(entryId);
     // Video/photo can finish AFTER clock-out. Never mark the proof complete
     // while another recorded item still needs uploading or retrying.
-    if (proofRef.current?.hasPendingUploads() || proofRef.current?.hasUnsavedRecording?.()) {
+    if (entryProof?.hasPendingUploads() || entryProof?.hasUnsavedRecording?.()) {
       setProofNotice("Your finishing time is saved. One or more recordings or photos are still uploading — your clock-out is not complete until they land and verify.");
       return;
     }
@@ -767,8 +864,8 @@ export default function TimeClockPage() {
         entryId,
       });
       if (result?.ok) {
-        const confirmed = proofRef.current?.hasVerifiedVideo?.();
-        setProofEntry(null);
+        const confirmed = entryProof?.hasVerifiedVideo?.();
+        setProofEntry(null, entryId);
         setProofNotice(confirmed
           ? "Clock-out saved. Walkthrough video uploaded and verified."
           : "Clock-out saved. No walkthrough video was saved for this shift.");
@@ -960,7 +1057,7 @@ export default function TimeClockPage() {
         </p>
       )}
 
-      <section className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
+      <section data-wt-update-managed="time-page" className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
         {open ? (
           <div>
             <p style={{ fontWeight: 800, fontSize: "1.1rem" }}>
@@ -969,6 +1066,15 @@ export default function TimeClockPage() {
               {open.clock_in_role ? ` (${open.clock_in_role === "manager" ? "Manager" : "Cleaner"})` : ""}
             </p>
             {elapsedNow !== null && <p>Elapsed time: {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/3600000))}h {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/60000)) % 60}m {Math.max(0,Math.floor((elapsedNow-Date.parse(open.clock_in))/1000)) % 60}s</p>}
+            {open.late_reason_required && (
+              <label style={{ display: "block", margin: "12px auto", maxWidth: 420, textAlign: "left" }}>
+                Late arrival: your manager was notified. Enter one reason before clocking out.
+                <textarea value={lateReasonValue} maxLength={500}
+                  disabled={busy || (failedTap?.type === "out" && !!failedTap.lateReason)}
+                  onChange={e => setLateReasonDraft({ entryId: open.id, value: e.target.value })}
+                  style={{ ...input, display: "block", marginTop: 6, minHeight: 70 }} />
+              </label>
+            )}
             <button onClick={() => clockOut()} disabled={busy} style={{ ...bigButton, background: "#28704a" }}>
               {busy ? "Working…" : "Clock out"}
             </button>
@@ -1046,7 +1152,7 @@ export default function TimeClockPage() {
         <p role="alert" style={{ fontWeight: 700, padding: 12, border: "2px solid #b3261e", background: "#fdecea", borderRadius: 8 }}>
           ⚠ Your {failedTap.type === "out" ? "clock-out" : "clock-in"} tap at {new Date(failedTap.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })} was NOT confirmed: {failedTap.message}{" "}
           The tap stays on this screen — it has not been saved anywhere else.{" "}
-          <button type="button" onClick={() => void retryFailedTap()} disabled={busy}
+          <button data-wt-update-managed="time-page" type="button" onClick={() => void retryFailedTap()} disabled={busy}
             style={{ fontWeight: 700, borderRadius: 999, padding: "4px 12px", cursor: "pointer" }}>
             Try again
           </button>
@@ -1055,9 +1161,11 @@ export default function TimeClockPage() {
 
       {proofNotice && <p role="status" style={{ fontWeight: 700, padding: 12, border: "1px solid var(--border)", borderRadius: 8 }}>{proofNotice}</p>}
 
-      {evidenceEntry && evidenceEntry.punch_channel !== DESKTOP_WEB_CHANNEL && (
-        <section id="end-shift-proof" className="panel" style={{ padding: 20, margin: "18px 0", scrollMarginTop: 90 }}>
-          <h3 style={{ margin: "0 0 4px" }}>📋 End of shift</h3>
+      {evidenceEntries.filter(e => e.punch_channel !== DESKTOP_WEB_CHANNEL).map(evidenceEntry => {
+        const evidenceLocation = locations.find(site => site.id === evidenceEntry.location_id);
+        return (
+        <section key={evidenceEntry.id} id={evidenceEntry.id === open?.id ? "end-shift-proof" : `end-shift-proof-${evidenceEntry.id}`} className="panel" style={{ padding: 20, margin: "18px 0", scrollMarginTop: 90 }}>
+          <h3 style={{ margin: "0 0 4px" }}>📋 End of shift · {evidenceEntry.locations?.name || evidenceLocation?.name || "Assigned job"}</h3>
           <p style={{ color: "var(--muted)", fontSize: "0.88rem", margin: "0 0 14px" }}>
             Your clock-out time is always saved first. Upload the required proof here —
             before or after clocking out — and the shift stays flagged until the office verifies it.
@@ -1066,7 +1174,11 @@ export default function TimeClockPage() {
           </p>
           <EndShiftProof
             key={JSON.stringify([company.id, member.id, evidenceEntry.id])}
-            ref={proofRef}
+            ref={instance => {
+              if (instance) entryProofRefs.current.set(evidenceEntry.id, instance);
+              else entryProofRefs.current.delete(evidenceEntry.id);
+              if (evidenceEntry.id === open?.id) proofRef.current = instance;
+            }}
             companyId={company.id}
             memberId={member.id}
             entryId={evidenceEntry.id}
@@ -1079,7 +1191,8 @@ export default function TimeClockPage() {
             requireBook={proofRequired(company, "book", evidenceLocation)}
           />
         </section>
-      )}
+        );
+      })}
 
       <section className="panel" style={{ padding: 20, margin: "18px 0", textAlign: "center", border: "2px solid #b3261e" }}>
         <div style={{ fontWeight: 800, marginBottom: 10 }}>Something wrong right now?</div>
@@ -1228,6 +1341,11 @@ export default function TimeClockPage() {
                   : <strong>open</strong>}{" "}
                 {hrs && <span style={{ color: "var(--muted)" }}>({hrs} h)</span>}
               </p>
+              {e.late_reason_required && (
+                <p style={{ margin: "6px 0", fontWeight: 700 }}>
+                  Late arrival: {e.late_reason || (e.clock_out ? "Reason not supplied (administrative closure; management review needed)" : "Reason required before employee clock-out")}
+                </p>
+              )}
               {isManager && timestampReviews.filter(review => review.entry_id === e.id).map(review => (
                 <details key={review.id}>
                   <summary>Clock-out timestamp review — {new Date(review.reviewed_at).toLocaleString()}</summary>

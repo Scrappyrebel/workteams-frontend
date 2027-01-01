@@ -1,11 +1,12 @@
 "use client";
 
-import { forwardRef, useImperativeHandle, useRef, useState, useEffect } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState, useEffect, useLayoutEffect } from "react";
 import * as tus from "tus-js-client";
 import {uploadWorkTeamsB2Video} from "../lib/workteams-b2-client";
 import { supabase } from "../lib/supabase";
 import { NO_COMMUNICATION_BOOK_NOTE } from "../lib/no-book-proof";
 import { chooseRecorderMimeType, inspectRecordedMp4 } from "../lib/recording-integrity.mjs";
+import { registerUpdateBlocker } from "../lib/update-checkpoint.mjs";
 import { vaultPut, vaultGet, vaultRemove } from "../lib/media-vault.mjs";
 
 const MAX_VIDEO_SECONDS = 10 * 60;
@@ -57,6 +58,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
 ) {
   // The parent keys this panel by shift. Persistent recovery uses the entry vault.
   const recordingRef = useRef(null);
+  const cameraRequestRef = useRef(false);
   const isiOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
   // --- recording state ---
@@ -227,6 +229,21 @@ const EndShiftProof = forwardRef(function EndShiftProof(
     return videoPending || photoPending || noBookPending || overridePending;
   }
 
+  // Own native recording/camera/upload checkpoint, including the gaps
+  // before a React render or before the durable vault write completes.
+  // It also covers a recorded Blob whose upload failed and is kept in RAM.
+  const updateOwner = `proof:${entryId}`;
+  useLayoutEffect(() => registerUpdateBlocker(updateOwner, () => Boolean(
+    cameraRequestRef.current || hasPendingUploads() ||
+    (streamRef.current?.getTracks() || []).some(track => track.readyState === "live") ||
+    (recordingRef.current && !videoSavedRef.current) ||
+    videoUploadPromiseRef.current || photoUploadPromiseRef.current || noBookSavePromiseRef.current ||
+    (videoOverrideOpen && videoOverrideReason.trim() && !videoOverrideSavedRef.current) ||
+    (bookOverrideOpen && bookOverrideReason.trim() && !bookOverrideSavedRef.current)
+  )), [updateOwner, enableVideo, enableBook, recState, photoFile, photoState, noBookAtLocation, noBookStatus,
+    videoOverrideOpen, videoOverrideReason, videoOverrideStatus, bookOverrideOpen,
+    bookOverrideReason, bookOverrideStatus]);
+
   useImperativeHandle(ref, () => ({
     hasPendingUploads,
     hasVerifiedVideo() {
@@ -258,6 +275,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   }));
 
   async function startRecording() {
+    cameraRequestRef.current = true;
     clearTimeout(deadlineTimerRef.current);
     stopRequestedRef.current = false;
     setVideoError("");
@@ -381,7 +399,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
           ? "Camera access was blocked. Allow camera access and try again."
           : "Could not start the camera. Try again."
       );
-    }
+    } finally { cameraRequestRef.current = false; }
   }
 
   function pauseRecording() {
@@ -1000,7 +1018,7 @@ const EndShiftProof = forwardRef(function EndShiftProof(
   }, [entryId]);
 
   return (
-    <div>
+    <div data-wt-update-managed={updateOwner}>
       {vaultNote && (
         <p role="status" style={{ background: "#fff7e0", border: "1px solid #d9a400", borderRadius: 8, padding: "10px 14px", fontWeight: 700 }}>
           {vaultNote}

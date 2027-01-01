@@ -1,3 +1,4 @@
+import { lateReasonForClockOut } from "../lib/late-clock-reason.mjs";
 // Isolated synthetic clock scenario tests; no production network, DB or credentials.
 import assert from "node:assert/strict";
 import {test} from "node:test";
@@ -44,7 +45,7 @@ function fixture({type="in",delta=0,storedDuringWait=false,failRecheck=false,rem
       await Promise.all([fn.clockIn(),fn.clockOut(),fn.retryFailedTap()]);
     }}),
     company:{id:"company"},member:{id:"member"},requestedPunchChannel:"mobile_app",
-    shiftLoading:false,shiftError:"",myShifts:[{location_id:"site"}],locationId:"site",
+    shiftLoading:false,shiftError:"",myShifts:[{id:"shift", location_id:"site"}],locationId:"site",shiftId:"shift",lateReasonValue:"",lateReasonForClockOut,legacyPending:[],assignmentReadRef:{current:0},setShiftLoading:()=>{},runLegacyDrain:async()=>{},confirmedClosedProofRef:{current:new Set()},entryProofRefs:{current:new Map()},
     get failedTap(){return failedTap;},get open(){return open;}, punchAttemptRef,
     setBusy:b=>ui.push(["busy",b]),setFailedTap:t=>{failedTap=t;},
     setWaitingForServerClock:b=>waiting.push(b),

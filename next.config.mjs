@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 /** @type {import('next').NextConfig} */
 
 // Content Security Policy. Notes:
@@ -33,10 +34,37 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self)" },
 ];
 
+// Same-origin stamped static namespace. Unlike deploymentId, assetPrefix
+// does not introduce a new framework mismatch-triggered hard navigation.
+// Host retention/skew behavior is still a separate release gate.
+const stamp = JSON.parse(readFileSync(new URL("./generated/wt-build.json", import.meta.url), "utf8"));
+if (process.env.NODE_ENV === "production" && !/^wt-[A-Za-z0-9_-]+-[a-f0-9-]{36}$/.test(stamp.build || "")) {
+  throw new Error("Run npm run build to produce the stamped WorkTeams artifact.");
+}
+const prefix = stamp.build ? `/_wt/${stamp.build}` : "";
+const noStore = [
+  { key: "Cache-Control", value: "private, no-store, no-cache, max-age=0, must-revalidate" },
+  { key: "CDN-Cache-Control", value: "no-store" },
+  { key: "Vercel-CDN-Cache-Control", value: "no-store" },
+];
+
 const nextConfig = {
   reactStrictMode: true,
+  ...(prefix ? { assetPrefix: prefix } : {}),
+  async rewrites() {
+    // Serve only this artifact's own stamped static path. A host must
+    // retain/routably serve older immutable assets for still-open tabs.
+    return prefix ? { beforeFiles: [
+      { source: `${prefix}/_next/static/:path*`, destination: "/_next/static/:path*" },
+    ], afterFiles: [], fallback: [] } : [];
+  },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/", headers: noStore },
+      { source: "/version.json", headers: noStore },
+      { source: "/sw.js", headers: noStore },
+    ];
   },
 };
 
