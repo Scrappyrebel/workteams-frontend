@@ -93,12 +93,13 @@ export async function POST(req) {
     } catch (error) { return NextResponse.json({error:error.message, code:error.code, timestampReview:error.details},{status:error.retryable ? 503 : 400}); }
     const sb = admin();
 
-    const { data: member } = await sb
+    const { data: member, error: memberError } = await sb
       .from("company_members")
       .select("id, company_id, role")
       .eq("company_id", companyId)
       .eq("user_id", user.id)
       .maybeSingle();
+    if (memberError) throw memberError;
     if (!member) return NextResponse.json({ error: "No access to this company" }, { status: 403 });
 
     if (punchId) {
@@ -141,6 +142,7 @@ export async function POST(req) {
         .eq("id", locationId)
         .maybeSingle();
     }
+    if (locationRes.error) throw locationRes.error;
     const { data: location } = locationRes;
     if (!location || location.company_id !== companyId) {
       return NextResponse.json({ error: "Location not found in this company" }, { status: 400 });

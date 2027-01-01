@@ -214,11 +214,52 @@ try {
   assert.equal((await rows("select upload_pending from public.time_entries where id=$1",[arrival.punchId]))[0].upload_pending,true);
   assert.equal((await rows("select count(*)::int n from public.emergency_alerts")).at(0).n,4);
   pass("real clock-out API + SQL: reason refusal leaves tap unrecorded, original timestamp/ID survives retry, proof pending preserved, next identical planned window clocks in");
+
+  if(process.env.WORKTEAMS_COMPAT_PAGE){
+    // Execute the retained stage-A page's real send and finishing click
+    // functions against the *activated* native route. The page remains
+    // in the same closure before the server's late flag is returned and
+    // after a missing-reason tap. No reload or reinitialization.
+    const stage=fs.readFileSync(process.env.WORKTEAMS_COMPAT_PAGE,"utf8");
+    const stageSend=stage.slice(stage.indexOf("  async function sendPunchDirect("),stage.indexOf("  // Read-back:"));
+    const stageOut=stage.slice(stage.indexOf("  async function clockOut(original = null) {"),stage.indexOf("  // Re-run a tap"));
+    const send=new Function("api",stageSend+";return sendPunchDirect")(async(path,body)=>{
+      if(path!=="/api/time/clock-out")throw Error("Unexpected stage route");
+      const result=await clockOut(req(body));if(result.status!==200)throw Error(result.body.error);return result.body;
+    });
+    let failedTap=null,reason="",stageTime=Date.parse("2027-01-03T21:20:00Z");
+    const scope={
+      open:next.body.entry,company:{id:co},member:{id:member},get failedTap(){return failedTap},get lateReasonValue(){return reason},
+      lateReasonForClockOut,setFailedTap:value=>{failedTap=value},setBusy:()=>{},setShiftLoading:()=>{},setLastShiftLength:()=>{},
+      getPosition:async()=>({lat:38,lng:-90}),legacyPending:[],runLegacyDrain:async()=>{},
+      submitConfirmedPunch:async({send,confirm})=>{const posted=await send();return confirm(posted);},
+      sendPunchDirect:send,confirmPunchDirect:async(punch)=>{
+        const [actual]=await rows("select * from public.time_entries where id=$1 and company_id=$2 and member_id=$3",[punch.entryId,co,member]);
+        assert.equal(new Date(actual.clock_out).toISOString(),new Date(punch.tappedAt).toISOString());
+        assert.equal(actual.late_reason,punch.lateReason);return actual;
+      },
+      setWaitingForServerClock:()=>{},punchAttemptRef:{current:null},assignmentReadRef:{current:0},clockedOutEntryIdRef:{current:null},
+      confirmedClosedProofRef:{current:new Set()},entryProofRefs:{current:new Map()},proofRef:{current:null},
+      setOpen:()=>{},setProofEntry:()=>{},setProofNotice:()=>{},api:async()=>({ok:true}),load:async()=>{},boundedPunchWait:async(run)=>run(),
+      crypto:{randomUUID:()=>uuid(97)},AbortController,
+      Date:class extends Date{constructor(...args){super(...(args.length?args:[stageTime]));}},
+    };
+    const stageFinish=new Function("scope","with(scope){"+stageOut+";return clockOut}")(scope);
+    await stageFinish();
+    assert.equal(failedTap.at,"2027-01-03T21:20:00.000Z");
+    assert.equal((await rows("select clock_out from public.time_entries where id=$1",[otherJob.punchId]))[0].clock_out,null);
+    reason="Previous site took longer";stageTime+=600000;
+    await stageFinish(failedTap);
+    const [actual]=await rows("select * from public.time_entries where id=$1",[otherJob.punchId]);
+    assert.equal(new Date(actual.clock_out).toISOString(),"2027-01-03T21:20:00.000Z");
+    assert.equal(actual.late_reason,reason);assert.equal(actual.upload_pending,true);
+    pass("retained exact stage-A UI sends required reason to activated real native route without reload, original finish time preserved");
+  }
 } finally { await db.close(); }
 // The exact page click handler preserves the first finishing tap and GPS
 // while the worker supplies the late reason. A legacy outbox tap takes
 // priority over any new tap — it must not be replaced with current time.
-const page=fs.readFileSync(new URL("../app/app/[companyId]/time/page.js",import.meta.url),"utf8");
+const page=fs.readFileSync(process.env.WORKTEAMS_COMPAT_PAGE || new URL("../app/app/[companyId]/time/page.js",import.meta.url),"utf8");
 const source=page.slice(page.indexOf("  async function clockOut(original = null) {"),page.indexOf("  // Re-run a tap"));
 function pageFixture({legacy=false}={}){
   const open={id:"open",company_id:"co",member_id:"worker",location_id:"site",late_reason_required:true};

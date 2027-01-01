@@ -41,15 +41,16 @@ export async function POST(req) {
 
     const sb = admin();
 
-    const { data: member } = await sb
+    const { data: member, error: memberError } = await sb
       .from("company_members")
       .select("id, company_id")
       .eq("company_id", companyId)
       .eq("user_id", user.id)
       .maybeSingle();
+    if (memberError) throw memberError;
     if (!member) return NextResponse.json({ error: "No access to this company" }, { status: 403 });
 
-    const { data: entry } = await sb
+    const { data: entry, error: entryError } = await sb
       .from("time_entries")
       // clock_in included so the idempotent already-closed answer below
       // carries the entry's full recorded state (the punch outbox confirms
@@ -57,6 +58,7 @@ export async function POST(req) {
       .select("id, member_id, company_id, clock_in, clock_out, location_id, punch_revision, shift_id, late_reason_required, late_reason, scheduled_start_snapshot")
       .eq("id", entryId)
       .maybeSingle();
+    if (entryError) throw entryError;
     if (!entry || entry.company_id !== companyId || entry.member_id !== member.id) {
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
     }
