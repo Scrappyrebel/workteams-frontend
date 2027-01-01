@@ -1,3 +1,5 @@
+import stamp from "../../../generated/wt-build.json";
+
 // Public, read-only version endpoint for the monitoring hub.
 // Lets the Control Hub authoritatively identify exactly what code is serving
 // production. Contains no secrets, no user data, no request data.
@@ -8,6 +10,7 @@ export async function GET() {
   return Response.json(
     {
       application: "WorkTeams",
+      build: stamp.build,
       environment:
         process.env.VERCEL_ENV ||
         (process.env.NODE_ENV === "production" ? "production" : "development"),

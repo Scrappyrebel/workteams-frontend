@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { registerUpdateBlocker } from "../../../lib/update-checkpoint.mjs";
 import { supabase } from "../../../lib/supabase";
 import { useCompany } from "../../../lib/company-context";
 import { planDisplayName } from "../../../lib/tiers";
@@ -17,6 +18,7 @@ export default function CompanyDashboard() {
   const [alertsLoading, setAlertsLoading] = useState(true);
   const [counts, setCounts] = useState(null);
   const [countsLoading, setCountsLoading] = useState(true);
+  useLayoutEffect(() => registerUpdateBlocker("dashboard", () => Boolean(loading || !company?.id || !member?.id || alertsLoading || countsLoading)), [loading, company?.id, member?.id, alertsLoading, countsLoading]);
 
   const isManager = member && (member.role === "owner" || member.role === "admin");
 
