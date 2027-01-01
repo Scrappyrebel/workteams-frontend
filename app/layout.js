@@ -1,5 +1,11 @@
 import "./globals.css";
+import stamp from "../generated/wt-build.json";
+import BuildChecker from "../components/BuildChecker";
 import ServiceWorkerRegister from "../components/ServiceWorkerRegister";
+
+// The installed app and public site always receive a fresh document.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export const metadata = {
   title: "WorkTeams",
@@ -18,9 +24,10 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html lang="en" data-wt-build={stamp.build || "development"}>
       <body>
-        <ServiceWorkerRegister />
+        <BuildChecker build={stamp.build} />
+        <ServiceWorkerRegister build={stamp.build} />
         {children}
       </body>
     </html>

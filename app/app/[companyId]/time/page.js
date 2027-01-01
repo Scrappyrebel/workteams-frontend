@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { supabase } from "../../../../lib/supabase";
 import { useCompany } from "../../../../lib/company-context";
 import { canUseWithRole } from "../../../../lib/tiers";
@@ -13,6 +13,7 @@ import { proofRequired, proofFeatureEnabled } from "../../../../lib/proof-policy
 import { boundedPunchWait, submitConfirmedPunch, UnconfirmedPunchError } from "../../../../lib/direct-punch.mjs";
 import { inspectLegacyPunches, drainLegacyPunches } from "../../../../lib/legacy-punch-drain.mjs";
 import { vaultCountFor } from "../../../../lib/media-vault.mjs";
+import { registerUpdateBlocker } from "../../../../lib/update-checkpoint.mjs";
 import { lateReasonForClockOut } from "../../../../lib/late-clock-reason.mjs";
 import { DESKTOP_WEB_CHANNEL, MOBILE_APP_CHANNEL } from "../../../../lib/punch-channel.mjs";
 
@@ -210,6 +211,19 @@ export default function TimeClockPage() {
   }
   const evidenceEntries = [...evidenceById.values()];
   const lateReasonValue = lateReasonDraft.entryId === open?.id ? lateReasonDraft.value : "";
+  // Actual clock/receipt state, including synchronous attempt refs,
+  // unconfirmed finishing taps and per-entry proof capture. The checker
+  // must never assume a missing DOM alert means the punch is settled.
+  useLayoutEffect(() => registerUpdateBlocker("time-page", () => Boolean(
+    loading || !company?.id || !member?.id || open || failedTap || waitingForServerClock ||
+    busy || shiftLoading || punchAttemptRef.current || legacyDrainRef.current ||
+    legacyPending.length || lateReasonValue.trim() ||
+    Object.values(manualForm).some(value => typeof value === "string" && value.trim()) ||
+    [...entryProofRefs.current.values()].some(proof => proof?.hasPendingUploads() || proof?.hasUnsavedRecording?.())
+  )), [loading, company?.id, member?.id, open, failedTap, waitingForServerClock, busy,
+    shiftLoading, legacyPending, lateReasonValue, manualForm]);
+
+
   const [elapsedNow,setElapsedNow] = useState(null);
   useEffect(() => {
     if (!open) return;
@@ -1067,7 +1081,7 @@ export default function TimeClockPage() {
         </p>
       )}
 
-      <section className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
+      <section data-wt-update-managed="time-page" className="panel" style={{ padding: 24, margin: "18px 0", textAlign: "center" }}>
         {open ? (
           <div>
             <p style={{ fontWeight: 800, fontSize: "1.1rem" }}>
@@ -1177,7 +1191,7 @@ export default function TimeClockPage() {
         <p role="alert" style={{ fontWeight: 700, padding: 12, border: "2px solid #b3261e", background: "#fdecea", borderRadius: 8 }}>
           ⚠ Your {failedTap.type === "out" ? "clock-out" : "clock-in"} tap at {new Date(failedTap.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })} was NOT confirmed: {failedTap.message}{" "}
           The tap stays on this screen — it has not been saved anywhere else.{" "}
-          <button type="button" onClick={() => void retryFailedTap()} disabled={busy}
+          <button data-wt-update-managed="time-page" type="button" onClick={() => void retryFailedTap()} disabled={busy}
             style={{ fontWeight: 700, borderRadius: 999, padding: "4px 12px", cursor: "pointer" }}>
             Try again
           </button>

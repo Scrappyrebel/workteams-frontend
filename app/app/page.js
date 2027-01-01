@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { registerUpdateBlocker } from "../../lib/update-checkpoint.mjs";
 import { supabase } from "../../lib/supabase";
 import { getUser, linkMemberOnSignIn } from "../../lib/session";
 import { getLastPath } from "../../lib/last-path";
@@ -47,6 +48,7 @@ export default function CompaniesPage() {
   // Company ids (subset of memberships) where this person has a shift
   // today — see the badge lookup in the load effect below.
   const [shiftToday, setShiftToday] = useState(() => new Set());
+  useLayoutEffect(() => registerUpdateBlocker("company-picker", () => Boolean(loading || creating || name.trim())), [loading, creating, name]);
 
   // Start the picker on the time zone this device is in; the person
   // creating the company confirms or changes it before creating.
