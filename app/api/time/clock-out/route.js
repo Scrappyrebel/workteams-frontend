@@ -1,3 +1,4 @@
+import { lateReasonForClockOut } from "../../../../lib/late-clock-reason.mjs";
 import { devicePunchTime } from "../../../../lib/local-shift.mjs";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -33,29 +34,31 @@ export async function POST(req) {
     const user = await authedUser(req);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-    const { companyId, entryId, lat, lng, punchId, tappedAt, offlineAtTap } = await req.json();
+    const { companyId, entryId, lat, lng, punchId, tappedAt, offlineAtTap, lateReason } = await req.json();
     if (!companyId || !entryId) {
       return NextResponse.json({ error: "companyId and entryId are required" }, { status: 400 });
     }
 
     const sb = admin();
 
-    const { data: member } = await sb
+    const { data: member, error: memberError } = await sb
       .from("company_members")
       .select("id, company_id")
       .eq("company_id", companyId)
       .eq("user_id", user.id)
       .maybeSingle();
+    if (memberError) throw memberError;
     if (!member) return NextResponse.json({ error: "No access to this company" }, { status: 403 });
 
-    const { data: entry } = await sb
+    const { data: entry, error: entryError } = await sb
       .from("time_entries")
       // clock_in included so the idempotent already-closed answer below
       // carries the entry's full recorded state (the punch outbox confirms
       // deliveries by read-back and shows the shift length from it).
-      .select("id, member_id, company_id, clock_in, clock_out, location_id, punch_revision")
+      .select("id, member_id, company_id, clock_in, clock_out, location_id, punch_revision, shift_id, late_reason_required, late_reason, scheduled_start_snapshot")
       .eq("id", entryId)
       .maybeSingle();
+    if (entryError) throw entryError;
     if (!entry || entry.company_id !== companyId || entry.member_id !== member.id) {
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
     }
@@ -64,6 +67,10 @@ export async function POST(req) {
       // Idempotent: a retry after a successful clock-out returns success with
       // the SAME entry — never a second timestamp, never a failure that
       // forces the employee to start over.
+      if (lateReason !== undefined && entry.late_reason_required &&
+          (typeof lateReason !== "string" || lateReason.trim() !== entry.late_reason)) {
+        return NextResponse.json({ error: "The recorded late reason differs from this retry; management review required." }, { status: 409 });
+      }
       return NextResponse.json({ entry, alreadyClosed: true });
     }
 
@@ -80,10 +87,15 @@ export async function POST(req) {
     try { originalTime = punchId ? devicePunchTime(tappedAt,Date.now(),entry.clock_in) : new Date().toISOString(); }
     catch(error) { return NextResponse.json({error:error.message, code:error.code, timestampReview:error.details},{status:error.retryable ? 503 : 400}); }
 
+    const reasonCheck = lateReasonForClockOut(entry, lateReason);
+    if (!reasonCheck.ok) {
+      return NextResponse.json({ error: reasonCheck.error, code: "late_reason_required" }, { status: 422 });
+    }
     const { data: updated, error } = await sb
       .from("time_entries")
       .update({
         clock_out: originalTime,
+        ...(entry.late_reason_required ? { late_reason: reasonCheck.reason } : {}),
         clock_out_lat: lat != null && lat !== "" && Number.isFinite(Number(lat)) ? Number(lat) : null,
         clock_out_lng: lng != null && lng !== "" && Number.isFinite(Number(lng)) ? Number(lng) : null,
         upload_pending: true, // proof uploads finish after the timestamp saves
@@ -100,7 +112,7 @@ export async function POST(req) {
     }
     if (updated) return NextResponse.json({ entry: updated });
     const {data: closed} = await sb.from("time_entries").select("*").eq("id",entryId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
-    if (closed?.clock_out && (!punchId || Date.parse(closed.clock_out) === Date.parse(tappedAt))) return NextResponse.json({entry:closed});
+    if (closed?.clock_out && (!punchId || Date.parse(closed.clock_out) === Date.parse(tappedAt)) && (!entry.late_reason_required || closed.late_reason === reasonCheck.reason)) return NextResponse.json({entry:closed});
     return NextResponse.json({error:"Clock-out could not be confirmed; original punch remains pending."},{status:503});
   } catch (e) {
     console.error("clock-out error", e);
