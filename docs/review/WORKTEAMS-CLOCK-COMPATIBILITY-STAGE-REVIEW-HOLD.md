@@ -1,0 +1,8 @@
+# Stage A — reason-capable compatibility UI, review only
+Base is exact live WorkTeams 3f8f62630635901d842cc704c9e463ecfafc0816. Old clock-in route, old 30-minute rule, old schedule selector and clock-in handler are unchanged; this isolated stage does not activate the no-cutoff rule or expose past assignment selection to an old backend.
+
+Before this stage can be considered for release, separately approve/review additive late columns proposal (default rollback in activation PR), verify automatic-update implementation (root version.json/stamped assets/foreground safe checkpoints), and prove known devices receive this compatibility client automatically with no manual steps.
+
+The compatibility time page reads persisted late obligation, shows reason input, sends one reason with original finishing timestamp/punch/GPS, recovers a retained legacy original, and keeps prior closed job proof mounted. While old server is still active, historical/old clocks remain unmarked and reason is not required. When the separately approved new backend activates, a retained stage-A page that sees a new server-marked late entry can close it with the reason without reloading. Activation must wait for stage-A receipt on all existing worker devices and no unresolved legacy/direct originals, then verify the final new selector and automatic update delivery. An unupdated old page cannot safely collect this required reason; no version or late cutoff is added to the activated backend, so missing receipt is an activation HOLD.
+
+No production changes, deployment, database migration or actual subscription/push. Independent protected review and hosted/physical device proof still required. Public signup/purchase/launch remains closed.

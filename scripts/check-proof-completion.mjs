@@ -1,3 +1,4 @@
+import { lateReasonForClockOut } from "../lib/late-clock-reason.mjs";
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHmac,timingSafeEqual} from 'node:crypto';
@@ -108,7 +109,7 @@ for(const kind of ['walkthrough','book']){
 const outSource=readFileSync(new URL('../app/api/time/clock-out/route.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function POST','async function POST');
 assert.ok(!outSource.includes('validateOnly: true'),'restored clock-out route has no proof pre-verification gate');
 assert.ok(!outSource.includes('verifyClockOutProof('),'restored clock-out route never calls the completion verifier');
-function clockOutRoute(t){return new Function('devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp',outSource+';return POST')(devicePunchTime,{json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>t.sb,()=>({ok:true}),()=>'');}
+function clockOutRoute(t){return new Function('lateReasonForClockOut','devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp',outSource+';return POST')(lateReasonForClockOut,devicePunchTime,{json:(body,opts)=>({body,status:opts?.status||200,ok:!opts?.status||opts.status<400})},()=>t.sb,()=>({ok:true}),()=>'');}
 function requestOut(offlineAtTap=false){return new Request('https://workteams.test/api/time/clock-out',{method:'POST',headers:{Authorization:'Bearer token','Content-Type':'application/json'},body:JSON.stringify({companyId:'company',entryId:'entry',punchId:'out-original',tappedAt:'2026-11-24T14:00:00.000Z',offlineAtTap})});}
 // STAMP FIRST (restored 2026-12-11): with NO proof stored at all, an
 // online clock-out stamps the entry and leaves upload_pending set —
@@ -138,11 +139,11 @@ assert.ok(clickSource.indexOf('submitConfirmedPunch({')<clickSource.indexOf('awa
  const {boundedPunchWait,submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
  const calls=[];let failedTap=null;let opened='unset';
  const entry={id:'entry',clock_in:'2026-11-24T12:00:00.000Z',clock_out:'2026-11-24T14:00:00.000Z'};
- const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load','punchAttemptRef','setWaitingForServerClock','boundedPunchWait',clickSource+';return clockOut')(
+ const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load','punchAttemptRef','setWaitingForServerClock','boundedPunchWait','lateReasonValue','legacyPending','runLegacyDrain','confirmedClosedProofRef','entryProofRefs','lateReasonForClockOut','assignmentReadRef','setShiftLoading',clickSource+';return clockOut')(
   {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},null,()=>{},()=>{},(v)=>{failedTap=v},async()=>({lat:1,lng:2}),submitConfirmedPunch,
   async(punch)=>{calls.push(['send',punch.type,punch.id||null,punch.tappedAt]);return entry;},
   async()=>entry,{current:null},(v)=>{opened=v},{current:{hasPendingUploads:()=>false,hasUnsavedRecording:()=>false,hasVerifiedVideo:()=>false}},()=>{},()=>{},
-  async(path)=>{calls.push(['api',path]);return {ok:true};},async()=>{},{current:null},()=>{},boundedPunchWait);
+  async(path)=>{calls.push(['api',path]);return {ok:true};},async()=>{},{current:null},()=>{},boundedPunchWait,'',[],async()=>{}, {current:new Set()},{current:new Map()},lateReasonForClockOut,{current:0},()=>{});
  await invoke();
  assert.deepEqual(calls.map(c=>c[0]),['send','api'],'stamp first, completion after');
  assert.match(calls[0][2], /^[0-9a-f-]{36}$/i, 'direct tap sends a stable punch identity');
@@ -153,10 +154,10 @@ assert.ok(clickSource.indexOf('submitConfirmedPunch({')<clickSource.indexOf('awa
 {
  const {boundedPunchWait,submitConfirmedPunch}=await import('../lib/direct-punch.mjs');
  let failedTap=null;let opened='unset';
- const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load','punchAttemptRef','setWaitingForServerClock','boundedPunchWait',clickSource+';return clockOut')(
+ const invoke=new Function('open','company','member','failedTap','setBusy','setLastShiftLength','setFailedTap','getPosition','submitConfirmedPunch','sendPunchDirect','confirmPunchDirect','clockedOutEntryIdRef','setOpen','proofRef','setProofEntry','setProofNotice','api','load','punchAttemptRef','setWaitingForServerClock','boundedPunchWait','lateReasonValue','legacyPending','runLegacyDrain','confirmedClosedProofRef','entryProofRefs','lateReasonForClockOut','assignmentReadRef','setShiftLoading',clickSource+';return clockOut')(
   {id:'entry',location_id:'site'},{id:'company'},{id:'worker'},null,()=>{},()=>{},(v)=>{failedTap=v},async()=>null,submitConfirmedPunch,
   async()=>{throw new Error('The connection timed out.');},
-  async()=>null,{current:null},(v)=>{opened=v},{current:null},()=>{},()=>{},async()=>({ok:true}),async()=>{},{current:null},()=>{},boundedPunchWait);
+  async()=>null,{current:null},(v)=>{opened=v},{current:null},()=>{},()=>{},async()=>({ok:true}),async()=>{},{current:null},()=>{},boundedPunchWait,'',[],async()=>{}, {current:new Set()},{current:new Map()},lateReasonForClockOut,{current:0},()=>{});
  await invoke();
  assert.equal(failedTap?.type,'out','unconfirmed tap is preserved on screen for retry');
  assert.ok(failedTap?.id && Number.isFinite(Date.parse(failedTap?.at)), 'unconfirmed tap keeps original identity and instant');
