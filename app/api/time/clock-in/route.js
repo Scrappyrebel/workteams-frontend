@@ -1,9 +1,10 @@
 import { devicePunchTime } from "../../../../lib/local-shift.mjs";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRateLimit, clientIp } from "../../../../lib/rate-limit";
 import { entitledTier, canUse } from "../../../../lib/tiers";
 import { chooseAssignedShift } from "../../../../lib/attendance-shifts.mjs";
+import { pushLateArrival } from "../../../../lib/late-arrival-push";
 
 const MOBILE_APP_CHANNEL = "mobile_app";
 const DESKTOP_WEB_CHANNEL = "desktop_web";
@@ -71,9 +72,12 @@ export async function POST(req) {
     const user = await authedUser(req);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
-    const { companyId, locationId, lat, lng, clockInRole, punchId, tappedAt, punchChannel = MOBILE_APP_CHANNEL } = await req.json();
+    const { companyId, locationId, shiftId = null, lat, lng, clockInRole, punchId, tappedAt, punchChannel = MOBILE_APP_CHANNEL } = await req.json();
     if (!companyId || !locationId) {
       return NextResponse.json({ error: "companyId and locationId are required" }, { status: 400 });
+    }
+    if (shiftId !== null && (typeof shiftId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(shiftId))) {
+      return NextResponse.json({ error: "Invalid assignment identity." }, { status: 400 });
     }
     if (clockInRole && !["cleaner", "manager"].includes(clockInRole)) {
       return NextResponse.json({ error: "Invalid role selection." }, { status: 400 });
@@ -98,11 +102,12 @@ export async function POST(req) {
     if (!member) return NextResponse.json({ error: "No access to this company" }, { status: 403 });
 
     if (punchId) {
-      const {data: prior} = await sb.from("time_entries").select("*").eq("id",punchId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
-      if (prior) return Date.parse(prior.clock_in) === Date.parse(originalTime) && prior.location_id === locationId ? NextResponse.json({entry:prior}) : NextResponse.json({error:"Original clock-in conflicts with an existing record; contact management."},{status:409});
+      const {data: prior, error: priorError} = await sb.from("time_entries").select("*").eq("id",punchId).eq("company_id",companyId).eq("member_id",member.id).maybeSingle();
+      if (priorError) throw priorError;
+      if (prior) return Date.parse(prior.clock_in) === Date.parse(originalTime) && prior.location_id === locationId && (shiftId === null || prior.shift_id === shiftId) ? NextResponse.json({entry:prior}) : NextResponse.json({error:"Original clock-in conflicts with an existing record; contact management."},{status:409});
     }
 
-    const { data: existing } = await sb
+    const { data: existing, error: openError } = await sb
       .from("time_entries")
       .select("id")
       .eq("company_id", companyId)
@@ -110,15 +115,17 @@ export async function POST(req) {
       .is("clock_out", null)
       .limit(1)
       .maybeSingle();
+    if (openError) throw openError;
     if (existing) {
       return NextResponse.json({ error: "You are already clocked in." }, { status: 409 });
     }
 
-    const { data: company } = await sb
+    const { data: company, error: companyError } = await sb
       .from("companies")
       .select("id, tier, subscription_status, timezone")
       .eq("id", companyId)
       .single();
+    if (companyError || !company) throw companyError || new Error("Company unavailable");
     // require_geofence arrives with migration 102; until it has run,
     // the select falls back to the pre-102 columns and the fence stays
     // required (today's behavior).
@@ -157,28 +164,41 @@ export async function POST(req) {
     // land on the wrong date).
     const [ty, tm, td] = todayStr.split("-").map(Number);
     const yesterdayStr = new Date(Date.UTC(ty, tm - 1, td) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const { data: memberShifts, error: shiftError } = await sb
+    let assignmentQuery = sb
       .from("shifts")
       .select("id, shift_date, start_time, end_time")
       .eq("company_id", companyId)
       .eq("member_id", member.id)
-      .eq("location_id", locationId)
-      .in("shift_date", [yesterdayStr, todayStr])
+      .eq("location_id", locationId);
+    // A historical date is NEVER automatically inferred. The new client
+    // submits the actual selected assignment ID; old same-day/overnight
+    // clients and retained outbox records stay within their original day.
+    assignmentQuery = shiftId === null
+      ? assignmentQuery.in("shift_date", [yesterdayStr, todayStr])
+      : assignmentQuery.eq("id", shiftId);
+    const { data: memberShifts, error: shiftError } = await assignmentQuery
       .order("start_time", { ascending: true });
-    if (shiftError) {
-      console.error("Clock-in schedule authorization failed", shiftError.message);
+    if (shiftError || (memberShifts || []).length >= 1000) {
       return NextResponse.json({ error: "Could not verify your schedule. Try again or contact your manager." }, { status: 503 });
     }
-    // Choose the nearest eligible shift at THIS site and time. Previously
-    // .find() returned the first shift of the day (even a morning shift at
-    // 6 PM), causing false missing-clock-in alerts for the later shift.
-    const shift = chooseAssignedShift(memberShifts, now, new Set(), company?.timezone || "America/Chicago");
+    const usedShiftIds = new Set();
+    const ids = (memberShifts || []).map(s => s.id);
+    for (let i = 0; i < ids.length; i += 50) {
+      const { data: used, error: usedError } = await sb.from("time_entries")
+        .select("shift_id")
+        .eq("company_id", companyId)
+        .eq("member_id", member.id)
+        .in("shift_id", ids.slice(i, i + 50))
+        .limit(1000);
+      if (usedError || (used || []).length >= 1000) {
+        return NextResponse.json({ error: "Could not verify your previously worked assignments. Try again or contact your manager." }, { status: 503 });
+      }
+      for (const row of used || []) usedShiftIds.add(row.shift_id);
+    }
+    const shift = chooseAssignedShift(memberShifts, now, usedShiftIds, company?.timezone || "America/Chicago", shiftId);
     if (!shift) {
-      const todayAssignments = (memberShifts || []).filter((s) => s.shift_date === todayStr);
       return NextResponse.json(
-        { error: todayAssignments.length
-          ? "Your shift is over 30 minutes past its scheduled start. A verified manager must authorize clock-in."
-          : "You have no shift assigned to YOUR account at this location today. Ask management to check your schedule." },
+        { error: "No unworked shift is assigned to YOUR account at this location for the selected workday. Choose your assigned shift or ask management to check your schedule." },
         { status: 403 }
       );
     }
@@ -234,6 +254,7 @@ export async function POST(req) {
         member_id: member.id,
         location_id: locationId,
         shift_id: shift.id,
+        assigned_clock_policy: true, // database snapshots assignment and creates the late alert atomically
         clock_in: originalTime, // original durable device punch time
         clock_in_lat: Number.isFinite(Number(lat)) ? Number(lat) : null,
         clock_in_lng: Number.isFinite(Number(lng)) ? Number(lng) : null,
@@ -244,8 +265,23 @@ export async function POST(req) {
       .select()
       .single();
     if (error) {
+      if (error.code === "23505" || error.code === "23514") {
+        // Concurrent attempts (same assignment or another still-open job)
+        // are fenced by the DB; do not claim a timestamp was recorded.
+        return NextResponse.json({ error: "A clock or this assignment already has a recorded punch. Check your current clock, or ask management to review." }, { status: 409 });
+      }
       console.error("clock-in insert failed", error.message);
       return NextResponse.json({ error: "Clock-in failed. Try again." }, { status: 500 });
+    }
+    // The durable manager inbox alert committed in the same transaction
+    // as the time entry. A best-effort phone push is only attempted for
+    // this *new* insert, never after idempotent readback/retry; its
+    // failure cannot make a successful clock-in appear failed.
+    if (entry?.late_reason_required) {
+      after(async () => {
+        try { await pushLateArrival(sb, entry, location.name, req); }
+        catch { console.warn("Late arrival push unavailable; durable manager alert retained."); }
+      });
     }
     return NextResponse.json({ entry });
   } catch (e) {

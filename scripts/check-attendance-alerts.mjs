@@ -20,8 +20,7 @@ assert.equal(chooseAssignedShift(scheduled, "2026-10-11T05:30:00.000Z")?.id, mor
   "Early clock-in is permitted at any time on the scheduled workday");
 assert.equal(chooseAssignedShift(scheduled, "2026-10-11T22:15:00.000Z")?.id, short.id,
   "Shift at 5:15 PM uses its own assignment");
-// Early starts are unrestricted on the scheduled day, but more than 30
-// minutes after scheduled start requires authenticated management approval.
+// Early starts are unrestricted on the scheduled day. Late arrival has no cutoff.
 const tonight = { ...evening, id: "eight-pm", shift_date: "2026-10-15", start_time: "20:00:00", end_time: "22:00:00" };
 assert.equal(chooseAssignedShift([tonight], "2026-10-15T05:00:00Z")?.id, tonight.id,
   "Midnight Central on the assigned shift date is allowed");
@@ -29,17 +28,17 @@ assert.equal(chooseAssignedShift([tonight], "2026-10-15T22:00:00Z")?.id, tonight
   "Three hours early is allowed");
 assert.equal(chooseAssignedShift([tonight], "2026-10-16T01:30:00Z")?.id, tonight.id,
   "Exactly 30 minutes late is allowed");
-assert.equal(chooseAssignedShift([tonight], "2026-10-16T01:30:01Z"), null,
-  "More than 30 minutes late requires management authorization");
-assert.equal(chooseAssignedShift([tonight], "2026-10-16T02:00:00Z"), null,
-  "Late clock-in during the scheduled shift still needs approval");
+assert.equal(chooseAssignedShift([tonight], "2026-10-16T01:30:01Z")?.id, tonight.id,
+  "More than 30 minutes late remains authorized");
+assert.equal(chooseAssignedShift([tonight], "2026-10-16T02:00:00Z")?.id, tonight.id,
+  "Late clock-in during the scheduled shift requires no manager authorization");
 assert.equal(chooseAssignedShift([tonight], "2026-10-15T04:59:00Z"), null,
   "The previous calendar day is not automatically authorized");
 const overnightStart = { ...tonight, id: "overnight-start", start_time: "23:50:00", end_time: "02:00:00" };
 assert.equal(chooseAssignedShift([overnightStart], "2026-10-16T05:15:00Z")?.id, overnightStart.id,
   "An 11:50 PM shift remains eligible at 12:15 AM");
-assert.equal(chooseAssignedShift([overnightStart], "2026-10-16T05:21:00Z"), null,
-  "An overnight shift is not eligible after 30 minutes");
+assert.equal(chooseAssignedShift([overnightStart], "2026-10-16T05:21:00Z")?.id, overnightStart.id,
+  "An overnight shift remains eligible after 30 minutes");
 // Explicitly linked, correctly scoped early attendance prevents false no-show.
 assert.equal(hasShiftAttendance(tonight, [{
   company_id: company, member_id: member, location_id: office, shift_id: tonight.id,
@@ -79,7 +78,7 @@ const clockIn = fs.readFileSync("app/api/time/clock-in/route.js", "utf8");
 const attendance = fs.readFileSync("app/api/cron/attendance/route.js", "utf8");
 const alerts = fs.readFileSync("lib/owner-alerts.js", "utf8");
 
-assert.ok(clockIn.includes('chooseAssignedShift(memberShifts, now, new Set(), company?.timezone || "America/Chicago")') &&
+assert.ok(clockIn.includes('chooseAssignedShift(memberShifts, now, usedShiftIds, company?.timezone || "America/Chicago", shiftId)') &&
   !clockIn.includes("const shift = (memberShifts || []).find("),
   "Clock In must never pick first location shift of entire day");
 assert.ok(clockIn.includes('.eq("member_id", member.id)') &&

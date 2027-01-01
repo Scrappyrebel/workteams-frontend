@@ -83,7 +83,7 @@ export async function GET(req) {
     let ended = false;
     for (let page = 0; page < 20; page++) {
       const { data: rows, error } = await sb.from("time_entries")
-        .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out")
+        .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out, assigned_clock_policy")
         .in("member_id", batch)
         .gte("clock_in", new Date(now.getTime() - 48 * 3600000).toISOString())
         .lte("clock_in", now.toISOString())
@@ -155,7 +155,7 @@ export async function GET(req) {
     // fresh database state for THIS person, company, location and work period
     // immediately before sending any notification.
     const { data: recent, error: recentError } = await sb.from("time_entries")
-      .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out")
+      .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out, assigned_clock_policy")
       .eq("company_id", shift.company_id)
       .eq("member_id", shift.member_id)
       .eq("location_id", shift.location_id)

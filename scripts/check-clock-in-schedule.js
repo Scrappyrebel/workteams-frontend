@@ -24,15 +24,15 @@ const checks = [
    server.includes("shift_id: shift.id"), "Reject unscheduled clock-in before inserting and link the assigned shift atomically."],
   [!server.includes("Auto-link to today's shift") && !server.includes("entry.shift_id = shift.id"),
    "No retroactive shift matching after an unauthorized clock-in."],
-  [server.includes("if (shiftError)") && server.includes("status: 503"),
+  [server.includes("if (shiftError ||") && server.includes("status: 503"),
    "Clock-in fails closed when schedule authorization is unavailable."],
   [page.includes('.eq("member_id", member.id)') &&
    page.includes('setMyShifts(valid)') &&
-   page.includes('locations.filter((l) => myShifts.some') &&
-   page.includes("No shift assigned to your account today"),
+   page.includes('myShifts.filter(sh => locations.some') &&
+   page.includes("No unworked shift assigned to your account for this workday"),
    "Phone offers only the signed-in member's own scheduled locations."],
-  [page.includes("disabled={busy || shiftLoading || !!shiftError || !locationId") &&
-   page.includes('!myShifts.some((s) => s.location_id === locationId)'),
+  [page.includes("disabled={busy || !!failedTap || shiftLoading || !!shiftError || !locationId || !shiftId") &&
+   page.includes('!myShifts.some((s) => s.location_id === locationId && s.id === shiftId)'),
    "Phone prevents unscheduled or uncertain clock-ins."],
   [manager.includes("await authedUser(req)") &&
    manager.includes('.eq("user_id", user.id)') &&
@@ -47,7 +47,7 @@ const checks = [
    page.includes('Authorization: `Bearer ${session.access_token}`') &&
    page.includes("Why are you authorizing this unscheduled clock-in?"),
    "Owner/manager must deliberately and securely authorize exceptional clock-in."],
-  [server.includes('chooseAssignedShift(memberShifts, now, new Set(), company?.timezone || "America/Chicago")') &&
+  [server.includes('chooseAssignedShift(memberShifts, now, usedShiftIds, company?.timezone || "America/Chicago", shiftId)') &&
    server.includes('.in("shift_date", [yesterdayStr, todayStr])') &&
    !server.includes("const shift = (memberShifts || []).find("),
    "Clock-in uses the nearest eligible shift and handles overnight shifts without selecting the first shift of the day."],

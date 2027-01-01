@@ -57,7 +57,7 @@ export async function GET(req) {
   for (let page = 0; page < 20; page++) {
     const { data: rows, error } = await sb
       .from("time_entries")
-      .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out, notes")
+      .select("id, company_id, member_id, location_id, shift_id, clock_in, clock_out, notes, assigned_clock_policy, scheduled_end_snapshot")
       .is("clock_out", null)
       .lte("clock_in", now.toISOString())
       .order("clock_in", { ascending: true })
@@ -137,10 +137,13 @@ export async function GET(req) {
   for (const entry of entries) {
     const shift = entry.shift_id ? shiftsById[entry.shift_id] : null;
     const tz = tzOf[entry.company_id] || DEFAULT_TZ;
-    const scheduledEndMs = shift ? shiftBounds(shift, tz).end.getTime() : null;
+    const scheduledEndMs = entry.assigned_clock_policy && entry.scheduled_end_snapshot
+      ? Date.parse(entry.scheduled_end_snapshot)
+      : (shift ? shiftBounds(shift, tz).end.getTime() : null);
     const plan = watchdogPlan({
       clockInMs: new Date(entry.clock_in).getTime(),
       scheduledEndMs,
+      assignedClockPolicy: entry.assigned_clock_policy === true,
       nowMs,
     });
     if (plan.state === "ok") continue;

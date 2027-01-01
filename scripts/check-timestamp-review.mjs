@@ -1,3 +1,4 @@
+import { lateReasonForClockOut } from "../lib/late-clock-reason.mjs";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
@@ -28,8 +29,8 @@ const sb={auth:{getUser:async()=>({data:{user:{id:'user'}}})},from(table){
    return {data:{...row}};
  }};return q;
 }};
-const post=new Function('devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp','Date',source+'\nreturn POST;')(
- devicePunchTime,{json:(body,options)=>({body,status:options?.status||200})},()=>sb,()=>({ok:true}),()=>'',class extends Date { static now(){return serverNow} });
+const post=new Function('lateReasonForClockOut','devicePunchTime','NextResponse','createClient','checkRateLimit','clientIp','Date',source+'\nreturn POST;')(
+ lateReasonForClockOut,devicePunchTime,{json:(body,options)=>({body,status:options?.status||200})},()=>sb,()=>({ok:true}),()=>'',class extends Date { static now(){return serverNow} });
 const storage=createMemoryStorage();
 const send=async p=>{
  const response=await post({headers:{get:()=> 'Bearer x'},json:async()=>({companyId:p.companyId,entryId:p.entryId,punchId:p.id,tappedAt:p.tappedAt,offlineAtTap:true})});
